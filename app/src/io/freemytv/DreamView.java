@@ -734,7 +734,7 @@ final class DreamView extends View implements Choreographer.FrameCallback, HomeD
         try {
             if (s.pick.photo != null) return;   // your photos have no caption
             // With the hint, the caption moves up a line: the hint takes the meta's place, 72 px from the bottom edge.
-            boolean hint = Prefs.saverWatch() && s.pick.pkg != null;
+            boolean hint = Prefs.saverWatch() && Recs.canOpen(getContext(), s.pick);
             float x = MARGIN * k, metaBase = (META_BASE - (hint ? 44 : 0)) * k, titleBase = metaBase - 58 * k;
             String title = s.pick.title == null ? "" : s.pick.title;
             StaticLayout t = StaticLayout.Builder.obtain(title, 0, title.length(), titlePaint, Math.round(TITLE_W * k))
@@ -749,7 +749,7 @@ final class DreamView extends View implements Choreographer.FrameCallback, HomeD
             c.restore();
             if (s.pick.meta != null && !s.pick.meta.isEmpty()) c.drawText(s.pick.meta, x, metaBase, metaPaint);
             if (hint) {
-                c.drawText(Ui.trf("Press OK to watch on {app} · any other button to close", "app", Recs.serviceName(s.pick)),
+                c.drawText(Ui.trf("Press OK to watch on {app} · any other button to close", "app", Recs.targetName(getContext(), s.pick)),
                         x, META_BASE * k, hintPaint);
             }
         } finally {
@@ -761,15 +761,16 @@ final class DreamView extends View implements Choreographer.FrameCallback, HomeD
     /** The title whose caption shows, if it has an app on the TV; null for your photos and the clock. */
     private Recs.Pick watchable() {
         Slide s = incoming != null && SystemClock.uptimeMillis() - incoming.startedAt > 1300 ? incoming : current;
-        return s == null || s.pick.photo != null || s.pick.pkg == null ? null : s.pick;
+        return s == null || s.pick.photo != null || !Recs.canOpen(getContext(), s.pick) ? null : s.pick;
     }
 
     /** OK with Watch from the screensaver on: the title opens in its app, as its card does on the home screen. */
     boolean watch() {
         Recs.Pick p = watchable();
-        if (p == null) return false;
-        boolean opened = HomeApps.open(getContext(), HomeApps.app(p.pkg, Recs.serviceName(p), p.link), null);
-        if (!opened) AppLog.w("screensaver: couldn't open “" + p.title + "” in " + p.pkg);
+        HomeApps.Item it = Recs.openItem(getContext(), p);
+        if (it == null) return false;
+        boolean opened = HomeApps.open(getContext(), it, null);
+        if (!opened) AppLog.w("screensaver: couldn't open “" + p.title + "” in " + it.pkg);
         return opened;
     }
 

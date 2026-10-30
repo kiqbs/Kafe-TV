@@ -984,7 +984,7 @@ final class HomeView extends ViewGroup implements Choreographer.FrameCallback, H
         h.label = Recs.periodLabel();
         h.title = p.title == null ? "" : p.title;
         h.meta = p.meta == null ? "" : p.meta;
-        h.button = p.pkg != null;
+        h.button = Recs.canOpen(getContext(), p);
         h.dots = picks.size();
         h.dot = pickIndex;
         h.titleLayout = StaticLayout.Builder.obtain(h.title, 0, h.title.length(), titlePaint, Math.max(1, Math.round(HERO_TITLE_W * k)))
@@ -1002,7 +1002,7 @@ final class HomeView extends ViewGroup implements Choreographer.FrameCallback, H
         int next = pickIndex;
         for (int i = 0; i < picks.size(); i++) {
             next = (next + dir + picks.size()) % picks.size();
-            if (zone != Z_HERO || picks.get(next).pkg != null) break;
+            if (zone != Z_HERO || Recs.canOpen(getContext(), picks.get(next))) break;
         }
         if (next == pickIndex) return false;
         pickIndex = next;
@@ -2629,9 +2629,8 @@ final class HomeView extends ViewGroup implements Choreographer.FrameCallback, H
             it = others.get(gridIndex);
             r = focusedCell;
         } else if (zone == Z_HERO) {
-            Recs.Pick p = currentPick();
-            if (p == null || p.pkg == null) return;
-            it = HomeApps.app(p.pkg, Recs.serviceName(p), p.link);
+            it = Recs.openItem(activity, currentPick());
+            if (it == null) return;
             r = heroButton;
         } else if (zone == Z_STATUS) {
             if (statusItems.isEmpty()) return;
@@ -2655,8 +2654,8 @@ final class HomeView extends ViewGroup implements Choreographer.FrameCallback, H
             return;
         } else if (zone == Z_CARDS) {
             Recs.Pick p = cardIndex < cards.size() ? cards.get(cardIndex) : null;
-            if (p == null || p.pkg == null) return;
-            it = HomeApps.app(p.pkg, Recs.serviceName(p), p.link);
+            it = Recs.openItem(activity, p);
+            if (it == null) return;
             r = cardRects[cardIndex];
         } else {
             if (shelf.isEmpty()) return;
@@ -3155,11 +3154,11 @@ final class HomeView extends ViewGroup implements Choreographer.FrameCallback, H
     }
 
     /** A recommendation: title, details and the app that plays it. */
-    private static String pickText(Recs.Pick p) {
+    private String pickText(Recs.Pick p) {
         if (p == null) return "";
         StringBuilder s = new StringBuilder(p.title == null ? "" : p.title);
         if (p.meta != null && !p.meta.isEmpty()) s.append(", ").append(p.meta);
-        String app = Recs.serviceName(p);
+        String app = Recs.targetName(getContext(), p);
         if (app != null && !app.isEmpty()) s.append(". App: ").append(app);
         return s.toString();
     }

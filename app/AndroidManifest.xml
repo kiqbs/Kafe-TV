@@ -59,6 +59,8 @@
         <package android:name="in.startv.hotstar" />
         <package android:name="com.crunchyroll.crunchyroid" />
         <package android:name="net.cme.voyo.cz.tvapp" />
+        <package android:name="com.nuvio.tv" />
+        <package android:name="com.nuvio.app" />
         <package android:name="com.spotify.tv.android" />
         <package android:name="com.tcl.tv" />
         <package android:name="com.google.android.tv" />

@@ -52,6 +52,7 @@ final class Recs {
         String kind;            // "movie" or "tv"
         String title, backdrop, poster, meta = "", app, pkg;   // poster: the portrait image of the narrow cards
         String link;            // opens the title in its app (looked up with Watchmode), or null: the app's home
+        String imdb;            // IMDb id ("tt…") from TMDB, for Nuvio's deep links when available
         boolean detailed;
         java.io.File photo;     // one of your own photos (Photos): no title, no caption
     }
@@ -70,7 +71,7 @@ final class Recs {
     private static final int ANIMATION = 16;
     private static final long LIST_EVERY = 6 * 3600_000L;
     /** Bump when what is saved for each title changes (the saved list is discarded and fetched again). */
-    private static final int CACHE_VERSION = 5;
+    private static final int CACHE_VERSION = 6;
     private static final int MANHA = 0, TARDE = 1, NOITE = 2;
     /** Service name on TMDB (part of the name, lowercase) → TV app (HomeApps key, package). */
     private static final String[][] SERVICES = {
@@ -140,7 +141,10 @@ final class Recs {
         SERVICE_NAME.put("amediateka", "Амедиатека");
         SERVICE_NAME.put("wink", "Wink");
         SERVICE_NAME.put("plex", "Plex");
+        SERVICE_NAME.put("nuvio", "Nuvio");
     }
+    /** Nuvio packages (Android TV release and Play Store build): when installed, all highlights open in Nuvio. */
+    private static final String[] NUVIO_PKGS = {"com.nuvio.tv", "com.nuvio.app"};
     /** Country for "what streams where" (config.properties "tmdb_region", e.g. US, GB, BR). */
     static final String REGION = Place.region();
     /** The errors the settings say in words: TMDB lists none of the TV's apps in REGION, or the TV has none we know. */
@@ -305,10 +309,11 @@ final class Recs {
     List<Pick> now(String kind) {
         List<Pick> list = new ArrayList<>();
         if (!hasKey(context)) return list;    // no TMDB key: no recommendations
+        boolean hasNuvio = nuvioPkg(context) != null;
         Map<String, Boolean> have = new HashMap<>();   // one look per app, not per title (this runs every 15 s)
         for (Pick p : picks) {
             if ((kind == null || kind.equals(p.kind))
-                    && (!p.detailed || (p.pkg != null && have.computeIfAbsent(p.pkg, this::installed)))) list.add(p);   // app missing or switched off: skip
+                    && (!p.detailed || (p.pkg != null && ((hasNuvio && p.id > 0) || (!"nuvio".equals(p.app) && have.computeIfAbsent(p.pkg, this::installed)))))) list.add(p);   // app missing or switched off: skip
         }
         if (list.isEmpty()) return list;
         long hour = System.currentTimeMillis() / 3600_000L;
@@ -339,6 +344,44 @@ final class Recs {
     /** Name of the service the pick is on ("Netflix"), or empty. */
     static String serviceName(Pick p) {
         return p == null || p.app == null ? "" : SERVICE_NAME.get(p.app);
+    }
+
+    /** Installed Nuvio package ("com.nuvio.tv" or "com.nuvio.app"), or null when Nuvio is not installed. */
+    static String nuvioPkg(Context c) {
+        android.content.pm.PackageManager pm = c.getPackageManager();
+        for (String pkg : NUVIO_PKGS) if (HomeApps.launchIntent(pm, pkg) != null) return pkg;
+        return null;
+    }
+
+    /** Deep link that opens the pick's movie or series details in Nuvio. */
+    static String nuvioLink(Pick p) {
+        if (p == null || p.id <= 0) return null;
+        boolean tv = "tv".equals(p.kind);
+        if (p.imdb != null && !p.imdb.isEmpty()) return "nuvio://" + (tv ? "series" : "movie") + "/" + p.imdb;
+        return "nuvio://tmdb/" + (tv ? "tv" : "movie") + "/" + p.id;
+    }
+
+    /** Whether the pick can open an app right now (Nuvio when installed for TMDB titles, else its streaming app). */
+    static boolean canOpen(Context c, Pick p) {
+        if (p == null || p.photo != null || p.pkg == null) return false;
+        return (p.id > 0 && nuvioPkg(c) != null) || !"nuvio".equals(p.app);
+    }
+
+    /** Name of the app that opens the pick right now ("Nuvio" when Nuvio is installed, else the streaming service). */
+    static String targetName(Context c, Pick p) {
+        if (p == null) return "";
+        if (p.id > 0 && nuvioPkg(c) != null) return "Nuvio";
+        return serviceName(p);
+    }
+
+    /** Item to open when a highlight is selected: Nuvio when installed, else the corresponding streaming service. */
+    static HomeApps.Item openItem(Context c, Pick p) {
+        if (!canOpen(c, p)) return null;
+        if (p.id > 0) {
+            String nuvio = nuvioPkg(c);
+            if (nuvio != null) return HomeApps.app(nuvio, "Nuvio", nuvioLink(p));
+        }
+        return HomeApps.app(p.pkg, serviceName(p), p.link);
     }
 
     /** The pick's ready backdrop (or null: builds it in the background and notifies when it's ready). */
@@ -436,10 +479,11 @@ final class Recs {
         if (!hasKey(context)) return out;
         java.util.Set<String> seen = new java.util.HashSet<>();
         for (Pick p : wanted()) if (hasImage(p) && seen.add(franchise(p.title))) out.add(p);
+        boolean hasNuvio = nuvioPkg(context) != null;
         Map<String, Boolean> have = new HashMap<>();
         for (Pick p : picks) {
-            if (p.detailed && p.pkg != null && have.computeIfAbsent(p.pkg, this::installed) && hasImage(p)
-                    && seen.add(franchise(p.title))) out.add(p);
+            if (p.detailed && p.pkg != null && ((hasNuvio && p.id > 0) || (!"nuvio".equals(p.app) && have.computeIfAbsent(p.pkg, this::installed)))
+                    && hasImage(p) && seen.add(franchise(p.title))) out.add(p);
         }
         return out;
     }
@@ -511,7 +555,8 @@ final class Recs {
 
     private void fetchList(int p) throws Exception {
         // None of the services we know is on the TV (or hide_services hides them all): no region would change that.
-        boolean any = false;
+        String nuvio = nuvioPkg(context);
+        boolean any = nuvio != null;
         for (String[] s : SERVICES) any |= installed(s[2]);
         if (!any) throw new IOException(NO_KNOWN_APPS);
         // The services the TV has, by their TMDB ids in your region.
@@ -522,14 +567,16 @@ final class Recs {
             String[] s = service(o.optString("provider_name"), o.optInt("provider_id"));
             if (s != null && installed(s[2])) services.put(o.getInt("provider_id"), s);
         }
-        if (services.isEmpty()) throw new IOException(NO_APPS);
+        if (services.isEmpty() && nuvio == null) throw new IOException(NO_APPS);
         StringBuilder ids = new StringBuilder();
         for (int id : services.keySet()) ids.append(ids.length() == 0 ? "" : "|").append(id);
-        String common = "&language=" + lang() + "&watch_region=" + REGION + "&with_watch_monetization_types=flatrate&include_adult=false"
-                + "&sort_by=popularity.desc&with_watch_providers=" + URLEncoder.encode(ids.toString(), "UTF-8")
+        String common = "&language=" + lang() + "&watch_region=" + REGION
+                + "&with_watch_monetization_types=" + (nuvio != null ? URLEncoder.encode("flatrate|rent|free|ads", "UTF-8") : "flatrate")
+                + "&include_adult=false&sort_by=popularity.desc"
+                + (nuvio == null ? "&with_watch_providers=" + URLEncoder.encode(ids.toString(), "UTF-8") : "")
                 + (Config.HIDE_ANIMATION ? "&without_genres=" + ANIMATION : "");
         // 1. Trending this week (TMDB goes by what people are watching and searching for right now), only what is
-        //    on one of the TV's services: the details say where (and are then ready).
+        //    on one of the TV's services (or already available on streaming/rental when Nuvio is installed).
         List<Pick> hotMovies = new ArrayList<>(), hotShows = new ArrayList<>();
         for (String kind : new String[] {"movie", "tv"}) {
             JSONArray hot = get("/trending/" + kind + "/week?language=" + lang()).getJSONArray("results");
@@ -544,12 +591,12 @@ final class Recs {
                 if (pick.pkg != null) (kind.equals("movie") ? hotMovies : hotShows).add(pick);
             }
         }
-        // 2. Recent releases on the TV's services: movies from the past year and shows with a new episode in the
-        //    past 3 months.
+        // 2. Recent releases on the TV's services (or any streaming/rental when Nuvio is installed): movies from the
+        //    past year and shows with a new episode in the past 3 months.
         JSONArray movies = get("/discover/movie?vote_count.gte=30&primary_release_date.gte=" + day(-365)
                 + "&primary_release_date.lte=" + day(0) + common).getJSONArray("results");
-        JSONArray shows = get("/discover/tv?vote_count.gte=20&air_date.gte=" + day(-90) + "&air_date.lte=" + day(0)
-                + common).getJSONArray("results");
+        JSONArray shows = get("/discover/tv?vote_count.gte=20&first_air_date.lte=" + day(0)
+                + "&air_date.gte=" + day(-90) + "&air_date.lte=" + day(0) + common).getJSONArray("results");
         List<Pick> newMovies = new ArrayList<>(), newShows = new ArrayList<>();
         for (int i = 0; i < movies.length(); i++) add(newMovies, movies.getJSONObject(i), "movie");
         for (int i = 0; i < shows.length(); i++) add(newShows, shows.getJSONObject(i), "tv");
@@ -636,6 +683,8 @@ final class Recs {
     private static void add(List<Pick> list, JSONObject o, String kind) {
         String backdrop = o.optString("backdrop_path", "");
         if (backdrop.isEmpty() || "null".equals(backdrop)) return;
+        String date = o.optString(kind.equals("movie") ? "release_date" : "first_air_date", "");
+        if (date.isEmpty() || date.compareTo(day(0)) > 0) return;
         if (Config.HIDE_ANIMATION && animated(o)) return;
         Pick p = new Pick();
         p.id = o.optInt("id");
@@ -661,11 +710,24 @@ final class Recs {
         return n <= 0 ? null : Ui.plural("plural|one:{n} season|other:{n} seasons", n);
     }
 
+    /** Whether TMDB lists any streaming ("flatrate", "free", "ads") or rental ("rent") option in the region. */
+    private static boolean hasStreamOrRent(JSONObject region) {
+        if (region == null) return false;
+        for (String k : new String[] {"flatrate", "rent", "free", "ads"}) {
+            JSONArray a = region.optJSONArray(k);
+            if (a != null && a.length() > 0) return true;
+        }
+        return false;
+    }
+
     /** Genre, runtime (or seasons) and the service it's on, among the ones the TV has. */
     private void fetchDetails(Pick p) throws Exception {
         JSONObject o = get("/" + p.kind + "/" + p.id
-                + "?language=" + lang() + "&append_to_response=watch/providers,images&include_image_language=null," + Ui.language.replaceAll("-.*", "") + ",en");
+                + "?language=" + lang() + "&append_to_response=watch/providers,images,external_ids&include_image_language=null," + Ui.language.replaceAll("-.*", "") + ",en");
         p.title = title(p, o);
+        JSONObject ext = o.optJSONObject("external_ids");
+        String imdb = ext != null ? ext.optString("imdb_id", "") : o.optString("imdb_id", "");
+        if (imdb.startsWith("tt")) p.imdb = imdb;
         String poster = o.optString("poster_path", "");
         if (!poster.isEmpty() && !"null".equals(poster)) p.poster = poster;
         String best = bestBackdrop(o.optJSONObject("images"));
@@ -679,14 +741,26 @@ final class Recs {
         }
         String length = p.kind.equals("movie") ? runtime(o.optInt("runtime")) : seasons(o.optInt("number_of_seasons"));
         if (length != null) parts.add(length);
+        String date = o.optString(p.kind.equals("movie") ? "release_date" : "first_air_date", "");
+        boolean released = !date.isEmpty() && date.compareTo(day(0)) <= 0
+                && (!p.kind.equals("movie") || "Released".equals(o.optString("status", "Released")));
         JSONObject wp = o.optJSONObject("watch/providers");
         JSONObject br = wp == null ? null : wp.optJSONObject("results") == null ? null : wp.optJSONObject("results").optJSONObject(REGION);
         JSONArray flat = br == null ? null : br.optJSONArray("flatrate");
-        for (int i = 0; flat != null && i < flat.length() && p.app == null; i++) {
-            String[] s = service(flat.getJSONObject(i).optString("provider_name"), flat.getJSONObject(i).optInt("provider_id"));
-            if (s != null && installed(s[2])) {
-                p.app = s[1];
-                p.pkg = s[2];
+        if (released) {
+            for (int i = 0; flat != null && i < flat.length() && p.app == null; i++) {
+                String[] s = service(flat.getJSONObject(i).optString("provider_name"), flat.getJSONObject(i).optInt("provider_id"));
+                if (s != null && installed(s[2])) {
+                    p.app = s[1];
+                    p.pkg = s[2];
+                }
+            }
+            if (p.app == null && hasStreamOrRent(br)) {
+                String nuvio = nuvioPkg(context);
+                if (nuvio != null) {
+                    p.app = "nuvio";
+                    p.pkg = nuvio;
+                }
             }
         }
         if (p.app != null) parts.add(SERVICE_NAME.get(p.app));
@@ -785,7 +859,9 @@ final class Recs {
     }
 
     private long sourceStamp() {
-        long stamp = ((key().hashCode() * 31L + REGION.hashCode()) * 31L + (Config.HIDE_ANIMATION ? 1 : 0)) * 31L + Config.PLEX_URL.hashCode();
+        String nuvio = nuvioPkg(context);
+        long stamp = (((key().hashCode() * 31L + REGION.hashCode()) * 31L + (Config.HIDE_ANIMATION ? 1 : 0)) * 31L
+                + Config.PLEX_URL.hashCode()) * 31L + (nuvio == null ? 0 : nuvio.hashCode());
         for (String[] service : SERVICES) stamp = stamp * 31L + (installed(service[2]) ? service[2].hashCode() : 0);
         return stamp;
     }
@@ -806,6 +882,7 @@ final class Recs {
      * the home screen: with Continue Watching or the clock there, nothing opens them, so no lookups spend the quota.
      */
     private boolean linksOn() {
+        if (nuvioPkg(context) != null) return false;
         String key = Config.WATCHMODE_KEY.trim();
         return !key.isEmpty() && cache.getInt("wm:refused", 0) != key.hashCode() && Prefs.topContent().equals(Prefs.TOP_PICKS);
     }
@@ -1100,7 +1177,8 @@ final class Recs {
             JSONArray a = new JSONArray();
             for (Pick p : picks) {
                 a.put(new JSONObject().put("id", p.id).put("kind", p.kind).put("title", p.title).put("backdrop", p.backdrop)
-                        .put("poster", p.poster == null ? "" : p.poster).put("link", p.link == null ? "" : p.link)
+                        .put("poster", p.poster == null ? "" : p.poster).put("imdb", p.imdb == null ? "" : p.imdb)
+                        .put("link", p.link == null ? "" : p.link)
                         .put("meta", p.meta).put("app", p.app == null ? "" : p.app).put("pkg", p.pkg == null ? "" : p.pkg)
                         .put("detailed", p.detailed));
             }
@@ -1127,6 +1205,7 @@ final class Recs {
             p.title = o.optString("title");
             p.backdrop = o.optString("backdrop");
             p.poster = o.optString("poster");
+            p.imdb = o.optString("imdb").isEmpty() ? null : o.optString("imdb");
             p.link = o.optString("link").isEmpty() ? null : o.optString("link");
             p.meta = o.optString("meta");
             p.app = o.optString("app").isEmpty() ? null : o.optString("app");
