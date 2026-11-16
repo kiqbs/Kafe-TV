@@ -57,7 +57,7 @@ public class SettingsActivity extends Activity {
         super.onCreate(savedInstanceState);
         if (openFireHome(getIntent())) return;
         Watchdog.install(this);
-        Updates.schedule(this);   // the week's update check, once (a fresh install has had no boot or update yet)
+
         Ui.init(this);
         SleepTimer.listen(this);   // :home may start here, from the launcher icon
         SleepTimer.check(this);
@@ -182,9 +182,9 @@ public class SettingsActivity extends Activity {
         private String choiceNow = "";
         private final List<String[]> cities = new ArrayList<>();
         private String cityStatus = "";
-        private JSONObject updates = new JSONObject();   // Updates' file (the main process writes it), read in poll
-        private long checkAskedAt, installAskedAt;       // OK on Updates, on the wall clock as the file's "at"
-        private String installed = "";                   // this app's version (an update starts a new process)
+
+
+
         // TMDB key: the page a phone opens (KeyPage), its QR code and what the screen says, all made when they change,
         // never while drawing.
         private KeyPage keyPage;
@@ -228,11 +228,6 @@ public class SettingsActivity extends Activity {
                 sleepLeft = SleepTimer.minutesLeft(getContext());
                 hasKey = Recs.hasKey(getContext());
                 recs = Recs.status(getContext());
-                String updatesWas = updatesValue();
-                updates = Updates.state(getContext());
-                if (screen == HOME_SETTINGS && pickScroll + focus == updatesRow() && !updatesWas.equals(updatesValue())) {
-                    spoken.focusMoved();   // TalkBack reads the Updates row's new value
-                }
                 boolean nowBusy = !busyText().isEmpty();
                 if (nowBusy) pendingAt = 0;
                 // What can change the reasons away from a key: a switch (or the watchdog's revert) and the overlay's and the
@@ -249,7 +244,7 @@ public class SettingsActivity extends Activity {
                 }
                 wasBusy = nowBusy;
                 invalidate();
-                handler.postDelayed(this, busy() || updating() ? 500 : 2000);
+                handler.postDelayed(this, busy() ? 500 : 2000);
             }
         };
 
@@ -260,7 +255,7 @@ public class SettingsActivity extends Activity {
             night = HomeData.get(a).isNight(System.currentTimeMillis());
             setFocusable(true);
             setContentDescription("Free My TV");
-            installed = Updates.installedVersion(a);
+
             // TalkBack: one item per row, id = row + 1.
             spoken = new Spoken(this, new Spoken.Source() {
                 @Override public void items(List<Integer> out) { for (int i = 1; i <= rowCount(); i++) out.add(i); }
@@ -830,16 +825,11 @@ public class SettingsActivity extends Activity {
 
         private static final String[] UNITS = {"auto", "C", "F"}, THEMES = {"auto", "light", "dark"};
         /** Home Settings: language, temperature, theme, my photos, sounds, top of the screen, picks, Continue Watching's
-         *  apps, watch from the screensaver, weather, city, forecast, now playing, quotes, one row per coin, then the TMDB
-         *  key and updates (the last row). */
+         *  apps, watch from the screensaver, weather, city, forecast, now playing, then the TMDB key. */
         private static final int PHOTOS_ROW = 3, TOP_ROW = 5, PICKS_ROW = 6, WATCH_ROW = 7, SAVER_ROW = 8, WEATHER_ROW = 9,
-                CITY_ROW = 10, FORECAST_ROW = 11, PLAYING_ROW = 12, QUOTES_ROW = 13, COIN_ROWS = 14;
+                CITY_ROW = 10, FORECAST_ROW = 11, PLAYING_ROW = 12, AIRPLAY_ROW = 13;
         /** Home Settings rows on screen at once (what fits above the hints at 1080p); a longer list scrolls. */
         private static final int SETTINGS_VISIBLE = 10;
-
-        private boolean dollar() {
-            return "BRL".equals(Place.currency());
-        }
 
         private String[] settingLabels() {
             List<String> l = new ArrayList<>();
@@ -856,23 +846,13 @@ public class SettingsActivity extends Activity {
             l.add(Ui.tr("City"));
             l.add(Ui.tr("Forecast"));
             l.add(Ui.tr("Now Playing widget"));
-            l.add(Ui.tr("Quotes widget"));
-            l.add("Bitcoin");
-            l.add("Ethereum");
-            l.add("Solana");
-            if (dollar()) l.add(Ui.tr("Dollar"));
+            l.add("AirPlay");
             l.add(Ui.tr("TMDB key"));
-            l.add(Ui.tr("Updates"));
             return l.toArray(new String[0]);
         }
 
-        /** The Updates row: the last one, after the coins and the TMDB key. */
-        private int updatesRow() {
-            return settingLabels().length - 1;
-        }
-
         private int keyRow() {
-            return updatesRow() - 1;
+            return settingLabels().length - 1;
         }
 
         /** The TMDB key row: "Not set", or the key's last 4 characters (all that's ever shown of it). */
@@ -913,11 +893,9 @@ public class SettingsActivity extends Activity {
             v[CITY_ROW] = !cityStatus.isEmpty() ? cityStatus : Prefs.city().isEmpty() ? "—" : Prefs.city();
             v[FORECAST_ROW] = Prefs.forecast().equals("days") ? Ui.tr("Next days") : Ui.tr("Next hours");
             v[PLAYING_ROW] = onOff(Prefs.nowPlaying());
-            v[QUOTES_ROW] = onOff(Prefs.quotes());
-            // No quotes widget, nowhere to show prices: the coins read as off (and stay locked) until it is back on.
-            for (int i = COIN_ROWS; i < v.length - 2; i++) v[i] = onOff(Prefs.quotes() && Prefs.coin(i - COIN_ROWS));
-            v[v.length - 2] = keyValue();
-            v[v.length - 1] = updatesValue();
+            v[AIRPLAY_ROW] = Prefs.airplayEnabled() ? Ui.tr("On") + " \u00b7 " + AirPlayServer.deviceName(getContext()) : Ui.tr("Off");
+            v[v.length - 1] = keyValue();
+
             return v;
         }
 
@@ -946,7 +924,8 @@ public class SettingsActivity extends Activity {
                 }
                 case SHELF_EDIT: {   // only to add it: one already among the buttons can still move or go
                     String key = shelfRows.get(pickScroll + i)[0];
-                    return editingTop && HomeApps.TOP_LIVE.equals(key) && !shelfOrder.contains(key) ? Capabilities.NEED_LIVE_TV : null;
+                    return editingTop && !shelfOrder.contains(key) ? (HomeApps.TOP_LIVE.equals(key) ? Capabilities.NEED_LIVE_TV
+                            : HomeApps.TOP_INPUTS.equals(key) ? Capabilities.NEED_INPUTS : null) : null;
                 }
                 default:
                     return null;
@@ -963,9 +942,7 @@ public class SettingsActivity extends Activity {
                 whyScroll = pickScroll;
                 for (int r = 0; r < n; r++) {
                     String need = need(r);
-                    whyRows[r] = screen == HOME_SETTINGS && pickScroll + r >= COIN_ROWS && pickScroll + r < keyRow() && !Prefs.quotes()
-                            ? Ui.tr("Turn on the Quotes widget to pick its coins.")
-                            : need == null ? null : Capabilities.missing(getContext(), need);
+                    whyRows[r] = need == null ? null : Capabilities.missing(getContext(), need);
                 }
             }
             return whyRows[i];
@@ -1088,6 +1065,8 @@ public class SettingsActivity extends Activity {
         private String[] keyLabels() {
             if (RemoteKeys.HISENSE) return new String[] {Ui.tr("Prime Video button"), Ui.tr("YouTube button"),
                     Ui.tr("Disney+ button"), Ui.tr("All Apps button"), Ui.tr("Settings button"), Ui.tr("Profile button")};
+            if (RemoteKeys.DCOLOR) return new String[] {Ui.tr("Netflix button"), Ui.tr("YouTube button"),
+                    Ui.tr("Prime Video button"), Ui.tr("Disney+ button")};
             if (RemoteKeys.STEM_NETFLIX) return new String[] {Ui.tr("Netflix button")};
             if (RemoteKeys.KTC) return new String[] {Ui.tr("Tabii button")};
             if (RemoteKeys.XIAOMI_PATCHWALL_ONLY) return new String[] {Ui.tr("PatchWall button")};
@@ -1219,11 +1198,12 @@ public class SettingsActivity extends Activity {
                     Prefs.setNowPlaying(!Prefs.nowPlaying());
                     HomeMode.nowPlayingAccess(getContext());
                     break;
-                case QUOTES_ROW: Prefs.setQuotes(!Prefs.quotes()); break;
-                default:
-                    if (row >= keyRow() || !Prefs.quotes()) return;   // the key and Updates act on OK only
-                    Prefs.setCoin(row - COIN_ROWS, !Prefs.coin(row - COIN_ROWS));
+                case AIRPLAY_ROW:
+                    Prefs.setAirplayEnabled(!Prefs.airplayEnabled());
+                    AirPlayServer.startIfEnabled(getContext());
                     break;
+                default:
+                    return;
             }
             HomeData.get(getContext()).settingsChanged();
         }
@@ -1248,46 +1228,6 @@ public class SettingsActivity extends Activity {
             dialog.show();
         }
 
-        // MARK: - Updates (GitHub's releases)
-
-        /**
-         * OK on Updates: installs one that's ready, else checks now. Both run as jobs in the main process, as the week's
-         * check does, so one process writes the state; this screen reads it in poll.
-         */
-        private void updateNow() {
-            Context c = getContext();
-            updates = Updates.state(c);
-            long now = System.currentTimeMillis();
-            if (Updates.ready(updates, installed)) {
-                if (now - installAskedAt < 5000) return;   // Android's installer is on its way
-                installAskedAt = now;
-                ModeJob.schedule(c, ModeJob.INSTALL, "", 0);
-            } else {
-                if (Updates.busy(updates) || checkAsked()) return;
-                checkAskedAt = now;
-                ModeJob.schedule(c, ModeJob.UPDATE, "", 0);
-            }
-            handler.removeCallbacks(poll);
-            handler.postDelayed(poll, 500);
-            invalidate();
-            spoken.focusMoved();
-        }
-
-        /** OK asked for a check that hasn't started yet (the job writes "checking" as it starts). */
-        private boolean checkAsked() {
-            long now = System.currentTimeMillis();
-            return now - checkAskedAt < 10_000 && updates.optLong("at") < checkAskedAt;
-        }
-
-        /** The Updates row: what the last check found, or "Checking…" from OK until the check starts. */
-        private String updatesValue() {
-            return checkAsked() ? Ui.tr("Checking…") : Updates.summary(updates, installed);
-        }
-
-        /** A check or an install on its way or under way: poll reads the file more often. */
-        private boolean updating() {
-            return Updates.busy(updates) || System.currentTimeMillis() - Math.max(checkAskedAt, installAskedAt) < 10_000;
-        }
 
         // MARK: - TMDB key (from a phone through KeyPage's QR code, or typed with the remote)
 
@@ -1951,14 +1891,14 @@ public class SettingsActivity extends Activity {
                     : Ui.tr("OK removes them; the arrows turn them on or off."))
                     : screen == POWER && powerRow() != P_SHOW && unavailable(focus) == null ? Ui.tr("OK opens the list. ← → change the value.")
                     : screen == HOME_SETTINGS && from + focus == keyRow() ? Ui.tr("OK: send it from your phone, or type it.")
-                    : screen == HOME_SETTINGS && from + focus == updatesRow() ? (Updates.ready(updates, installed)
-                    ? Ui.tr("OK installs it; Android asks first.") : Ui.tr("OK checks for a new version."))
+
+
                     : Ui.tr("OK or the arrows change the value.")), LIST_X * k + 30 * k, hy, subHint);
             if (keys) {
                 c.drawText(RemoteKeys.VESTEL ? Ui.tr("YouTube, Prime Video and Google Play: the TV itself controls those buttons.")
                         : RemoteKeys.KTC ? Ui.tr("Netflix, YouTube and Prime Video: the TV itself controls those buttons.")
                         : RemoteKeys.SONY ? Ui.tr("Sony default: the button opens what it always did.")
-                        : RemoteKeys.FORMOVIE ? Ui.tr("The other buttons: the TV itself controls them.")
+                        : RemoteKeys.FORMOVIE || RemoteKeys.DCOLOR ? Ui.tr("The other buttons: the TV itself controls them.")
                         : RemoteKeys.XIAOMI ? Ui.tr("Xiaomi default: the button opens what it always did.")
                         : RemoteKeys.HISENSE ? Ui.tr("Netflix: the TV itself controls that button.")
                         : RemoteKeys.supported() ? Ui.tr("Disney and Globoplay: the TV itself controls those buttons.")
@@ -2022,9 +1962,6 @@ public class SettingsActivity extends Activity {
                 return;
             } else if (screen == HOME_SETTINGS && pickScroll + focus == PHOTOS_ROW) {
                 askRemovePhotos();
-                return;
-            } else if (screen == HOME_SETTINGS && pickScroll + focus == updatesRow()) {
-                updateNow();
                 return;
             } else if (screen == HOME_SETTINGS && pickScroll + focus == keyRow()) {
                 openKeyScreen();

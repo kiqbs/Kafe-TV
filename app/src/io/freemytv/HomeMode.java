@@ -165,6 +165,11 @@ final class HomeMode {
         "com.onn.bluetoothconnect", "com.onn.btpairoverlay", "com.onn.updatenotification", "com.gretzky.GlobalKey",
         "com.gretzky.hwinfo", "com.droidlogic", "com.droidlogic.tv.settings", "com.droidlogic.mictoggle",
         "com.droidlogic.launcher.provider", "com.droidlogic.android.tv.connecteddevices",
+        // Dcolor / SDMC (GD1 4K; Amlogic, Google TV 14): remote pairing, global app keys, hardware info, SDMC platform
+        // and services, standby, clear data and factory tests
+        "com.sdmc.GlobalKey", "com.sdmc.bluetoothconnect", "com.sdmc.hwinfo", "com.sdmc.sdmcplatform",
+        "com.sdmc.sdmcservicehelper", "com.sdmc.standbyserver", "com.sdmc.leakbackcustomer",
+        "com.sdmc.cleardataservice", "com.sdmc.facTest", "android.autoinstalls.config.sdmc",
         // Wanbo projectors (T2 Ultra: a Skyworth board, Amlogic, Android TV 11): remote pairing and reconnect, Amlogic
         // overlay, settings and customization, projector service, Skyworth and OEM services, factory and QA tests
         "com.droidlogic.ble", "com.droidlogic.overlay", "com.mft.rcupair", "com.mtf.blereconnect", "com.mtf.customization",

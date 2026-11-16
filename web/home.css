@@ -106,6 +106,9 @@ button { font: inherit; color: inherit; background: none; border: 0; padding: 0;
   transition: color 2s;
 }
 
+#title .head-time { margin-left: 28px; font-size: 38px; font-weight: 500; letter-spacing: 0; color: #6E6E73; -webkit-font-feature-settings: 'tnum'; font-feature-settings: 'tnum'; }
+#title .head-wx { margin-left: 24px; font-size: 38px; font-weight: 500; letter-spacing: 0; color: #6E6E73; -webkit-font-feature-settings: 'tnum'; font-feature-settings: 'tnum'; }
+#title .head-wx .sym { display: inline-block; width: 34px; height: 34px; vertical-align: -4px; margin-right: 10px; background: currentColor; }
 #tabs { position: absolute; left: 54px; top: 158px; height: 68px; white-space: nowrap; }
 .tab {
   position: relative;
@@ -130,7 +133,7 @@ button { font: inherit; color: inherit; background: none; border: 0; padding: 0;
   box-shadow: 0 8px 26px rgba(0, 0, 0, 0.22);
 }
 .night #title, .night .tab.on { color: #F5F5F7; }
-.night .tab { color: rgba(245, 245, 247, 0.62); }
+.night #title .head-time, .night #title .head-wx, .night .tab { color: rgba(245, 245, 247, 0.62); }
 .night .tab.focus { color: #1D1D1F; box-shadow: 0 8px 26px rgba(0, 0, 0, 0.4); }
 
 /* Crypto quotes at the right end of the tab row: a quiet detail. */
@@ -291,6 +294,7 @@ button { font: inherit; color: inherit; background: none; border: 0; padding: 0;
   transition: opacity 0.3s;
 }
 .card.wide .meta { opacity: 1; }
+.card:not(.wide) .meta { opacity: 0.55; }
 .card.edge .name, .card.edge .meta { visibility: hidden; }
 .night .card .img { background-color: #2C2C2E; box-shadow: 0 10px 30px rgba(0, 0, 0, 0.32); }
 .night .card .name { color: #F5F5F7; }
@@ -310,6 +314,7 @@ button { font: inherit; color: inherit; background: none; border: 0; padding: 0;
 }
 #clock .date { display: block; font-size: 40px; font-weight: 500; letter-spacing: 0; margin-top: 18px; color: #6E6E73; }
 .no-picks #clock { display: block; }
+.no-picks #title .head-time, .no-picks #title .head-wx { display: none; }
 .no-key #title, .no-key #tabs { visibility: hidden; }
 .night #clock { color: #F5F5F7; }
 .night #clock .date { color: rgba(245, 245, 247, 0.62); }

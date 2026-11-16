@@ -48,15 +48,13 @@ number() {
   printf '%s' "$v"
 }
 if $GENERIC; then
-  LAT=""; LON=""; REGION=""; CURRENCY=""
+  LAT=""; LON=""; REGION=""
 else
   LAT="$(number latitude 40.7128)"
   LON="$(number longitude -74.0060)"
   REGION="$(prop tmdb_region US)"
-  CURRENCY="$(prop currency USD)"
 fi
 ASSIST=false; [ "$(prop disable_assistant false)" = "true" ] && ASSIST=true
-CRYPTO=false; [ "$(prop show_crypto true)" = "true" ] && CRYPTO=true
 ANIMATION=false; [ "$(prop hide_animation false)" = "true" ] && ANIMATION=true
 SAVER=true; [ "$(prop screensaver true)" = "false" ] && SAVER=false
 
@@ -77,15 +75,12 @@ final class Config {
     static final String LONGITUDE = "$LON";
     static final String CITY = "$(prop city '')";
     static final String LANGUAGE = "$(prop language auto)";
-    static final String CURRENCY = "$CURRENCY";
     static final String TEMPERATURE = "$(prop temperature auto)";
     static final String HIDE_SERVICES = "$(prop hide_services '')";
     static final String THEME = "$(prop theme auto)";
     static final boolean DISABLE_ASSISTANT = $ASSIST;
-    static final boolean SHOW_CRYPTO = $CRYPTO;
     static final boolean HIDE_ANIMATION = $ANIMATION;
     static final boolean SCREENSAVER = $SAVER;   // false: the TV keeps its own
-    static final boolean GENERIC = $GENERIC;   // built with --generic, as the APK on GitHub's releases (Updates)
 }
 EOF
 
@@ -136,13 +131,31 @@ EOF
     "${JAVA_HOME:+$JAVA_HOME/bin/}java" out/FixAssets.java out/base.apk
     ;;
 esac
-# On Windows javac separates paths with ";", and d8 and apksigner are .bat files.
-CPSEP=:; BAT=; case "$(uname -s 2>/dev/null)" in MINGW*|MSYS*|CYGWIN*) CPSEP=";"; BAT=.bat ;; esac
+# On Windows javac separates paths with ";", and d8, apksigner and NDK clang are .bat/.cmd files.
+CPSEP=:; BAT=; CMD=; case "$(uname -s 2>/dev/null)" in MINGW*|MSYS*|CYGWIN*) CPSEP=";"; BAT=.bat; CMD=.cmd ;; esac
+if [ -d "$SDK/ndk" ] && [ -d app/jni ]; then
+  NDK_VER="$(ls "$SDK/ndk" | sort -V | tail -1)"
+  NDK_BIN="$(ls -d "$SDK/ndk/$NDK_VER"/toolchains/llvm/prebuilt/*/bin 2>/dev/null | head -1 || true)"
+  if [ -n "$NDK_BIN" ]; then
+    mkdir -p out/lib/arm64-v8a out/lib/armeabi-v7a
+    JNI_SRCS=$(find app/jni -name '*.c')
+    CFLAGS="-shared -O2 -fPIC -fvisibility=hidden -ffunction-sections -fdata-sections -Wl,--gc-sections -s -Iapp/jni -Iapp/jni/playfair -Iapp/jni/ed25519"
+    "$NDK_BIN/aarch64-linux-android26-clang$CMD" $CFLAGS $JNI_SRCS -lm -o out/lib/arm64-v8a/libairplay.so
+    "$NDK_BIN/armv7a-linux-androideabi26-clang$CMD" $CFLAGS $JNI_SRCS -lm -o out/lib/armeabi-v7a/libairplay.so
+  fi
+fi
 "$JAVAC" -nowarn -Xlint:-options -source 8 -target 8 -bootclasspath "$AJ$CPSEP$BT/core-lambda-stubs.jar" -classpath "$AJ" \
   -encoding UTF-8 -d out/classes $(find app/src out/gen -name '*.java')
 "$BT/d8$BAT" --release --min-api 26 --lib "$AJ" --output out $(find out/classes -name '*.class')
-if command -v zip >/dev/null; then (cd out && zip -qj base.apk classes.dex)
-else "${JAVA_HOME:+$JAVA_HOME/bin/}jar" -u -M -f out/base.apk -C out classes.dex; fi # Git Bash has no zip
+if command -v zip >/dev/null; then
+  (cd out && zip -qj base.apk classes.dex && { [ ! -d lib ] || zip -qr0 base.apk lib; })
+else
+  "${JAVA_HOME:+$JAVA_HOME/bin/}jar" -u -M -f out/base.apk -C out classes.dex
+  if [ -d out/lib ]; then
+    "${JAVA_HOME:+$JAVA_HOME/bin/}jar" -u -M -0 -f out/base.apk -C out lib
+    [ -f out/FixAssets.java ] && "${JAVA_HOME:+$JAVA_HOME/bin/}java" out/FixAssets.java out/base.apk
+  fi
+fi # Git Bash has no zip
 "$BT/zipalign" -f -p 4 out/base.apk out/aligned.apk
 
 # --- Sign with your own key (created once; updates need the same key, so keep freemytv.keystore).

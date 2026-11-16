@@ -38,7 +38,7 @@ final class RemoteKeys {
      * Vestel builds TVs sold under other brands (F&U...), so BRAND varies: check the maker too.
      */
     static final boolean TCL = is("TCL"), VESTEL = is("Vestel"), KTC = is("KTC"), SONY = is("Sony"), FORMOVIE = is("Formovie"),
-            HISENSE = is("Hisense");
+            HISENSE = is("Hisense"), DCOLOR = is("Dcolor") || is("SDMC");
     /**
      * Xiaomi TVs whose remote has a Home button and hands every app button to Xiaomi's receiver, which stays on
      * (MiTV-AXSO2, Amlogic, Android TV 11 tested): only the PatchWall button (BUTTON_5) is ours, left to the TV until an
@@ -64,7 +64,7 @@ final class RemoteKeys {
     private static long lastDown;
 
     static boolean supported() {
-        return TCL || STEM_NETFLIX || KTC || SONY || XIAOMI || HISENSE;
+        return TCL || STEM_NETFLIX || KTC || SONY || XIAOMI || HISENSE || DCOLOR;
     }
 
     /** The key service is on only where the filter is safe, and while a button opens something (else it has no work). */

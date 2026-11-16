@@ -52,10 +52,14 @@ final class Prefs {
      */
     static final int KEY_HISENSE_PRIME = 295, KEY_HISENSE_YOUTUBE = KeyEvent.KEYCODE_BUTTON_3, KEY_HISENSE_DISNEY = 607,
             KEY_HISENSE_APPS = 284, KEY_HISENSE_SETTINGS = KeyEvent.KEYCODE_NOTIFICATION, KEY_HISENSE_PROFILE = 288;
+    /** Dcolor (SDMC, GD1 4K; Vendor_0957_Product_0008.kl): Netflix (STEM_1), YouTube (BUTTON_4), Prime (BUTTON_8), Disney+ (BUTTON_12). */
+    static final int KEY_DCOLOR_NETFLIX = KeyEvent.KEYCODE_STEM_1, KEY_DCOLOR_YOUTUBE = KeyEvent.KEYCODE_BUTTON_4,
+            KEY_DCOLOR_PRIME = KeyEvent.KEYCODE_BUTTON_8, KEY_DCOLOR_DISNEY = KeyEvent.KEYCODE_BUTTON_12;
     /** A button's value that opens this home screen's All Apps. */
     static final String ALL_APPS = HomeMode.PKG + "#all";
     static final int[] KEYS = RemoteKeys.HISENSE ? new int[] {KEY_HISENSE_PRIME, KEY_HISENSE_YOUTUBE, KEY_HISENSE_DISNEY,
                     KEY_HISENSE_APPS, KEY_HISENSE_SETTINGS, KEY_HISENSE_PROFILE}
+            : RemoteKeys.DCOLOR ? new int[] {KEY_DCOLOR_NETFLIX, KEY_DCOLOR_YOUTUBE, KEY_DCOLOR_PRIME, KEY_DCOLOR_DISNEY}
             : RemoteKeys.SONY
             ? new int[] {KEY_SONY_CORE, KEY_SONY_NETFLIX, KEY_SONY_DISNEY, KEY_SONY_PRIME, KEY_SONY_YOUTUBE, KEY_SONY_CRUNCHYROLL,
                     KEY_SONY_PLAY}
@@ -247,15 +251,15 @@ final class Prefs {
         version++;
     }
 
-    static boolean quotes() { return sp().getBoolean("quotes", Config.SHOW_CRYPTO); }
-    static void setQuotes(boolean on) { put("quotes", on); }
+
+
 
     /** Your photos (Photos, sent from a computer) on the screensaver and behind the home screen, once imported. */
     static boolean photos() { return sp().getBoolean("photos", true); }
     static void setPhotos(boolean on) { put("photos", on); }
 
-    static boolean coin(int i) { return sp().getBoolean("coin" + i, true); }
-    static void setCoin(int i, boolean on) { put("coin" + i, on); }
+
+
 
     // MARK: - TMDB key
 
@@ -343,6 +347,15 @@ final class Prefs {
                 default: return "";
             }
         }
+        if (RemoteKeys.DCOLOR) {
+            switch (keyCode) {
+                case KEY_DCOLOR_NETFLIX: return "com.netflix.ninja";
+                case KEY_DCOLOR_YOUTUBE: return "com.google.android.youtube.tv";
+                case KEY_DCOLOR_PRIME: return "com.amazon.amazonvideo.livingroom";
+                case KEY_DCOLOR_DISNEY: return "com.disney.disneyplus";
+                default: return "";
+            }
+        }
         switch (keyCode) {
             case KEY_NETFLIX: case KEY_STEM_NETFLIX: return "com.netflix.ninja";
             case KEY_YOUTUBE: return "com.google.android.youtube.tv";
@@ -419,5 +432,13 @@ final class Prefs {
         StringBuilder sb = new StringBuilder();
         for (int key : KEYS) sb.append(key).append('=').append(key == keyCode ? pkg : keyApp(key)).append('\n');
         if (writeKeys(sb.toString())) version++;
+    }
+
+    static boolean airplayEnabled() {
+        return sp().getBoolean("airplay", true);
+    }
+
+    static void setAirplayEnabled(boolean on) {
+        put("airplay", on);
     }
 }

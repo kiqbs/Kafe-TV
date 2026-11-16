@@ -55,6 +55,23 @@ final class Recs {
         String imdb;            // IMDb id ("tt…") from TMDB, for Nuvio's deep links when available
         boolean detailed;
         java.io.File photo;     // one of your own photos (Photos): no title, no caption
+
+        Pick copy() {
+            Pick c = new Pick();
+            c.id = id;
+            c.kind = kind;
+            c.title = title;
+            c.backdrop = backdrop;
+            c.poster = poster;
+            c.meta = meta;
+            c.app = app;
+            c.pkg = pkg;
+            c.link = link;
+            c.imdb = imdb;
+            c.detailed = detailed;
+            c.photo = photo;
+            return c;
+        }
     }
 
     interface Listener { void onRecs(); }
@@ -172,6 +189,7 @@ final class Recs {
     private final Context context;
     private final SharedPreferences cache;
     private final ExecutorService io = Executors.newSingleThreadExecutor();
+    private final ExecutorService imageIo = Executors.newSingleThreadExecutor();
     private final Handler main = new Handler(Looper.getMainLooper());
     private final List<Listener> listeners = new ArrayList<>();
     private final Map<String, Poster> posters = new LinkedHashMap<>();   // narrow-card portraits, same keys as images
@@ -182,7 +200,7 @@ final class Recs {
     private volatile long listAt;
     private volatile boolean fetching;
     private volatile String error = "";
-    private volatile boolean light;     // light design: builds only the cards (all three tabs' cards fit in memory)
+    private volatile boolean light = true;     // light design: builds only the cards (all three tabs' cards fit in memory)
     private volatile long failedAt, keyStamp, linkRetryAt;
     private volatile String listLanguage = "";   // language used for the saved titles, genres and texts
 
@@ -217,6 +235,7 @@ final class Recs {
         } catch (RuntimeException e) {
             AppLog.w("recommendations: no network callback: " + e.getMessage());
         }
+        for (Pick p : wanted()) backdrop(p);
     }
 
     void addListener(Listener l) { if (!listeners.contains(l)) listeners.add(l); }
@@ -307,12 +326,26 @@ final class Recs {
 
     /** This hour's picks, movies only ("movie") or shows only ("tv"); null = both (the home screen tabs). */
     List<Pick> now(String kind) {
+        return nowFrom(picks, kind, true);
+    }
+
+    private static List<Pick> copyPicks(List<Pick> src) {
+        List<Pick> out = new ArrayList<>(src.size());
+        for (Pick p : src) out.add(p.copy());
+        return out;
+    }
+
+    /**
+     * Picks for this hour from `source`. When `onlyReady` is true (for the UI), only returns picks whose details and
+     * backdrop file are already on disk, so the screen never shows empty metadata or blank cards while a refresh runs.
+     */
+    private List<Pick> nowFrom(List<Pick> source, String kind, boolean onlyReady) {
         List<Pick> list = new ArrayList<>();
         if (!hasKey(context)) return list;    // no TMDB key: no recommendations
         boolean hasNuvio = nuvioPkg(context) != null;
         Map<String, Boolean> have = new HashMap<>();   // one look per app, not per title (this runs every 15 s)
-        for (Pick p : picks) {
-            if ((kind == null || kind.equals(p.kind))
+        for (Pick p : source) {
+            if ((kind == null || kind.equals(p.kind)) && (!onlyReady || (p.detailed && hasImage(p)))
                     && (!p.detailed || (p.pkg != null && ((hasNuvio && p.id > 0) || (!"nuvio".equals(p.app) && have.computeIfAbsent(p.pkg, this::installed)))))) list.add(p);   // app missing or switched off: skip
         }
         if (list.isEmpty()) return list;
@@ -393,9 +426,9 @@ final class Recs {
             if (b != null) return b;
             if (!pending.add(key)) return null;
         }
-        io.execute(() -> {
+        imageIo.execute(() -> {
             try {
-                loadImage(p);
+                loadImage(p, true);
             } finally {
                 synchronized (images) { pending.remove(key); }
             }
@@ -423,31 +456,71 @@ final class Recs {
         boolean stale = newKey || p != period || now - listAt > LIST_EVERY || now < listAt || picks.isEmpty()
                 || !listLanguage.equals(Ui.language);
         boolean missing = false;
-        for (Pick pick : wanted()) missing |= !pick.detailed || !hasImage(pick) || needsLink(pick);
+        for (Pick pick : wantedFrom(picks, false)) missing |= !pick.detailed || !hasImage(pick) || needsLink(pick);
+        for (Pick pick : picks) missing |= !pick.detailed || (pick.pkg != null && !hasImage(pick));
         if (!stale && !missing) return;
         keyStamp = stamp;
         fetching = true;
         io.execute(() -> {
+            boolean notified = false;
             try {
-                if (stale) fetchList(p);
+                List<Pick> staged = stale ? fetchList() : copyPicks(picks);
                 // One failing title doesn't stop the others; whatever has no app on the TV is not downloaded.
                 int failures = 0, tried = 0;
                 String last = "";
-                for (Pick pick : wanted()) {
-                    tried++;
-                    try {
-                        if (!pick.detailed) fetchDetails(pick);
-                        if (pick.pkg != null) download(pick);
-                    } catch (Exception e) {
-                        failures++;
-                        last = e.getMessage() == null ? e.toString() : e.getMessage();
+                java.util.Set<String> attempted = new java.util.HashSet<>();
+                for (int pass = 0; pass < 3; pass++) {
+                    boolean more = false;
+                    for (Pick pick : wantedFrom(staged, false)) {
+                        if (!attempted.add(key(pick))) continue;
+                        more = true;
+                        tried++;
+                        try {
+                            if (!pick.detailed) fetchDetails(pick);
+                            if (pick.pkg != null) {
+                                download(pick);
+                                loadImage(pick, false);
+                            }
+                        } catch (Exception e) {
+                            failures++;
+                            last = e.getMessage() == null ? e.toString() : e.getMessage();
+                        }
+                        findLink(pick);
                     }
-                    findLink(pick);
+                    if (!more) break;
                 }
-                save();
                 if (tried > 0 && failures == tried) throw new IOException(last);
+                picks = staged;
+                if (stale) {
+                    period = p;
+                    listAt = System.currentTimeMillis();
+                    listLanguage = Ui.language;
+                }
+                retainActiveImages();
+                save();
                 error = "";
                 failedAt = 0;
+                writeStatus();
+                notifyListeners();
+                notified = true;
+                // Complete the remaining items in the background so future hours already have their details and images on disk.
+                List<Pick> rest = copyPicks(picks);
+                boolean updatedRest = false;
+                for (Pick pick : rest) {
+                    if (!pick.detailed || (pick.pkg != null && !hasImage(pick))) {
+                        try {
+                            if (!pick.detailed) fetchDetails(pick);
+                            if (pick.pkg != null) download(pick);
+                            updatedRest = true;
+                        } catch (Exception ignored) {
+                        }
+                    }
+                }
+                if (updatedRest) {
+                    picks = rest;
+                    save();
+                    notifyListeners();
+                }
             } catch (Exception e) {
                 error = e.getMessage() == null ? e.toString() : e.getMessage();
                 failedAt = System.currentTimeMillis();
@@ -455,9 +528,21 @@ final class Recs {
             } finally {
                 fetching = false;
                 writeStatus();
-                notifyListeners();
+                if (!notified) notifyListeners();
             }
         });
+    }
+
+    private void retainActiveImages() {
+        java.util.Set<String> active = new java.util.HashSet<>();
+        for (Pick p : wanted()) if (p.backdrop != null) active.add(p.backdrop);
+        synchronized (images) {
+            java.util.Iterator<String> it = images.keySet().iterator();
+            while (images.size() > (light ? Prefs.cards() + 7 : 4) && it.hasNext()) {
+                if (!active.contains(it.next())) it.remove();
+            }
+            posters.keySet().retainAll(images.keySet());
+        }
     }
 
     /** Home screen design: the ready images are rebuilt for it (the light design uses cards, not the whole photo). */
@@ -534,10 +619,14 @@ final class Recs {
 
     /** This hour's picks for the three tabs (Explore, Movies, Shows), without repeats. */
     List<Pick> wanted() {
+        return wantedFrom(picks, true);
+    }
+
+    private List<Pick> wantedFrom(List<Pick> source, boolean onlyReady) {
         List<Pick> out = new ArrayList<>();
         java.util.Set<String> seen = new java.util.HashSet<>();
         for (String kind : new String[] {null, "movie", "tv"}) {
-            for (Pick p : now(kind)) if (seen.add(key(p))) out.add(p);
+            for (Pick p : nowFrom(source, kind, onlyReady)) if (seen.add(key(p))) out.add(p);
         }
         return out;
     }
@@ -553,7 +642,7 @@ final class Recs {
 
     // MARK: - TMDB
 
-    private void fetchList(int p) throws Exception {
+    private List<Pick> fetchList() throws Exception {
         // None of the services we know is on the TV (or hide_services hides them all): no region would change that.
         String nuvio = nuvioPkg(context);
         boolean any = nuvio != null;
@@ -619,10 +708,7 @@ final class Recs {
         alternate(list, seen, hotMovies, hotShows, 24);
         alternate(list, seen, newMovies, newShows, 24);
         if (list.isEmpty()) throw new IOException("TMDB returned no recommendations");
-        picks = list;
-        period = p;
-        listAt = System.currentTimeMillis();
-        listLanguage = Ui.language;
+        return list;
     }
 
     /** Language of titles and genres (TMDB's "fr-FR", "zh-CN"…); the services come from the region. */
@@ -1088,7 +1174,7 @@ final class Recs {
     }
 
     /** Reads the photo (≥ the UI's width) and builds the backdrop (Backdrop: cards plus frosted and glass versions). */
-    private void loadImage(Pick p) {
+    private void loadImage(Pick p, boolean notify) {
         synchronized (images) {
             if (images.containsKey(p.backdrop)) return;
         }
@@ -1111,10 +1197,10 @@ final class Recs {
             synchronized (images) {
                 images.put(p.backdrop, backdrop);
                 if (poster != null) posters.put(p.backdrop, poster);
-                while (images.size() > (forLight ? Prefs.cards() + 7 : 4)) images.remove(images.keySet().iterator().next());
+                while (images.size() > (forLight ? Prefs.cards() * 4 + 6 : 4)) images.remove(images.keySet().iterator().next());
                 posters.keySet().retainAll(images.keySet());
             }
-            notifyListeners();
+            if (notify) notifyListeners();
         } catch (IOException | RuntimeException | OutOfMemoryError e) {
             //noinspection ResultOfMethodCallIgnored
             f.delete();

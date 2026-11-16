@@ -381,7 +381,7 @@
   var TAB_KIND = [null, 'movie', 'tv'];
 
   function renderTop() {
-    $('title').textContent = tr('For You');
+    var title = $('title'); title.textContent = tr('For You'); el('span', 'head-time', title, formatDate('format|h:mm', Date.now())); var w = Data.weather; if (w && Prefs.weather() && !isNaN(w.temp)) { var wx = el('span', 'head-wx', title); sym(Data.symbol(w.code, w.isDay), wx); wx.appendChild(document.createTextNode(Data.degrees(w.temp))); }
     var tabs = $('tabs');
     tabs.innerHTML = '';
     var names = [tr('Explore'), tr('Movies'), tr('Shows')];
@@ -490,7 +490,7 @@
   function renderClock() {
     var d = new Date(), c = $('clock');
     c.firstChild.textContent = formatDate('format|h:mm', d.getTime());
-    c.lastChild.textContent = formatDate('format|EEEE, MMMM d', d.getTime());
+    c.lastChild.textContent = formatDate('format|EEEE, MMMM d', d.getTime()); var ht = $('title').querySelector('.head-time'); if (ht) ht.textContent = c.firstChild.textContent;
   }
 
   /** On the minute, so the clock never runs late (the 30-second refresh could, by up to 30 s). */
@@ -1516,7 +1516,7 @@
 
   function renderAll() {
     renderTop();
-    renderQuotes();
+    renderQuotes(); renderTop();
     cards = [];
     renderCards();
     renderShelf();
@@ -1560,7 +1560,7 @@
   }
 
   Data.onChange(function () {
-    renderQuotes();
+    renderQuotes(); renderTop();
     renderCards();
     renderPanels();
     checkNight();

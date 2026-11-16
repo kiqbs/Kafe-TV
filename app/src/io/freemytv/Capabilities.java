@@ -22,7 +22,7 @@ final class Capabilities {
 
     /** An option's needs. */
     static final String NEED_ADB = "adb", NEED_REMOTE_BUTTONS = "remote-buttons", NEED_OVERLAY = OVERLAY,
-            NEED_LIVE_TV = "live-tv", NEED_LISTENER = LISTENER;
+            NEED_LIVE_TV = "live-tv", NEED_INPUTS = "inputs", NEED_LISTENER = LISTENER;
 
     /** null where this TV has what `need` names; else why not, and what would change it, for the person to read. */
     static String missing(Context c, String need) {
@@ -38,6 +38,8 @@ final class Capabilities {
                         : refused(c, LISTENER) ? Ui.tr("This TV doesn't let apps see what's playing.") : null;
             case NEED_LIVE_TV:
                 return HomeApps.liveTv(c) != null ? null : Ui.tr("This TV has no live TV (antenna or cable) to open.");
+            case NEED_INPUTS:
+                return HomeApps.hasInputs(c) ? null : Ui.trf("Couldn't open {app}.", "app", Ui.tr("HDMI Inputs"));
             default:
                 return null;
         }

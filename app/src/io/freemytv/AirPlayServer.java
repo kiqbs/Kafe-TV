@@ -1,0 +1,958 @@
+package io.freemytv;
+
+import android.content.Context;
+import android.content.SharedPreferences;
+import android.media.AudioAttributes;
+import android.media.AudioFormat;
+import android.media.AudioTrack;
+import android.media.MediaCodec;
+import android.media.MediaFormat;
+import android.net.wifi.WifiManager;
+import android.os.Build;
+import android.provider.Settings;
+
+import java.io.ByteArrayOutputStream;
+import java.io.DataInputStream;
+import java.io.EOFException;
+import java.io.IOException;
+import java.io.InputStream;
+import java.io.OutputStream;
+import java.net.DatagramPacket;
+import java.net.DatagramSocket;
+import java.net.InetAddress;
+import java.net.InetSocketAddress;
+import java.net.ServerSocket;
+import java.net.Socket;
+import java.nio.ByteBuffer;
+import java.nio.charset.StandardCharsets;
+import java.security.SecureRandom;
+import java.util.ArrayList;
+import java.util.Collections;
+import java.util.HashMap;
+import java.util.LinkedHashMap;
+import java.util.List;
+import java.util.Locale;
+import java.util.Map;
+
+import javax.crypto.Cipher;
+
+/**
+ * Built-in AirPlay Screen Mirroring + Audio receiver (RAOP + AirPlay Mirroring).
+ * Announces the TV on the local Wi-Fi network via mDNS (`_airplay._tcp` and `_raop._tcp`) using the Android TV's own
+ * device name, handles the FairPlay/Ed25519/X25519 RTSP handshake, and streams H.264 video + AAC-ELD audio to
+ * {@link AirPlayActivity}.
+ */
+final class AirPlayServer {
+    private static final String MODEL = "AppleTV3,2";
+    private static final String SRCVERS = "220.68";
+    private static final String PI_UUID = "2e388006-13ba-4041-9a67-25dd4a43d536";
+    private static final String DISPLAY_UUID = "e0ff8a27-6738-3d56-8a16-cc53aacee925";
+    private static final long FEATURES_LOW = 0x5A7FFEE6L;
+    private static final long FEATURES_HIGH = 0x0L;
+    private static final String FEATURES_STR = "0x5A7FFEE6,0x0";
+
+    private static AirPlayServer instance;
+    private static volatile byte[] cachedCodecConfig;
+    private static volatile int cachedWidth = 1920;
+    private static volatile int cachedHeight = 1080;
+    private static final List<byte[]> pendingFrames = Collections.synchronizedList(new ArrayList<>());
+    private static volatile ClientSession activeClient;
+
+    private final Context context;
+    private WifiManager.MulticastLock multicastLock;
+    private ServerSocket serverSocket;
+    private volatile boolean running;
+    private String deviceIdColon;
+    private String deviceIdHex;
+    private String announcedName = "";
+
+    private AirPlayServer(Context c) {
+        context = c.getApplicationContext();
+        initPersistentIdentity();
+    }
+
+    static synchronized void startIfEnabled(Context c) {
+        if (!Prefs.airplayEnabled()) {
+            stopServer();
+            return;
+        }
+        if (!AirPlayCrypto.ensureLoaded()) return;
+        if (instance == null) {
+            instance = new AirPlayServer(c);
+        }
+        instance.start();
+    }
+
+    static synchronized void stopServer() {
+        if (instance != null) {
+            instance.stop();
+        }
+    }
+
+    /** Reads the user-configured device name from Android TV system settings, with Bluetooth name and model fallbacks. */
+    static String deviceName(Context c) {
+        try {
+            String n = Settings.Global.getString(c.getContentResolver(), Settings.Global.DEVICE_NAME);
+            if (n != null && !n.trim().isEmpty()) return n.trim();
+        } catch (Exception ignored) {
+        }
+        try {
+            String n = Settings.Secure.getString(c.getContentResolver(), "bluetooth_name");
+            if (n != null && !n.trim().isEmpty()) return n.trim();
+        } catch (Exception ignored) {
+        }
+        String m = Build.MODEL;
+        return m != null && !m.trim().isEmpty() ? m.trim() : "Free My TV";
+    }
+
+    static byte[] lastCodecConfig() {
+        return cachedCodecConfig;
+    }
+
+    static void onSurfaceReady(AirPlayActivity activity) {
+        byte[] cfg = cachedCodecConfig;
+        if (cfg != null) {
+            activity.configureDecoder(cfg, cachedWidth, cachedHeight);
+        }
+        synchronized (pendingFrames) {
+            for (byte[] f : pendingFrames) {
+                activity.decodeFrame(f, System.nanoTime() / 1000L);
+            }
+            pendingFrames.clear();
+        }
+    }
+
+    static void disconnectActiveSession() {
+        ClientSession s = activeClient;
+        if (s != null) s.close();
+    }
+
+    private void initPersistentIdentity() {
+        SharedPreferences sp = context.getSharedPreferences("airplay", Context.MODE_PRIVATE);
+        String macHex = sp.getString("mac", null);
+        String seedHex = sp.getString("seed", null);
+        SecureRandom rng = new SecureRandom();
+        if (macHex == null || macHex.length() != 12) {
+            byte[] m = new byte[6];
+            rng.nextBytes(m);
+            m[0] = (byte) ((m[0] & 0xfe) | 0x02); // locally administered unicast MAC
+            StringBuilder sb = new StringBuilder(12);
+            for (byte b : m) sb.append(String.format("%02X", b & 0xff));
+            macHex = sb.toString();
+            sp.edit().putString("mac", macHex).apply();
+        }
+        if (seedHex == null || seedHex.length() != 64) {
+            byte[] s = new byte[32];
+            rng.nextBytes(s);
+            StringBuilder sb = new StringBuilder(64);
+            for (byte b : s) sb.append(String.format("%02x", b & 0xff));
+            seedHex = sb.toString();
+            sp.edit().putString("seed", seedHex).apply();
+        }
+        deviceIdHex = macHex.toUpperCase(Locale.ROOT);
+        StringBuilder colon = new StringBuilder(17);
+        for (int i = 0; i < 6; i++) {
+            if (i > 0) colon.append(':');
+            colon.append(deviceIdHex, i * 2, i * 2 + 2);
+        }
+        deviceIdColon = colon.toString();
+        AirPlayCrypto.initIdentity(hexToBytes(seedHex));
+    }
+
+    private static byte[] hexToBytes(String hex) {
+        int len = hex.length() / 2;
+        byte[] out = new byte[len];
+        for (int i = 0; i < len; i++) {
+            out[i] = (byte) Integer.parseInt(hex.substring(i * 2, i * 2 + 2), 16);
+        }
+        return out;
+    }
+
+    private synchronized void start() {
+        String currentName = deviceName(context);
+        if (running) {
+            if (!currentName.equals(announcedName) && serverSocket != null) {
+                AirPlayCrypto.mdnsStop();
+                announcedName = currentName;
+                int port = serverSocket.getLocalPort();
+                AirPlayCrypto.mdnsStart(announcedName, deviceIdHex, deviceIdColon,
+                        AirPlayCrypto.serverPublicKeyHex(), port, port);
+            }
+            return;
+        }
+        running = true;
+        announcedName = currentName;
+        try {
+            WifiManager wm = (WifiManager) context.getApplicationContext().getSystemService(Context.WIFI_SERVICE);
+            if (wm != null) {
+                multicastLock = wm.createMulticastLock("freemytv_airplay");
+                multicastLock.setReferenceCounted(false);
+                multicastLock.acquire();
+            }
+        } catch (Exception e) {
+            AppLog.w("airplay: multicast lock error: " + e.getMessage());
+        }
+
+        try {
+            serverSocket = bindPort(5000);
+            int port = serverSocket.getLocalPort();
+            acceptLoop(serverSocket);
+            registerMdns(port, announcedName);
+            AppLog.w("airplay: listening as \"" + announcedName + "\" on port " + port);
+        } catch (Exception e) {
+            AppLog.w("airplay: failed to start server: " + e.getMessage());
+            stop();
+        }
+    }
+
+    private static ServerSocket bindPort(int preferred) throws IOException {
+        ServerSocket ss = new ServerSocket();
+        ss.setReuseAddress(true);
+        try {
+            ss.bind(new InetSocketAddress(preferred), 8);
+            return ss;
+        } catch (IOException busy) {
+            ss.bind(new InetSocketAddress(0), 8);
+            return ss;
+        }
+    }
+
+    private void acceptLoop(ServerSocket server) {
+        Thread t = new Thread(() -> {
+            while (running && !server.isClosed()) {
+                try {
+                    Socket sock = server.accept();
+                    sock.setTcpNoDelay(true);
+                    ClientSession session = new ClientSession(sock);
+                    new Thread(session::run, "airplay-client").start();
+                } catch (IOException e) {
+                    if (running) AppLog.w("airplay: accept error: " + e.getMessage());
+                }
+            }
+        }, "airplay-rtsp");
+        t.setDaemon(true);
+        t.start();
+    }
+
+    private synchronized void stop() {
+        running = false;
+        try {
+            AirPlayCrypto.mdnsStop();
+        } catch (Throwable ignored) {
+        }
+        disconnectActiveSession();
+        closeQuietly(serverSocket);
+        serverSocket = null;
+        if (multicastLock != null && multicastLock.isHeld()) {
+            try {
+                multicastLock.release();
+            } catch (Exception ignored) {
+            }
+        }
+    }
+
+    private Map<String, String> airplayTxtMap() {
+        Map<String, String> m = new LinkedHashMap<>();
+        m.put("deviceid", deviceIdColon);
+        m.put("features", FEATURES_STR);
+        m.put("pw", "false");
+        m.put("flags", "0x4");
+        m.put("model", MODEL);
+        m.put("pk", AirPlayCrypto.serverPublicKeyHex());
+        m.put("pi", PI_UUID);
+        m.put("srcvers", SRCVERS);
+        m.put("vv", "2");
+        return m;
+    }
+
+    private Map<String, String> raopTxtMap() {
+        Map<String, String> m = new LinkedHashMap<>();
+        m.put("ch", "2");
+        m.put("cn", "0,1,2,3");
+        m.put("da", "true");
+        m.put("et", "0,3,5");
+        m.put("vv", "2");
+        m.put("ft", FEATURES_STR);
+        m.put("am", MODEL);
+        m.put("md", "0,1,2");
+        m.put("rhd", "5.6.0.0");
+        m.put("pw", "false");
+        m.put("sr", "44100");
+        m.put("ss", "16");
+        m.put("sv", "false");
+        m.put("tp", "UDP");
+        m.put("txtvers", "1");
+        m.put("sf", "0x4");
+        m.put("vs", SRCVERS);
+        m.put("vn", "65537");
+        m.put("pk", AirPlayCrypto.serverPublicKeyHex());
+        return m;
+    }
+
+    private void registerMdns(int port, String name) {
+        try {
+            int rc = AirPlayCrypto.mdnsStart(name, deviceIdHex, deviceIdColon,
+                    AirPlayCrypto.serverPublicKeyHex(), port, port);
+            if (rc == 0) {
+                Thread announcer = new Thread(() -> {
+                    while (running) {
+                        try {
+                            Thread.sleep(5000);
+                        } catch (InterruptedException e) {
+                            break;
+                        }
+                        if (running) AirPlayCrypto.mdnsAnnounce();
+                    }
+                }, "airplay-mdns-announce");
+                announcer.setDaemon(true);
+                announcer.start();
+            } else {
+                AppLog.w("airplay: native mdnsd start failed: " + rc);
+            }
+        } catch (Throwable t) {
+            AppLog.w("airplay: native mdnsd error: " + t.getMessage());
+        }
+    }
+
+    // MARK: - Per-Connection RTSP + Mirroring + Audio Session
+
+    private final class ClientSession {
+        private final Socket controlSocket;
+        private final InetAddress clientAddr;
+        private final AirPlayCrypto.Session crypto = new AirPlayCrypto.Session();
+        private volatile boolean alive = true;
+        private ServerSocket eventServer;
+        private DatagramSocket timingSocket;
+        private ServerSocket mirrorServer;
+        private Socket mirrorStreamSocket;
+        private DatagramSocket audioDataSocket;
+        private DatagramSocket audioControlSocket;
+        private Cipher videoCipher;
+        private AudioTrack audioTrack;
+        private MediaCodec audioDecoder;
+        private int audioCompressionType = 8; // 8 = AAC-ELD, 2 = ALAC/PCM
+
+        ClientSession(Socket controlSocket) {
+            this.controlSocket = controlSocket;
+            this.clientAddr = controlSocket.getInetAddress();
+        }
+
+        void run() {
+            try {
+                InputStream in = controlSocket.getInputStream();
+                OutputStream out = controlSocket.getOutputStream();
+                while (alive && !controlSocket.isClosed()) {
+                    RtspRequest req = readRequest(in);
+                    if (req == null) break;
+                    handleRequest(req, out);
+                }
+            } catch (Exception e) {
+                if (alive) AppLog.w("airplay: session ended: " + e.getMessage());
+            } finally {
+                close();
+            }
+        }
+
+        private void handleRequest(RtspRequest req, OutputStream out) throws Exception {
+            String method = req.method;
+            String url = req.url;
+            String cseq = req.headers.get("cseq");
+            Map<String, String> resHeaders = new LinkedHashMap<>();
+            if (cseq != null) resHeaders.put("CSeq", cseq);
+            resHeaders.put("Server", "AirTunes/" + SRCVERS);
+            byte[] body = null;
+            int status = 200;
+            String statusText = "OK";
+
+            if ("GET".equals(method) && (url.startsWith("/info") || "/server-info".equals(url))) {
+                resHeaders.put("Content-Type", "application/x-apple-binary-plist");
+                body = buildInfoPlist();
+            } else if ("POST".equals(method) && "/pair-pin-start".equals(url)) {
+                body = new byte[0];
+            } else if ("POST".equals(method) && "/pair-setup".equals(url)) {
+                resHeaders.put("Content-Type", "application/octet-stream");
+                body = crypto.pairSetup();
+            } else if ("POST".equals(method) && "/pair-verify".equals(url)) {
+                resHeaders.put("Content-Type", "application/octet-stream");
+                body = crypto.pairVerify(req.body);
+                if (body == null) {
+                    status = 400;
+                    statusText = "Bad Request";
+                }
+            } else if ("POST".equals(method) && "/fp-setup".equals(url)) {
+                resHeaders.put("Content-Type", "application/octet-stream");
+                body = crypto.fairPlaySetup(req.body);
+                if (body == null) {
+                    status = 501;
+                    statusText = "Not Implemented";
+                }
+            } else if ("OPTIONS".equals(method)) {
+                resHeaders.put("Public", "SETUP, RECORD, PAUSE, FLUSH, TEARDOWN, OPTIONS, GET_PARAMETER, SET_PARAMETER");
+            } else if ("SETUP".equals(method)) {
+                resHeaders.put("Content-Type", "application/x-apple-binary-plist");
+                body = handleSetup(req.body);
+            } else if ("RECORD".equals(method)) {
+                resHeaders.put("Audio-Latency", "11025");
+                resHeaders.put("Audio-Jack-Status", "connected; type=analog");
+            } else if ("GET_PARAMETER".equals(method)) {
+                resHeaders.put("Content-Type", "text/parameters");
+                body = "volume: 0.000000\r\n".getBytes(StandardCharsets.US_ASCII);
+            } else if ("SET_PARAMETER".equals(method)) {
+                handleSetParameter(req);
+            } else if ("POST".equals(method) && ("/feedback".equals(url) || "/audioMode".equals(url))) {
+                body = new byte[0];
+            } else if ("FLUSH".equals(method)) {
+                body = new byte[0];
+            } else if ("TEARDOWN".equals(method)) {
+                handleTeardown(req.body);
+                body = new byte[0];
+            }
+
+            if (body == null) body = new byte[0];
+            resHeaders.put("Content-Length", Integer.toString(body.length));
+            StringBuilder head = new StringBuilder();
+            head.append("RTSP/1.0 ").append(status).append(' ').append(statusText).append("\r\n");
+            for (Map.Entry<String, String> e : resHeaders.entrySet()) {
+                head.append(e.getKey()).append(": ").append(e.getValue()).append("\r\n");
+            }
+            head.append("\r\n");
+            synchronized (out) {
+                out.write(head.toString().getBytes(StandardCharsets.US_ASCII));
+                if (body.length > 0) out.write(body);
+                out.flush();
+            }
+        }
+
+        private byte[] buildInfoPlist() throws IOException {
+            Map<String, Object> root = new LinkedHashMap<>();
+            root.put("txtAirPlay", AirPlayCrypto.buildTxtBytes(airplayTxtMap()));
+            root.put("txtRAOP", AirPlayCrypto.buildTxtBytes(raopTxtMap()));
+            root.put("features", (FEATURES_HIGH << 32) | FEATURES_LOW);
+            root.put("name", deviceName(context));
+            root.put("deviceID", deviceIdColon);
+            root.put("macAddress", deviceIdColon);
+            root.put("model", MODEL);
+            root.put("sourceVersion", SRCVERS);
+            root.put("vv", 2L);
+            root.put("statusFlags", 68L);
+            root.put("keepAliveLowPower", Boolean.TRUE);
+            root.put("keepAliveSendStatsAsBody", Boolean.TRUE);
+            root.put("pi", PI_UUID);
+            root.put("pk", AirPlayCrypto.serverPublicKey());
+            root.put("initialVolume", 0.0);
+
+            List<Object> audioFormats = new ArrayList<>();
+            for (long t : new long[] {100L, 101L}) {
+                Map<String, Object> af = new LinkedHashMap<>();
+                af.put("type", t);
+                af.put("audioInputFormats", 0x3fffffcL);
+                af.put("audioOutputFormats", 0x3fffffcL);
+                audioFormats.add(af);
+            }
+            root.put("audioFormats", audioFormats);
+
+            List<Object> audioLatencies = new ArrayList<>();
+            for (long t : new long[] {100L, 101L}) {
+                Map<String, Object> al = new LinkedHashMap<>();
+                al.put("type", t);
+                al.put("audioType", "default");
+                al.put("inputLatencyMicros", 0L);
+                al.put("outputLatencyMicros", 0L);
+                audioLatencies.add(al);
+            }
+            root.put("audioLatencies", audioLatencies);
+
+            List<Object> displays = new ArrayList<>();
+            Map<String, Object> d0 = new LinkedHashMap<>();
+            d0.put("uuid", DISPLAY_UUID);
+            d0.put("widthPhysical", 0L);
+            d0.put("heightPhysical", 0L);
+            d0.put("width", 1920L);
+            d0.put("height", 1080L);
+            d0.put("widthPixels", 1920L);
+            d0.put("heightPixels", 1080L);
+            d0.put("rotation", Boolean.FALSE);
+            d0.put("refreshRate", 1.0 / 60.0);
+            d0.put("maxFPS", 60L);
+            d0.put("overscanned", Boolean.TRUE);
+            d0.put("features", 14L);
+            displays.add(d0);
+            root.put("displays", displays);
+
+            return AirPlayCrypto.writeBplist(root);
+        }
+
+        @SuppressWarnings("unchecked")
+        private byte[] handleSetup(byte[] body) throws Exception {
+            Map<String, Object> req = AirPlayCrypto.parseBplist(body);
+            Map<String, Object> res = new LinkedHashMap<>();
+
+            Object ekeyObj = req.get("ekey");
+            Object eivObj = req.get("eiv");
+            if (ekeyObj instanceof byte[] && eivObj instanceof byte[]) {
+                ClientSession prev = activeClient;
+                if (prev != null && prev != this) prev.close();
+                activeClient = this;
+
+                crypto.setupKeys((byte[]) ekeyObj, (byte[]) eivObj);
+                int remoteTimingPort = req.get("timingPort") instanceof Number
+                        ? ((Number) req.get("timingPort")).intValue() : 0;
+                int localTimingPort = startTimingThread(remoteTimingPort);
+                int localEventPort = startEventServer();
+                res.put("timingPort", (long) localTimingPort);
+                res.put("eventPort", (long) localEventPort);
+            }
+
+            Object streamsObj = req.get("streams");
+            if (streamsObj instanceof List) {
+                List<?> reqStreams = (List<?>) streamsObj;
+                List<Object> resStreams = new ArrayList<>();
+                for (Object item : reqStreams) {
+                    if (!(item instanceof Map)) continue;
+                    Map<String, Object> sMap = (Map<String, Object>) item;
+                    int type = sMap.get("type") instanceof Number ? ((Number) sMap.get("type")).intValue() : -1;
+                    if (type == 110) {
+                        long streamConnId = sMap.get("streamConnectionID") instanceof Number
+                                ? ((Number) sMap.get("streamConnectionID")).longValue() : 0L;
+                        videoCipher = crypto.createVideoCipher(streamConnId);
+                        int dataPort = startMirrorServer();
+                        AirPlayActivity.open(context);
+                        Map<String, Object> rStream = new LinkedHashMap<>();
+                        rStream.put("type", 110L);
+                        rStream.put("dataPort", (long) dataPort);
+                        resStreams.add(rStream);
+                    } else if (type == 96) {
+                        if (sMap.get("ct") instanceof Number) {
+                            audioCompressionType = ((Number) sMap.get("ct")).intValue();
+                        }
+                        int[] ports = startAudioServer();
+                        Map<String, Object> rStream = new LinkedHashMap<>();
+                        rStream.put("type", 96L);
+                        rStream.put("dataPort", (long) ports[0]);
+                        rStream.put("controlPort", (long) ports[1]);
+                        resStreams.add(rStream);
+                    }
+                }
+                res.put("streams", resStreams);
+            }
+
+            return AirPlayCrypto.writeBplist(res);
+        }
+
+        private void handleSetParameter(RtspRequest req) {
+            String ct = req.headers.get("content-type");
+            if (ct != null && ct.contains("text/parameters") && req.body != null) {
+                String text = new String(req.body, StandardCharsets.US_ASCII);
+                for (String line : text.split("\r?\n")) {
+                    if (line.startsWith("volume:")) {
+                        try {
+                            float db = Float.parseFloat(line.substring(7).trim());
+                            float gain = db <= -30f ? 0f : (float) Math.pow(10.0, db / 20.0);
+                            AudioTrack at = audioTrack;
+                            if (at != null) at.setVolume(Math.max(0f, Math.min(1f, gain)));
+                        } catch (Exception ignored) {
+                        }
+                    }
+                }
+            }
+        }
+
+        @SuppressWarnings("unchecked")
+        private void handleTeardown(byte[] body) {
+            if (body != null && body.length > 0) {
+                Map<String, Object> req = AirPlayCrypto.parseBplist(body);
+                Object streamsObj = req.get("streams");
+                if (streamsObj instanceof List) {
+                    List<?> list = (List<?>) streamsObj;
+                    for (Object o : list) {
+                        if (o instanceof Map) {
+                            int type = ((Map<String, Object>) o).get("type") instanceof Number
+                                    ? ((Number) ((Map<String, Object>) o).get("type")).intValue() : -1;
+                            if (type == 110) {
+                                stopMirrorStream();
+                                AirPlayActivity.closeActive();
+                            } else if (type == 96) {
+                                stopAudioStream();
+                            }
+                        }
+                    }
+                    return;
+                }
+            }
+            close();
+        }
+
+        private int startEventServer() throws IOException {
+            if (eventServer != null) return eventServer.getLocalPort();
+            eventServer = new ServerSocket(0);
+            Thread t = new Thread(() -> {
+                try {
+                    Socket s = eventServer.accept();
+                    InputStream in = s.getInputStream();
+                    byte[] buf = new byte[512];
+                    while (alive && in.read(buf) >= 0) {
+                        // Keep event channel open until session ends
+                    }
+                } catch (Exception ignored) {
+                }
+            }, "airplay-event");
+            t.setDaemon(true);
+            t.start();
+            return eventServer.getLocalPort();
+        }
+
+        private int startTimingThread(int remotePort) throws IOException {
+            if (timingSocket != null) return timingSocket.getLocalPort();
+            timingSocket = new DatagramSocket(0);
+            timingSocket.setSoTimeout(3000);
+            if (remotePort > 0 && clientAddr != null) {
+                Thread t = new Thread(() -> {
+                    byte[] req = new byte[32];
+                    byte[] resp = new byte[32];
+                    req[0] = (byte) 0x80;
+                    req[1] = (byte) 0xd2;
+                    req[3] = 0x07;
+                    while (alive && timingSocket != null && !timingSocket.isClosed()) {
+                        try {
+                            long nowNs = System.nanoTime();
+                            long sec = (nowNs / 1_000_000_000L) + 2208988800L;
+                            long frac = ((nowNs % 1_000_000_000L) << 32) / 1_000_000_000L;
+                            ByteBuffer.wrap(req, 24, 8).putInt((int) sec).putInt((int) frac);
+                            DatagramPacket p = new DatagramPacket(req, req.length, clientAddr, remotePort);
+                            timingSocket.send(p);
+                            DatagramPacket rp = new DatagramPacket(resp, resp.length);
+                            timingSocket.receive(rp);
+                        } catch (Exception ignored) {
+                        }
+                        try {
+                            Thread.sleep(3000);
+                        } catch (InterruptedException e) {
+                            break;
+                        }
+                    }
+                }, "airplay-ntp");
+                t.setDaemon(true);
+                t.start();
+            }
+            return timingSocket.getLocalPort();
+        }
+
+        private int startMirrorServer() throws IOException {
+            stopMirrorStream();
+            mirrorServer = new ServerSocket(0);
+            Thread t = new Thread(this::runMirrorLoop, "airplay-mirror");
+            t.setDaemon(true);
+            t.start();
+            return mirrorServer.getLocalPort();
+        }
+
+        private void runMirrorLoop() {
+            try {
+                mirrorStreamSocket = mirrorServer.accept();
+                mirrorStreamSocket.setTcpNoDelay(true);
+                DataInputStream in = new DataInputStream(mirrorStreamSocket.getInputStream());
+                byte[] header = new byte[128];
+                byte[] pendingSpsPps = null;
+
+                while (alive && !mirrorStreamSocket.isClosed()) {
+                    in.readFully(header);
+                    int payloadSize = AirPlayCrypto.readIntLE(header, 0);
+                    int payloadType = header[4] & 0xff;
+                    long ptsUs = AirPlayCrypto.readLongLE(header, 8) / 1000L;
+                    if (payloadSize < 0 || payloadSize > 16 * 1024 * 1024) break;
+
+                    byte[] payload = new byte[payloadSize];
+                    if (payloadSize > 0) {
+                        in.readFully(payload);
+                    }
+
+                    if (payloadType == 0x01) {
+                        // Unencrypted codec config packet (AVCC SPS + PPS + dimensions in header)
+                        int w = Math.round(AirPlayCrypto.readFloatLE(header, 56));
+                        int h = Math.round(AirPlayCrypto.readFloatLE(header, 60));
+                        if (w <= 0 || h <= 0) {
+                            w = Math.round(AirPlayCrypto.readFloatLE(header, 40));
+                            h = Math.round(AirPlayCrypto.readFloatLE(header, 44));
+                        }
+                        if (w > 0 && h > 0) {
+                            cachedWidth = w;
+                            cachedHeight = h;
+                        }
+                        byte[] annexB = avccToAnnexBConfig(payload);
+                        if (annexB != null) {
+                            cachedCodecConfig = annexB;
+                            pendingSpsPps = annexB;
+                            AirPlayActivity act = AirPlayActivity.active();
+                            if (act != null) {
+                                act.configureDecoder(annexB, cachedWidth, cachedHeight);
+                            } else {
+                                AirPlayActivity.open(context);
+                            }
+                        }
+                    } else if (payloadType == 0x00 && payloadSize > 0 && videoCipher != null) {
+                        // Encrypted H.264 VCL NAL units (length-prefixed AVCC -> Annex-B start codes)
+                        byte[] decrypted = videoCipher.update(payload);
+                        if (decrypted != null && convertLengthPrefixedToAnnexB(decrypted)) {
+                            byte[] frameData;
+                            if (pendingSpsPps != null) {
+                                frameData = new byte[pendingSpsPps.length + decrypted.length];
+                                System.arraycopy(pendingSpsPps, 0, frameData, 0, pendingSpsPps.length);
+                                System.arraycopy(decrypted, 0, frameData, pendingSpsPps.length, decrypted.length);
+                                pendingSpsPps = null;
+                            } else {
+                                frameData = decrypted;
+                            }
+                            AirPlayActivity act = AirPlayActivity.active();
+                            if (act != null) {
+                                act.decodeFrame(frameData, ptsUs);
+                            } else {
+                                synchronized (pendingFrames) {
+                                    if (pendingFrames.size() > 30) pendingFrames.clear();
+                                    pendingFrames.add(frameData);
+                                }
+                            }
+                        }
+                    }
+                }
+            } catch (EOFException ignored) {
+            } catch (Exception e) {
+                if (alive) AppLog.w("airplay: mirror stream closed: " + e.getMessage());
+            } finally {
+                AirPlayActivity.closeActive();
+            }
+        }
+
+        private byte[] avccToAnnexBConfig(byte[] avcc) {
+            if (avcc == null || avcc.length < 11) return null;
+            int spsSize = ((avcc[6] & 0xff) << 8) | (avcc[7] & 0xff);
+            if (8 + spsSize + 3 > avcc.length) return null;
+            int ppsSize = ((avcc[8 + spsSize + 1] & 0xff) << 8) | (avcc[8 + spsSize + 2] & 0xff);
+            if (8 + spsSize + 3 + ppsSize > avcc.length) return null;
+
+            byte[] out = new byte[4 + spsSize + 4 + ppsSize];
+            out[3] = 1;
+            System.arraycopy(avcc, 8, out, 4, spsSize);
+            out[4 + spsSize + 3] = 1;
+            System.arraycopy(avcc, 8 + spsSize + 3, out, 4 + spsSize + 4, ppsSize);
+            return out;
+        }
+
+        private boolean convertLengthPrefixedToAnnexB(byte[] data) {
+            int pos = 0;
+            while (pos < data.length) {
+                if (pos + 4 > data.length) return false;
+                int naluLen = ((data[pos] & 0xff) << 24)
+                        | ((data[pos + 1] & 0xff) << 16)
+                        | ((data[pos + 2] & 0xff) << 8)
+                        | (data[pos + 3] & 0xff);
+                if (naluLen <= 0 || pos + 4 + naluLen > data.length) return false;
+                data[pos] = 0;
+                data[pos + 1] = 0;
+                data[pos + 2] = 0;
+                data[pos + 3] = 1;
+                pos += 4 + naluLen;
+            }
+            return pos == data.length;
+        }
+
+        private int[] startAudioServer() throws IOException {
+            stopAudioStream();
+            audioDataSocket = new DatagramSocket(0);
+            audioControlSocket = new DatagramSocket(0);
+            Thread t = new Thread(this::runAudioLoop, "airplay-audio");
+            t.setDaemon(true);
+            t.start();
+            return new int[] {audioDataSocket.getLocalPort(), audioControlSocket.getLocalPort()};
+        }
+
+        private void runAudioLoop() {
+            try {
+                int minBuf = AudioTrack.getMinBufferSize(44100, AudioFormat.CHANNEL_OUT_STEREO, AudioFormat.ENCODING_PCM_16BIT);
+                audioTrack = new AudioTrack.Builder()
+                        .setAudioAttributes(new AudioAttributes.Builder()
+                                .setUsage(AudioAttributes.USAGE_MEDIA)
+                                .setContentType(AudioAttributes.CONTENT_TYPE_MOVIE)
+                                .build())
+                        .setAudioFormat(new AudioFormat.Builder()
+                                .setEncoding(AudioFormat.ENCODING_PCM_16BIT)
+                                .setSampleRate(44100)
+                                .setChannelMask(AudioFormat.CHANNEL_OUT_STEREO)
+                                .build())
+                        .setBufferSizeInBytes(Math.max(minBuf * 2, 16384))
+                        .setTransferMode(AudioTrack.MODE_STREAM)
+                        .build();
+                audioTrack.play();
+
+                if (audioCompressionType == 8) {
+                    audioDecoder = MediaCodec.createDecoderByType(MediaFormat.MIMETYPE_AUDIO_AAC);
+                    MediaFormat fmt = MediaFormat.createAudioFormat(MediaFormat.MIMETYPE_AUDIO_AAC, 44100, 2);
+                    // AAC-ELD (AOT 39, 44100 Hz, 2 channels, 480 samples/frame) AudioSpecificConfig
+                    byte[] eldAsc = new byte[] {(byte) 0xF8, (byte) 0xE8, (byte) 0x50, (byte) 0x00};
+                    fmt.setByteBuffer("csd-0", ByteBuffer.wrap(eldAsc));
+                    audioDecoder.configure(fmt, null, null, 0);
+                    audioDecoder.start();
+                }
+
+                byte[] buf = new byte[2048];
+                DatagramPacket pkt = new DatagramPacket(buf, buf.length);
+                int lastSeq = -1;
+                MediaCodec.BufferInfo info = new MediaCodec.BufferInfo();
+
+                while (alive && audioDataSocket != null && !audioDataSocket.isClosed()) {
+                    audioDataSocket.receive(pkt);
+                    int len = pkt.getLength();
+                    if (len <= 12) continue;
+                    // Skip 4-byte AAC-ELD no-data marker (0x00 0x68 0x34 0x00)
+                    if (len == 16 && buf[12] == 0x00 && buf[13] == 0x68 && buf[14] == 0x34 && buf[15] == 0x00) {
+                        continue;
+                    }
+                    int seq = ((buf[2] & 0xff) << 8) | (buf[3] & 0xff);
+                    if (lastSeq != -1) {
+                        int diff = (short) (seq - lastSeq);
+                        if (diff <= 0) continue; // Deduplicate redundant AAC-ELD packets (sent 3x per frame)
+                    }
+                    lastSeq = seq;
+
+                    byte[] dec = crypto.decryptAudioPacket(buf, 12, len - 12);
+                    if (dec == null || dec.length == 0) continue;
+
+                    if (audioDecoder != null) {
+                        int inIdx = audioDecoder.dequeueInputBuffer(5000);
+                        if (inIdx >= 0) {
+                            ByteBuffer inBuf = audioDecoder.getInputBuffer(inIdx);
+                            if (inBuf != null) {
+                                inBuf.clear();
+                                inBuf.put(dec, 0, Math.min(dec.length, inBuf.remaining()));
+                                audioDecoder.queueInputBuffer(inIdx, 0, dec.length, 0, 0);
+                            }
+                        }
+                        int outIdx;
+                        while ((outIdx = audioDecoder.dequeueOutputBuffer(info, 0)) >= 0) {
+                            ByteBuffer outBuf = audioDecoder.getOutputBuffer(outIdx);
+                            if (outBuf != null && info.size > 0) {
+                                byte[] pcm = new byte[info.size];
+                                outBuf.position(info.offset);
+                                outBuf.get(pcm, 0, info.size);
+                                audioTrack.write(pcm, 0, pcm.length);
+                            }
+                            audioDecoder.releaseOutputBuffer(outIdx, false);
+                        }
+                    }
+                }
+            } catch (Exception ignored) {
+            } finally {
+                stopAudioStream();
+            }
+        }
+
+        private void stopMirrorStream() {
+            closeQuietly(mirrorStreamSocket);
+            closeQuietly(mirrorServer);
+            mirrorStreamSocket = null;
+            mirrorServer = null;
+        }
+
+        private void stopAudioStream() {
+            closeQuietly(audioDataSocket);
+            closeQuietly(audioControlSocket);
+            audioDataSocket = null;
+            audioControlSocket = null;
+            if (audioDecoder != null) {
+                try { audioDecoder.stop(); } catch (Exception ignored) {}
+                try { audioDecoder.release(); } catch (Exception ignored) {}
+                audioDecoder = null;
+            }
+            if (audioTrack != null) {
+                try { audioTrack.stop(); } catch (Exception ignored) {}
+                try { audioTrack.release(); } catch (Exception ignored) {}
+                audioTrack = null;
+            }
+        }
+
+        void close() {
+            if (!alive) return;
+            alive = false;
+            if (activeClient == this) {
+                activeClient = null;
+                AirPlayActivity.closeActive();
+            }
+            stopMirrorStream();
+            stopAudioStream();
+            closeQuietly(eventServer);
+            closeQuietly(timingSocket);
+            closeQuietly(controlSocket);
+        }
+    }
+
+    // MARK: - RTSP Wire Reader
+
+    private static final class RtspRequest {
+        String method;
+        String url;
+        final Map<String, String> headers = new HashMap<>();
+        byte[] body;
+    }
+
+    private static RtspRequest readRequest(InputStream in) throws IOException {
+        String firstLine = readLine(in);
+        if (firstLine == null) return null;
+        while (firstLine.isEmpty()) {
+            firstLine = readLine(in);
+            if (firstLine == null) return null;
+        }
+        String[] parts = firstLine.split(" ");
+        if (parts.length < 2) return null;
+        RtspRequest req = new RtspRequest();
+        req.method = parts[0].trim();
+        req.url = parts[1].trim();
+
+        String line;
+        while ((line = readLine(in)) != null && !line.isEmpty()) {
+            int colon = line.indexOf(':');
+            if (colon > 0) {
+                String k = line.substring(0, colon).trim().toLowerCase(Locale.ROOT);
+                String v = line.substring(colon + 1).trim();
+                req.headers.put(k, v);
+            }
+        }
+        String cl = req.headers.get("content-length");
+        if (cl != null) {
+            int len = Integer.parseInt(cl);
+            if (len > 0 && len < 4 * 1024 * 1024) {
+                req.body = new byte[len];
+                int read = 0;
+                while (read < len) {
+                    int n = in.read(req.body, read, len - read);
+                    if (n < 0) throw new EOFException();
+                    read += n;
+                }
+            }
+        }
+        return req;
+    }
+
+    private static String readLine(InputStream in) throws IOException {
+        ByteArrayOutputStream buf = new ByteArrayOutputStream(128);
+        int b;
+        boolean gotAny = false;
+        while ((b = in.read()) != -1) {
+            gotAny = true;
+            if (b == '\n') break;
+            if (b != '\r') buf.write(b);
+        }
+        if (!gotAny && buf.size() == 0) return null;
+        return new String(buf.toByteArray(), StandardCharsets.US_ASCII);
+    }
+
+    private static void closeQuietly(ServerSocket s) {
+        if (s != null) try { s.close(); } catch (Exception ignored) {}
+    }
+
+    private static void closeQuietly(Socket s) {
+        if (s != null) try { s.close(); } catch (Exception ignored) {}
+    }
+
+    private static void closeQuietly(DatagramSocket s) {
+        if (s != null) try { s.close(); } catch (Exception ignored) {}
+    }
+}
