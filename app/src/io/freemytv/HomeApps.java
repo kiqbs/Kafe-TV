@@ -57,7 +57,7 @@ final class HomeApps {
 
     static final int APP = 0, LIVE_TV = 1, INPUT = 2, ALL_APPS = 3, SETTINGS = 4, ANDROID_SETTINGS = 5, DEVICE = 6;
     /** The "HDMI Inputs" button: opens the bottom drawer on the inputs (the home screen handles it). */
-    static final int INPUTS = 7;
+    static final int INPUTS = 7, MONITOR = 8;
     /** Image size of each card (16:9; on screen it shows up to ~330 px wide). */
     static final int TILE_W = 384, TILE_H = 216;
 
@@ -247,10 +247,10 @@ final class HomeApps {
     // MARK: - Top buttons (the round ones at the top right)
 
     static final String TOP_LIVE = "live", TOP_INPUTS = "inputs", TOP_SETTINGS = "settings",
-            TOP_APPS = "apps", TOP_TV_SETTINGS = "tv-settings";
+            TOP_APPS = "apps", TOP_TV_SETTINGS = "tv-settings", TOP_MONITOR = "monitor";
     static final List<String> TOP_DEFAULT = Collections.unmodifiableList(java.util.Arrays.asList(TOP_LIVE, TOP_INPUTS, TOP_SETTINGS));
     static final List<String> TOP_ALL = Collections.unmodifiableList(java.util.Arrays.asList(
-            TOP_LIVE, TOP_INPUTS, TOP_SETTINGS, TOP_APPS, TOP_TV_SETTINGS));
+            TOP_LIVE, TOP_INPUTS, TOP_SETTINGS, TOP_APPS, TOP_TV_SETTINGS, TOP_MONITOR));
     static final int MAX_TOP = TOP_ALL.size();
 
     /** The keys of the top buttons, in order (Settings > Top Buttons; by default Live TV, HDMI Inputs, Settings). */
@@ -279,6 +279,7 @@ final class HomeApps {
             case TOP_INPUTS: return action(INPUTS, TOP_INPUTS, Ui.tr("HDMI Inputs"), "hdmi");
             case TOP_APPS: return action(ALL_APPS, TOP_APPS, Ui.tr("All Apps"), "apps");
             case TOP_TV_SETTINGS: return action(ANDROID_SETTINGS, TOP_TV_SETTINGS, Ui.tr("TV Settings"), "tv_settings");
+            case TOP_MONITOR: return action(MONITOR, TOP_MONITOR, "Monitor", "cast");
             default: return action(SETTINGS, TOP_SETTINGS, Ui.tr("light|Settings"), "settings");
         }
     }
@@ -583,6 +584,9 @@ final class HomeApps {
                 break;
             case ANDROID_SETTINGS:
                 intent = new Intent(Settings.ACTION_SETTINGS);
+                break;
+            case MONITOR:
+                intent = new Intent().setComponent(new ComponentName(a, MonitorActivity.class));
                 break;
             case DEVICE:
                 // A fresh task: else Back walks through whatever the maker's settings app had open before
