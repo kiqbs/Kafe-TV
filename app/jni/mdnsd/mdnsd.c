@@ -1038,6 +1038,11 @@ int mdnsd_start(mdnsd_t *mdnsd)
     mdnsd->ipv4_addr = mdns_get_default_ipv4();
     mdns_get_default_ipv6(mdnsd->ipv6_addr, &mdnsd->ipv6_scope_id);
 
+    if (mdnsd->ipv4_addr == 0 && !mdns_has_ipv6_addr(mdnsd->ipv6_addr)) {
+        MUTEX_UNLOCK(mdnsd->mutex);
+        return -1;
+    }
+
     mdnsd->sock_fd4 = mdns_open_socket4(mdnsd->ipv4_addr);
     if (mdnsd->sock_fd4 < 0) {
         error4 = mdnsd->sock_fd4;

@@ -7,8 +7,13 @@ import android.media.AudioFormat;
 import android.media.AudioTrack;
 import android.media.MediaCodec;
 import android.media.MediaFormat;
+import android.net.ConnectivityManager;
+import android.net.LinkProperties;
+import android.net.Network;
 import android.net.wifi.WifiManager;
 import android.os.Build;
+import android.os.Handler;
+import android.os.Looper;
 import android.provider.Settings;
 
 import java.io.ByteArrayOutputStream;
@@ -59,9 +64,13 @@ final class AirPlayServer {
     private static volatile ClientSession activeClient;
 
     private final Context context;
+    private final Handler mainHandler = new Handler(Looper.getMainLooper());
     private WifiManager.MulticastLock multicastLock;
+    private ConnectivityManager.NetworkCallback networkCallback;
     private ServerSocket serverSocket;
+    private Thread announcerThread;
     private volatile boolean running;
+    private volatile boolean mdnsRegistered;
     private String deviceIdColon;
     private String deviceIdHex;
     private String announcedName = "";
@@ -69,6 +78,50 @@ final class AirPlayServer {
     private AirPlayServer(Context c) {
         context = c.getApplicationContext();
         initPersistentIdentity();
+        registerNetworkCallback();
+    }
+
+    private void registerNetworkCallback() {
+        try {
+            ConnectivityManager cm = context.getSystemService(ConnectivityManager.class);
+            if (cm != null) {
+                networkCallback = new ConnectivityManager.NetworkCallback() {
+                    @Override public void onAvailable(Network network) {
+                        mainHandler.postDelayed(AirPlayServer.this::onNetworkChanged, 1000);
+                    }
+                    @Override public void onLinkPropertiesChanged(Network network, LinkProperties lp) {
+                        mainHandler.postDelayed(AirPlayServer.this::onNetworkChanged, 500);
+                    }
+                    @Override public void onLost(Network network) {
+                        mainHandler.post(AirPlayServer.this::onNetworkLost);
+                    }
+                };
+                cm.registerDefaultNetworkCallback(networkCallback);
+            }
+        } catch (Throwable t) {
+            AppLog.w("airplay: network callback unavailable: " + t.getMessage());
+        }
+    }
+
+    private synchronized void onNetworkChanged() {
+        if (!Prefs.airplayEnabled()) return;
+        if (!running) {
+            start();
+            return;
+        }
+        acquireMulticastLock();
+        String currentName = deviceName(context);
+        if (!currentName.equals(announcedName)) {
+            announcedName = currentName;
+        }
+        mdnsRegistered = false;
+        if (announcerThread != null) {
+            announcerThread.interrupt();
+        }
+    }
+
+    private synchronized void onNetworkLost() {
+        mdnsRegistered = false;
     }
 
     static synchronized void startIfEnabled(Context c) {
@@ -169,36 +222,33 @@ final class AirPlayServer {
     }
 
     private synchronized void start() {
+        if (!Prefs.airplayEnabled()) return;
+        if (!AirPlayCrypto.ensureLoaded()) return;
+
         String currentName = deviceName(context);
-        if (running) {
-            if (!currentName.equals(announcedName) && serverSocket != null) {
-                AirPlayCrypto.mdnsStop();
-                announcedName = currentName;
-                int port = serverSocket.getLocalPort();
-                AirPlayCrypto.mdnsStart(announcedName, deviceIdHex, deviceIdColon,
-                        AirPlayCrypto.serverPublicKeyHex(), port, port);
+        announcedName = currentName;
+
+        if (running && serverSocket != null && !serverSocket.isClosed()) {
+            acquireMulticastLock();
+            mdnsRegistered = false;
+            if (announcerThread != null && announcerThread.isAlive()) {
+                announcerThread.interrupt();
+            } else {
+                startAnnouncer();
             }
             return;
         }
+
         running = true;
-        announcedName = currentName;
-        try {
-            WifiManager wm = (WifiManager) context.getApplicationContext().getSystemService(Context.WIFI_SERVICE);
-            if (wm != null) {
-                multicastLock = wm.createMulticastLock("freemytv_airplay");
-                multicastLock.setReferenceCounted(false);
-                multicastLock.acquire();
-            }
-        } catch (Exception e) {
-            AppLog.w("airplay: multicast lock error: " + e.getMessage());
-        }
+        acquireMulticastLock();
 
         try {
-            serverSocket = bindPort(5000);
-            int port = serverSocket.getLocalPort();
-            acceptLoop(serverSocket);
-            registerMdns(port, announcedName);
-            AppLog.w("airplay: listening as \"" + announcedName + "\" on port " + port);
+            if (serverSocket == null || serverSocket.isClosed()) {
+                serverSocket = bindPort(5000);
+                acceptLoop(serverSocket);
+            }
+            startAnnouncer();
+            AppLog.w("airplay: listening as \"" + announcedName + "\" on port " + serverSocket.getLocalPort());
         } catch (Exception e) {
             AppLog.w("airplay: failed to start server: " + e.getMessage());
             stop();
@@ -236,6 +286,11 @@ final class AirPlayServer {
 
     private synchronized void stop() {
         running = false;
+        mdnsRegistered = false;
+        if (announcerThread != null) {
+            announcerThread.interrupt();
+            announcerThread = null;
+        }
         try {
             AirPlayCrypto.mdnsStop();
         } catch (Throwable ignored) {
@@ -243,12 +298,7 @@ final class AirPlayServer {
         disconnectActiveSession();
         closeQuietly(serverSocket);
         serverSocket = null;
-        if (multicastLock != null && multicastLock.isHeld()) {
-            try {
-                multicastLock.release();
-            } catch (Exception ignored) {
-            }
-        }
+        releaseMulticastLock();
     }
 
     private Map<String, String> airplayTxtMap() {
@@ -289,28 +339,69 @@ final class AirPlayServer {
         return m;
     }
 
-    private void registerMdns(int port, String name) {
-        try {
-            int rc = AirPlayCrypto.mdnsStart(name, deviceIdHex, deviceIdColon,
-                    AirPlayCrypto.serverPublicKeyHex(), port, port);
-            if (rc == 0) {
-                Thread announcer = new Thread(() -> {
-                    while (running) {
-                        try {
-                            Thread.sleep(5000);
-                        } catch (InterruptedException e) {
-                            break;
+    private synchronized void startAnnouncer() {
+        if (announcerThread != null && announcerThread.isAlive()) {
+            announcerThread.interrupt();
+            return;
+        }
+        announcerThread = new Thread(() -> {
+            while (running) {
+                int port = (serverSocket != null) ? serverSocket.getLocalPort() : 5000;
+                String name = announcedName;
+                if (!mdnsRegistered) {
+                    try {
+                        int rc = AirPlayCrypto.mdnsStart(name, deviceIdHex, deviceIdColon,
+                                AirPlayCrypto.serverPublicKeyHex(), port, port);
+                        if (rc == 0) {
+                            mdnsRegistered = true;
+                            AppLog.w("airplay: native mdnsd registered as \"" + name + "\" on port " + port);
+                        } else {
+                            AppLog.w("airplay: native mdnsd start pending (network not ready yet, code " + rc + ")");
                         }
-                        if (running) AirPlayCrypto.mdnsAnnounce();
+                    } catch (Throwable t) {
+                        AppLog.w("airplay: native mdnsd error: " + t.getMessage());
                     }
-                }, "airplay-mdns-announce");
-                announcer.setDaemon(true);
-                announcer.start();
-            } else {
-                AppLog.w("airplay: native mdnsd start failed: " + rc);
+                } else {
+                    try {
+                        AirPlayCrypto.mdnsAnnounce();
+                    } catch (Throwable ignored) {
+                    }
+                }
+
+                try {
+                    Thread.sleep(mdnsRegistered ? 5000 : 2500);
+                } catch (InterruptedException e) {
+                    // Woken up by network change, name change, or stop
+                }
             }
-        } catch (Throwable t) {
-            AppLog.w("airplay: native mdnsd error: " + t.getMessage());
+        }, "airplay-mdns-announce");
+        announcerThread.setDaemon(true);
+        announcerThread.start();
+    }
+
+    private void acquireMulticastLock() {
+        try {
+            if (multicastLock == null) {
+                WifiManager wm = (WifiManager) context.getApplicationContext().getSystemService(Context.WIFI_SERVICE);
+                if (wm != null) {
+                    multicastLock = wm.createMulticastLock("freemytv_airplay");
+                    multicastLock.setReferenceCounted(false);
+                }
+            }
+            if (multicastLock != null && !multicastLock.isHeld()) {
+                multicastLock.acquire();
+            }
+        } catch (Exception e) {
+            AppLog.w("airplay: multicast lock error: " + e.getMessage());
+        }
+    }
+
+    private void releaseMulticastLock() {
+        if (multicastLock != null && multicastLock.isHeld()) {
+            try {
+                multicastLock.release();
+            } catch (Exception ignored) {
+            }
         }
     }
 

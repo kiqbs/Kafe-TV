@@ -94,6 +94,9 @@ Java_io_freemytv_AirPlayCrypto_mdnsStart(JNIEnv *env, jclass cls,
     int ret = mdnsd_start(g_mdnsd);
     if (ret == 0) {
         mdnsd_announce(g_mdnsd, MDNSD_TTL_SERVICE);
+    } else {
+        mdnsd_destroy(g_mdnsd);
+        g_mdnsd = NULL;
     }
 
     (*env)->ReleaseStringUTFChars(env, nameStr, name);
