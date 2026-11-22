@@ -1,120 +1,169 @@
 <div align="center">
 
-<img src="docs/assets/icon-512.png" width="96" alt="">
+<img src="docs/assets/icon-512.png" width="96" alt="Kafe TV icon">
 
-# Free My TV
+# Kafe TV
 
-**Uma tela inicial rápida, limpa e sem anúncios para Google TV / Android TV, LG (webOS) e Samsung (Tizen).**
+**A fast, clean, ad-free home screen for Google TV / Android TV, LG (webOS), and Samsung (Tizen).**
 
-Recomendações em alta dos seus próprios apps de streaming, receptor **AirPlay** nativo para espelhar iPhone/iPad, previsão do tempo num piscar de olhos, cabeçalho com relógio e clima, e visual que acompanha o pôr do sol.<br>
-Sem anúncios. Sem telemetria. Um botão para voltar ao original.
+Liquid Glass design, built-in **AirPlay** receiver for iPhone & iPad, sunset-aware day/night themes, live weather, QR-code phone photo uploads, and streaming picks from your own apps.<br>
+No ads. No telemetry. One click to return to the stock launcher.
 
-<img src=".github/preview.webp" width="880" alt="Tela inicial do Free My TV">
+![Android TV](https://img.shields.io/badge/Android%20TV%20%2F%20Google%20TV-API%2026%2B-3DDC84?logo=android&logoColor=white)
+![webOS](https://img.shields.io/badge/LG-webOS-A50034)
+![Tizen](https://img.shields.io/badge/Samsung-Tizen%202.3%2B-1428A0)
+![License: MIT](https://img.shields.io/badge/License-MIT-blue.svg)
+
+<br>
+
+<img src=".github/preview.png" width="880" alt="Kafe TV home screen">
 
 </div>
 
 ---
 
-## O que o app oferece
+## What's New in Kafe TV
 
-- **Zero anúncios.** Sem fileiras patrocinadas, banners ou trailers automáticos.
-- **Receptor AirPlay nativo (iPhone / iPad).** Espelhe a tela e o áudio do seu iPhone ou iPad diretamente na Android TV sem precisar de aplicativos pagos ou de terceiros. A TV aparece automaticamente na Central de Controle do iOS com o próprio nome configurado no sistema Android, ajusta a proporção em retrato ou paisagem e pode ser ativada/desativada em *Configurações da Tela Inicial → AirPlay*.
-- **Seus apps em destaque na prateleira Liquid Glass.** Ícones estilizados com as cores de cada marca (Netflix, YouTube, SmartTube, Globoplay, Prime Video, Disney+, Max, Crunchyroll, Nuvio, LocalSend, Apple TV, Spotify, Plex, Stremio, Kodi, VLC e mais). Segure **OK** em qualquer app para reordenar direto na tela inicial.
-- **Em alta nos seus apps ("Para você").** De 3 a 6 recomendações renovadas a cada hora a partir do catálogo do TMDB, filtradas apenas pelos serviços de streaming instalados na sua TV (com suporte a deep links diretos no **Nuvio** ou biblioteca pessoal do **Plex**). Atualização atômica em segundo plano com pré-carregamento em disco e RAM para que os cards nunca fiquem vazios ao ligar a TV. O cabeçalho exibe a saudação ao lado do **relógio e do clima atual** (ícone + temperatura).
-- **Continuar Assistindo** (*Google TV e Android TV*). Em *Configurações da Tela Inicial → Topo da tela*, escolha entre **Sugestões**, **Continuar assistindo** (retoma filmes e séries de onde parou) ou **Relógio**.
-- **Botões do Topo personalizáveis.** Escolha e ordene até 3 atalhos rápidos no canto superior direito: **TV ao vivo**, **Entradas HDMI** (desativado automaticamente em TV Sticks sem entradas HDMI), **Todos os apps** e **Configurações da TV**.
-- **Remapeamento de botões do controle remoto.** Configure o que cada botão dedicado do controle abre (*Netflix, YouTube, Prime Video, Disney+* no **Dcolor GD1 4K**, além de controles TCL, Sony, Hisense, Xiaomi, Vestel e KTC).
-- **Gaveta inferior com Clima e Atalhos.** Pressione para baixo na prateleira para abrir as entradas da TV, atalhos rápidos e o card completo de **Clima** (temperatura atual, condição, máxima/mínima, previsão das próximas 6 horas ou 5 dias, nascer e pôr do sol via Open-Meteo).
-- **Tocando agora.** Exibe música, podcast ou rádio em reprodução em segundo plano na barra superior e no protetor de tela.
-- **Claro de dia, escuro à noite.** Acompanha automaticamente o horário real do pôr do sol da sua cidade.
-- **Protetor de tela integrado.** Fotos em tela cheia das recomendações (ou das **Suas Fotos** enviadas pelo computador) com efeito Ken Burns e relógio Liquid Glass.
-- **Desligar automático (Sleep Timer).** Desliga a TV após 5 minutos a 4 horas, com contador opcional sobre qualquer app.
-- **Seguro e reversível.** Sem necessidade de root. Nenhum pacote do sistema é desinstalado — um clique em *Original* restaura o launcher de fábrica, e o watchdog reverte sozinho caso ocorram falhas.
+Kafe TV started as a fork of [free-my-tv](https://github.com/simbasjungles/free-my-tv) and introduces a new identity (`io.kafetv`, v1.0) along with major features and visual refinements:
+
+- **Native AirPlay Receiver (iPhone & iPad)** — Mirror screen and audio from iOS/iPadOS directly to your Android TV without paid third-party apps. Built natively in Java + C/JNI (`libairplay.so` with `mdnsd`, FairPlay, Ed25519, and Curve25519), featuring low-latency H.264 `MediaCodec` video, AAC-ELD audio, automatic portrait/landscape scaling, automatic mDNS recovery on boot or Wi-Fi reconnect, and a toggle in *Home Settings → AirPlay*.
+- **Liquid Glass Clock Screen & Bundled 4K Wallpaper** — Refractive AGSL Liquid Glass clock paired with a bundled 4K mountain wallpaper, zero gray flash on startup, and unified screensaver fallback across Android TV, webOS, and Tizen.
+- **QR Code Phone Photo Manager** — Upload and delete your own screensaver/home photos straight from your phone over local Wi-Fi by scanning a QR code on the TV (*Screensaver → My Photos*), with no computer or ADB required.
+- **Reorganized Apple tvOS-Style Settings** — Clean, focused settings categories (*Home Screen, Home Settings, Picks, Screensaver, Weather, System, TV Settings*) with solid light/dark tvOS-inspired presentation.
+- **Long-Press App Context Menu** — Hold **OK** on any app in the shelf or *All Apps* to reorder, pin/unpin, inspect, or uninstall; pinned shelf apps remain accessible inside *All Apps*.
+- **Customizable Top-Right Quick Buttons** — Choose and reorder up to 3 quick shortcuts in the top-right corner (*Live TV*, *HDMI Inputs* — automatically hidden on streaming sticks without HDMI inputs, *All Apps*, and *TV Settings*).
+- **Atomic Background TMDB Caching & Nuvio Support** — Disk and RAM preloaded recommendations so cards never appear blank on wake, plus direct **Nuvio** deep links and personal **Plex** server picks.
+- **Dcolor GD1 4K Remote Button Remapping** — Dedicated remote button remapping for Dcolor GD1 4K alongside TCL, Sony, Hisense, Xiaomi, Vestel, KTC, and Formovie devices.
 
 ---
 
-## Compilação e Instalação (Google TV / Android TV)
+## Core Features
 
-### Pré-requisitos
-- **Na TV:** ative as *Opções do desenvolvedor* (*Configurações → Sistema → Sobre → Versão do SO da Android TV* 7 vezes) e ligue a **Depuração USB** (ou Depuração por Wi-Fi).
-- **No computador:** JDK 17+, Android SDK (`build-tools;34.0.0`, `platforms;android-34` e `ndk` para compilar o módulo nativo `libairplay.so`), `adb` e Git Bash (no Windows).
+- **Zero Ads & Zero Bloat** — No sponsored rows, promotional banners, or auto-playing trailers.
+- **Liquid Glass App Shelf** — Crisp brand-colored tiles (Netflix, YouTube, SmartTube, Globoplay, Prime Video, Disney+, HBO Max, Crunchyroll, Nuvio, LocalSend, Apple TV, Spotify, Plex, Stremio, Kodi, VLC, and more).
+- **Trending Picks & Continue Watching** — Choose between *Picks* (filtered to your installed streaming apps), Android TV's *Continue Watching* row, or the minimalist *Liquid Glass Clock* at the top of the home screen.
+- **Weather & Bottom Drawer** — Press down from the shelf to open TV inputs, quick shortcuts, and the full weather card (current conditions, daily high/low, 6-hour or 5-day forecast, and sunrise/sunset via Open-Meteo).
+- **Now Playing** — Displays currently playing music, podcasts, or radio in the top bar and on the screensaver.
+- **Sunset-Aware Light & Dark Theme** — Automatically switches between light and dark modes based on your city's real sunrise and sunset times.
+- **Built-In Screensaver** — Full-screen Ken Burns slideshow using trending artwork or your own uploaded photos, topped with a Liquid Glass clock.
+- **Sleep Timer** — Automatically turns off the TV after 5 minutes to 4 hours, with an optional floating countdown pill over any app.
+- **Safe & Reversible** — No root required. System packages are never uninstalled (only disabled per-user via local ADB). One click on *Original* restores everything, and a built-in watchdog automatically reverts if repeated crashes ever occur.
 
-### 1. Configurar (`config.properties`)
-Na primeira execução, o `./build.sh` cria o arquivo `config.properties` (ignorado pelo Git). Principais opções:
+---
 
-| Chave | Descrição | Padrão |
+## Installation
+
+### Google TV / Android TV
+
+#### Prerequisites
+- **On the TV:** Enable *Developer options* (*Settings → System → About → Android TV OS build* 7 times) and enable **USB debugging** (or **Wireless debugging**).
+- **On your computer:** JDK 17+, Android SDK (`build-tools;34.0.0`, `platforms;android-34`, and `ndk` to compile `libairplay.so`), `adb`, and Bash (Git Bash or WSL on Windows).
+
+#### 1. Configure (`config.properties`)
+Running `./build.sh` the first time creates `config.properties` (git-ignored) from `config.example.properties`. All settings are optional and can also be adjusted on the TV:
+
+| Key | Description | Default |
 |---|---|---|
-| `tmdb_key` | Chave gratuita da API do [TMDB](https://www.themoviedb.org/settings/api) (também pode ser enviada pelo celular via QR Code na TV) | vazio |
-| `tmdb_region` | País de catálogo dos streamings (`BR`, `US`, `PT`…) | `BR` |
-| `watchmode_key` | Chave opcional do [Watchmode](https://api.watchmode.com/) para abrir diretamente a página do título no app | vazio |
-| `plex_url`, `plex_token` | Endereço `plex.direct` e token opcionais do seu servidor Plex | vazio |
-| `latitude`, `longitude`, `city` | Coordenadas e nome da cidade inicial do clima (editável na TV em *Cidade*) | — |
-| `language` | `auto` (segue o idioma da TV) ou código (`pt`, `en`, `es`…) | `auto` |
-| `temperature` | `C`, `F` ou `auto` | `auto` |
-| `theme` | `auto` (escuro do pôr ao nascer do sol), `light` ou `dark` | `auto` |
-| `screensaver` | `true` usa o protetor de tela do Free My TV; `false` mantém o original da TV | `true` |
+| `tmdb_key` | Free [TMDB API key](https://www.themoviedb.org/settings/api) for trending picks (can also be sent from your phone via QR code on the TV) | empty |
+| `tmdb_region` | Two-letter streaming catalog region (`US`, `BR`, `PT`, `DE`, …) | `US` |
+| `watchmode_key` | Optional [Watchmode API key](https://api.watchmode.com/) to deep-link picks directly to title pages | empty |
+| `plex_url`, `plex_token` | Optional `plex.direct` URL and token to include your Plex server's latest titles | empty |
+| `latitude`, `longitude`, `city` | Initial weather coordinates and city name (editable on the TV under *Weather → City*) | — |
+| `language` | `auto` (follows TV language) or language code (`en`, `pt`, `es`, `de`, …) | `auto` |
+| `temperature` | `C`, `F`, or `auto` | `auto` |
+| `theme` | `auto` (dark from sunset to sunrise), `light`, or `dark` | `auto` |
+| `screensaver` | `true` to use Kafe TV's screensaver; `false` to keep the TV's original screensaver | `true` |
 
-### 2. Compilar e instalar via ADB
+#### 2. Build & Install
 ```bash
 ./build.sh
-adb connect <IP_DA_TV>:<PORTA>
-adb install -r FreeMyTV.apk
+adb connect <TV_IP>:<PORT>
+adb install -r KafeTV.apk
 ```
 
-### 3. Ativar na TV
-Abra o app **Free My TV** → **Tela Inicial** → **Free My TV** e aceite o alerta *Permitir depuração USB?* marcando *Sempre permitir*.
+> **Tip:** To build a generic APK without `config.properties` (auto-detecting city/region from the TV's time zone), run `./build.sh --generic`.
 
-Para voltar ao launcher original a qualquer momento: **Free My TV** → **Tela Inicial** → **Original**.
+#### 3. Activate on the TV
+Open **Kafe TV → Home Screen → Kafe TV** and accept the *Allow USB debugging?* prompt with *Always allow*.
+
+To switch back to the stock launcher at any time: **Kafe TV → Home Screen → Original**.
 
 ---
 
-## Suas próprias fotos no Protetor de Tela (opcional)
+### LG (webOS) & Samsung (Tizen)
 
-Com a TV conectada via ADB, envie fotos ou pastas inteiras do computador:
+Kafe TV includes a lightweight ES5 web version (`web/`) packaged for LG webOS and Samsung Tizen TVs:
 
 ```bash
-python3 tools/photos.py <IP_DA_TV> foto1.jpg ferias/
+# LG webOS (Developer Mode)
+python3 webos/build.py
+python3 webos/install.py <TV_IP>
+
+# Samsung Tizen (Developer Mode, signed with your Tizen/Samsung certificate profile)
+python3 tizen/build.py --sign <PROFILE>
+python3 tizen/install.py <TV_IP>
 ```
 
-As imagens são convertidas para 16:9 em 1080p, sem metadados de localização (EXIF), e gerenciadas em *Configurações da Tela Inicial → Minhas fotos* (até 100 fotos).
+---
+
+## Uploading Your Own Photos
+
+You can add up to 100 custom photos for the home screen and screensaver in two ways:
+
+1. **From your phone (QR Code):** On the TV, open **Kafe TV → Screensaver → My Photos**, scan the QR code with your phone on the same Wi-Fi network, and upload or delete photos directly in your browser.
+2. **From your computer (ADB):**
+   ```bash
+   python3 tools/photos.py <TV_IP> photo1.jpg holidays/
+   ```
+
+Photos are automatically cropped to 16:9 at 1080p with EXIF/GPS metadata stripped.
 
 ---
 
-## Arquitetura do Projeto
+## Architecture
 
-O aplicativo Android é construído **sem Gradle e sem dependências Java externas** (`aapt2 → clang (NDK) → javac → d8 → zipalign → apksigner`), gerando um APK enxuto de ~1.9 MB desenhado diretamente em `Canvas` a 60 fps com shaders AGSL (Liquid Glass).
+The Android app is built **without Gradle and with zero third-party Java dependencies** (`aapt2 → clang (NDK) → javac → d8 → zipalign → apksigner`), producing a lean ~3 MB APK rendered directly on a single `Canvas` at 60 fps with AGSL shaders.
 
-| Arquivo / Pasta | Função |
+| File / Directory | Purpose |
 |---|---|
-| [`HomeView.java`](app/src/io/freemytv/HomeView.java) | Tela inicial (cabeçalho com relógio/clima, cards, prateleira Liquid Glass, gaveta inferior e grade Todos os Apps) |
-| [`HomeApps.java`](app/src/io/freemytv/HomeApps.java) | Descoberta de apps, prateleira, botões do topo, entradas de TV e proteção em TV Sticks |
-| [`HomeMode.java`](app/src/io/freemytv/HomeMode.java) | Alternância entre modo Free My TV e Original via ADB local (`127.0.0.1:5555`), debloat seguro e lista `PROTECTED` |
-| [`AirPlayServer.java`](app/src/io/freemytv/AirPlayServer.java), [`AirPlayActivity.java`](app/src/io/freemytv/AirPlayActivity.java), [`AirPlayCrypto.java`](app/src/io/freemytv/AirPlayCrypto.java) | Receptor AirPlay nativo (RTSP, espelhamento de vídeo H.264 de baixa latência via `MediaCodec`, áudio AAC-ELD e Binary Plist) |
-| [`app/jni/`](app/jni) | Biblioteca nativa `libairplay.so` (C/JNI: anúncio `mdnsd` em IPv4/IPv6, FairPlay `playfair`, `Ed25519` e `Curve25519`) |
-| [`RemoteKeys.java`](app/src/io/freemytv/RemoteKeys.java) | Interceptação e remapeamento dos botões dedicados do controle remoto (Dcolor GD1 4K, TCL, Sony, Hisense, Xiaomi, etc.) |
-| [`Recs.java`](app/src/io/freemytv/Recs.java) | Recomendações do TMDB com staging atômico em segundo plano, integração Nuvio/Watchmode e Plex |
-| [`HomeData.java`](app/src/io/freemytv/HomeData.java) | Previsão do tempo, nascer/pôr do sol e busca de cidades (Open-Meteo) |
-| [`DreamView.java`](app/src/io/freemytv/DreamView.java) | Protetor de tela com efeito Ken Burns e relógio Liquid Glass |
-| [`SettingsActivity.java`](app/src/io/freemytv/SettingsActivity.java) | Interface de configurações da tela inicial, AirPlay, prateleira, botões do topo, controle remoto e chave TMDB |
-| [`KeyPage.java`](app/src/io/freemytv/KeyPage.java), [`Qr.java`](app/src/io/freemytv/Qr.java) | Servidor HTTP local temporário e gerador de QR Code para envio da chave TMDB pelo celular |
-| [`WatchNext.java`](app/src/io/freemytv/WatchNext.java), [`WatchArt.java`](app/src/io/freemytv/WatchArt.java) | Leitura e artes locais da fila *Continuar Assistindo* do Android TV |
-| [`SleepTimer.java`](app/src/io/freemytv/SleepTimer.java), [`SleepOverlay.java`](app/src/io/freemytv/SleepOverlay.java) | Temporizador de desligamento automático e pílula flutuante |
-| [`Watchdog.java`](app/src/io/freemytv/Watchdog.java) | Processo de segurança que restaura o launcher original em caso de falhas repetidas |
-| [`web/`](web), [`webos/`](webos), [`tizen/`](tizen) | Versão web e empacotadores para TVs LG (webOS) e Samsung (Tizen) |
-| [`tools/translate.py`](tools/translate.py) | Validador e gerenciador dos catálogos de tradução (`app/assets/i18n/*.json`) |
+| [`HomeView.java`](app/src/io/kafetv/HomeView.java) | Home screen rendering (Liquid Glass clock/weather header, picks, app shelf, bottom drawer, and All Apps grid) |
+| [`HomeApps.java`](app/src/io/kafetv/HomeApps.java) | App discovery, shelf management, customizable top buttons, TV inputs, and streaming-stick detection |
+| [`HomeMode.java`](app/src/io/kafetv/HomeMode.java) | Switching between Kafe TV and Original via local ADB (`127.0.0.1:5555`), safe debloat, and `PROTECTED` package guardrails |
+| [`AirPlayServer.java`](app/src/io/kafetv/AirPlayServer.java), [`AirPlayActivity.java`](app/src/io/kafetv/AirPlayActivity.java), [`AirPlayCrypto.java`](app/src/io/kafetv/AirPlayCrypto.java) | Native AirPlay receiver (RTSP, low-latency H.264 `MediaCodec` mirroring, AAC-ELD audio, Binary Plist) |
+| [`app/jni/`](app/jni) | Native `libairplay.so` library (C/JNI: IPv4/IPv6 `mdnsd` advertiser, FairPlay `playfair`, `Ed25519`, `Curve25519`) |
+| [`RemoteKeys.java`](app/src/io/kafetv/RemoteKeys.java), [`RemoteKeyService.java`](app/src/io/kafetv/RemoteKeyService.java) | Dedicated remote button remapping (Dcolor GD1 4K, TCL, Sony, Hisense, Xiaomi, Vestel, KTC, Formovie) |
+| [`Recs.java`](app/src/io/kafetv/Recs.java) | TMDB trending picks with atomic background caching, Nuvio/Watchmode deep links, and Plex integration |
+| [`HomeData.java`](app/src/io/kafetv/HomeData.java) | Weather forecasts, sunrise/sunset times, and city geocoding (Open-Meteo) |
+| [`DreamView.java`](app/src/io/kafetv/DreamView.java), [`GlassClock.java`](app/src/io/kafetv/GlassClock.java) | Ken Burns screensaver and AGSL Liquid Glass clock |
+| [`SettingsActivity.java`](app/src/io/kafetv/SettingsActivity.java) | Apple tvOS-inspired settings UI for home screen, AirPlay, shelf, top buttons, remote keys, weather, and TMDB key |
+| [`PhotoPage.java`](app/src/io/kafetv/PhotoPage.java), [`KeyPage.java`](app/src/io/kafetv/KeyPage.java), [`Qr.java`](app/src/io/kafetv/Qr.java) | Local one-time HTTP servers and QR code generator for phone photo uploads and TMDB key entry |
+| [`WatchNext.java`](app/src/io/kafetv/WatchNext.java), [`WatchArt.java`](app/src/io/kafetv/WatchArt.java) | Android TV *Continue Watching* channel reader and local artwork loader |
+| [`SleepTimer.java`](app/src/io/kafetv/SleepTimer.java), [`SleepOverlay.java`](app/src/io/kafetv/SleepOverlay.java) | Sleep timer scheduling and floating countdown overlay |
+| [`Watchdog.java`](app/src/io/kafetv/Watchdog.java) | Crash safety net that automatically restores the stock launcher after 3 crashes in 5 minutes |
+| [`web/`](web), [`webos/`](webos), [`tizen/`](tizen) | ES5 web home screen and packagers for LG webOS and Samsung Tizen |
+| [`tools/`](tools) | Build validation (`check.sh`), artwork generator (`make_art.py`), translation validator (`translate.py`), and photo uploader (`photos.py`) |
 
 ---
 
-## Privacidade
+## Privacy
 
-Sem contas, sem telemetria e sem rastreadores. O aplicativo se comunica exclusivamente com:
-- **TMDB** (`api.themoviedb.org` / `image.tmdb.org`) para buscar os títulos em alta e pôsteres quando uma chave TMDB está configurada;
-- **Open-Meteo** (`api.open-meteo.com` / `geocoding-api.open-meteo.com`) para o clima e horários do sol da cidade escolhida;
-- **Watchmode** e **Plex** apenas se você configurar suas respectivas chaves no `config.properties`;
-- **Rede local (Wi-Fi)** para anunciar o receptor AirPlay ao seu iPhone/iPad quando a opção *AirPlay* estiver ligada.
+No accounts, no analytics, no telemetry, and no trackers. Kafe TV communicates exclusively with:
+
+- **TMDB** (`api.tmdb.org` / `image.tmdb.org`) — trending picks and artwork (only when a TMDB key is configured).
+- **Open-Meteo** (`api.open-meteo.com` / `geocoding-api.open-meteo.com`) — weather forecasts and sunrise/sunset times for your selected city.
+- **Watchmode** / **Plex** — only if you explicitly configure their keys/URL in `config.properties`.
+- **Local Wi-Fi Network** — mDNS announcements for the AirPlay receiver (when enabled) and temporary local HTTP servers while the QR-code screens (*My Photos* / *TMDB Key*) are open.
 
 ---
 
-## Licença
+## Credits & Acknowledgments
 
-[MIT](LICENSE).
+- **Upstream Project:** Kafe TV is forked from and built upon **[Free My TV](https://github.com/simbasjungles/free-my-tv)** by [`simbasjungles`](https://github.com/simbasjungles) and its contributors. Huge thanks to them for creating the original fast, ad-free TV home screen foundation.
+- **Typography & Icons:** [Inter](https://rsms.me/inter/) font (OFL) and [Material Symbols](https://fonts.google.com/icons) (Apache 2.0).
+- **QR Code Encoder:** Based on [Project Nayuki's QR Code generator](https://www.nayuki.io/page/qr-code-generator-library) (MIT).
+
+---
+
+## License
+
+Released under the [MIT License](LICENSE).

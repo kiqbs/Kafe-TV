@@ -26,11 +26,11 @@ static void sanitize_host(const char *name, char *dst, size_t dst_len) {
     }
     while (j > 0 && clean[j - 1] == '-') j--;
     clean[j] = '\0';
-    snprintf(dst, dst_len, "%s.local", j > 0 ? clean : "freemytv");
+    snprintf(dst, dst_len, "%s.local", j > 0 ? clean : "kafetv");
 }
 
 JNIEXPORT jint JNICALL
-Java_io_freemytv_AirPlayCrypto_mdnsStart(JNIEnv *env, jclass cls,
+Java_io_kafetv_AirPlayCrypto_mdnsStart(JNIEnv *env, jclass cls,
         jstring nameStr, jstring hwHexStr, jstring deviceIdColonStr, jstring pkHexStr,
         jint raopPort, jint airplayPort) {
     (void)cls;
@@ -107,7 +107,7 @@ Java_io_freemytv_AirPlayCrypto_mdnsStart(JNIEnv *env, jclass cls,
 }
 
 JNIEXPORT void JNICALL
-Java_io_freemytv_AirPlayCrypto_mdnsAnnounce(JNIEnv *env, jclass cls) {
+Java_io_kafetv_AirPlayCrypto_mdnsAnnounce(JNIEnv *env, jclass cls) {
     (void)env;
     (void)cls;
     if (g_mdnsd) {
@@ -116,7 +116,7 @@ Java_io_freemytv_AirPlayCrypto_mdnsAnnounce(JNIEnv *env, jclass cls) {
 }
 
 JNIEXPORT void JNICALL
-Java_io_freemytv_AirPlayCrypto_mdnsStop(JNIEnv *env, jclass cls) {
+Java_io_kafetv_AirPlayCrypto_mdnsStop(JNIEnv *env, jclass cls) {
     (void)env;
     (void)cls;
     if (g_mdnsd) {
@@ -126,7 +126,7 @@ Java_io_freemytv_AirPlayCrypto_mdnsStop(JNIEnv *env, jclass cls) {
 }
 
 JNIEXPORT jbyteArray JNICALL
-Java_io_freemytv_AirPlayCrypto_fpSetup(JNIEnv *env, jclass cls, jbyteArray reqArr) {
+Java_io_kafetv_AirPlayCrypto_fpSetup(JNIEnv *env, jclass cls, jbyteArray reqArr) {
     (void)cls;
     if (!reqArr) return NULL;
     jsize len = (*env)->GetArrayLength(env, reqArr);
@@ -155,7 +155,7 @@ Java_io_freemytv_AirPlayCrypto_fpSetup(JNIEnv *env, jclass cls, jbyteArray reqAr
 }
 
 JNIEXPORT jbyteArray JNICALL
-Java_io_freemytv_AirPlayCrypto_fpDecrypt(JNIEnv *env, jclass cls, jbyteArray msg3Arr, jbyteArray ekeyArr) {
+Java_io_kafetv_AirPlayCrypto_fpDecrypt(JNIEnv *env, jclass cls, jbyteArray msg3Arr, jbyteArray ekeyArr) {
     (void)cls;
     if (!msg3Arr || !ekeyArr) return NULL;
     if ((*env)->GetArrayLength(env, msg3Arr) < 164 || (*env)->GetArrayLength(env, ekeyArr) < 72) return NULL;
@@ -176,7 +176,7 @@ Java_io_freemytv_AirPlayCrypto_fpDecrypt(JNIEnv *env, jclass cls, jbyteArray msg
 }
 
 JNIEXPORT void JNICALL
-Java_io_freemytv_AirPlayCrypto_ed25519Keypair(JNIEnv *env, jclass cls, jbyteArray seedArr, jbyteArray pubArr, jbyteArray privArr) {
+Java_io_kafetv_AirPlayCrypto_ed25519Keypair(JNIEnv *env, jclass cls, jbyteArray seedArr, jbyteArray pubArr, jbyteArray privArr) {
     (void)cls;
     uint8_t seed[32], pub[32], priv[64];
     (*env)->GetByteArrayRegion(env, seedArr, 0, 32, (jbyte *)seed);
@@ -186,7 +186,7 @@ Java_io_freemytv_AirPlayCrypto_ed25519Keypair(JNIEnv *env, jclass cls, jbyteArra
 }
 
 JNIEXPORT jbyteArray JNICALL
-Java_io_freemytv_AirPlayCrypto_ed25519Sign(JNIEnv *env, jclass cls, jbyteArray msgArr, jbyteArray pubArr, jbyteArray privArr) {
+Java_io_kafetv_AirPlayCrypto_ed25519Sign(JNIEnv *env, jclass cls, jbyteArray msgArr, jbyteArray pubArr, jbyteArray privArr) {
     (void)cls;
     jsize msgLen = (*env)->GetArrayLength(env, msgArr);
     jbyte *msg = (*env)->GetByteArrayElements(env, msgArr, NULL);
@@ -205,7 +205,7 @@ Java_io_freemytv_AirPlayCrypto_ed25519Sign(JNIEnv *env, jclass cls, jbyteArray m
 }
 
 JNIEXPORT jboolean JNICALL
-Java_io_freemytv_AirPlayCrypto_ed25519Verify(JNIEnv *env, jclass cls, jbyteArray sigArr, jbyteArray msgArr, jbyteArray pubArr) {
+Java_io_kafetv_AirPlayCrypto_ed25519Verify(JNIEnv *env, jclass cls, jbyteArray sigArr, jbyteArray msgArr, jbyteArray pubArr) {
     (void)cls;
     jsize msgLen = (*env)->GetArrayLength(env, msgArr);
     jbyte *msg = (*env)->GetByteArrayElements(env, msgArr, NULL);
@@ -219,7 +219,7 @@ Java_io_freemytv_AirPlayCrypto_ed25519Verify(JNIEnv *env, jclass cls, jbyteArray
 }
 
 JNIEXPORT jbyteArray JNICALL
-Java_io_freemytv_AirPlayCrypto_x25519(JNIEnv *env, jclass cls, jbyteArray secretArr, jbyteArray baseArr) {
+Java_io_kafetv_AirPlayCrypto_x25519(JNIEnv *env, jclass cls, jbyteArray secretArr, jbyteArray baseArr) {
     (void)cls;
     uint8_t secret[32], base[32], outBuf[32];
     (*env)->GetByteArrayRegion(env, secretArr, 0, 32, (jbyte *)secret);
