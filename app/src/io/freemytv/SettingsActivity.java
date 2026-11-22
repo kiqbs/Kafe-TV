@@ -104,7 +104,10 @@ public class SettingsActivity extends Activity {
     }
 
     @Override protected void onDestroy() {
-        if (view != null) view.stopKeyPage();
+        if (view != null) {
+            view.stopKeyPage();
+            view.stopPhotoPage();
+        }
         super.onDestroy();
     }
 
@@ -151,7 +154,7 @@ public class SettingsActivity extends Activity {
     static final class SettingsView extends View implements Choreographer.FrameCallback {
         private static final int MAIN = 0, HOME_CHOICE = 1, HOME_SETTINGS = 2, PICKS = 3, SAVER = 4, WEATHER = 5,
                 SYSTEM = 6, REMOTE_KEYS = 7, POWER = 8, PICKER = 9, SHELF_EDIT = 10, TMDB_KEY = 11, PICK_FROM = 12,
-                WATCH_APPS = 13;
+                WATCH_APPS = 13, MY_PHOTOS = 14;
         private static final float LIST_ROW_H = 68, LIST_ROW_GAP = 6;
         private static final int PICK_VISIBLE = 9;
         private static final float LIST_X = 1000, LIST_R = 1824, LIST_TOP = 186, ROW_GAP = 8, CHOICE_H = 104;
@@ -190,6 +193,12 @@ public class SettingsActivity extends Activity {
         private StaticLayout keyPurpose, keySteps, keyStatus;
         private String keyHelp;   // the purpose and the steps, for TalkBack
         private Paint keyHeading, keyUrl, qrPaint, qrSlot;
+        // My Photos: the page a phone opens (PhotoPage), its QR code and what the screen says.
+        private PhotoPage photoPage;
+        private Bitmap photoQr;
+        private int[] photoRowIds = new int[0];
+        private StaticLayout photoPurpose, photoSteps, photoStatus;
+        private String photoHelp;
         // Continue Watching apps: {package, name}, null until the background scan is done; hidden items when opened.
         private List<String[]> watchApps;
         private int watchScan, watchHiddenCount;
@@ -349,6 +358,9 @@ public class SettingsActivity extends Activity {
                     if (row >= keyRowIds.length) return "";
                     // TalkBack can't see the drawn text: the first row also says what the key is for and how to get one.
                     return row == 0 && keyHelp != null ? keyLabel(keyRowIds[0]) + ". " + keyHelp : keyLabel(keyRowIds[row]);
+                case MY_PHOTOS:
+                    if (row >= photoRowIds.length) return photoHelp != null ? photoHelp : "";
+                    return row == 0 && photoHelp != null ? photoLabel(photoRowIds[0]) + ". " + photoHelp : photoLabel(photoRowIds[row]);
                 default:
                     return "";
             }
@@ -392,6 +404,11 @@ public class SettingsActivity extends Activity {
                 stopKeyPage();
                 setKeyStatus(Ui.tr("This code has expired."), false);
                 keyRowsChanged();
+            }
+            if (photoPage != null) {
+                stopPhotoPage();
+                setPhotoStatus(Ui.tr("This code has expired."), false);
+                photosRowsChanged();
             }
         }
 
@@ -503,6 +520,7 @@ public class SettingsActivity extends Activity {
                 case SHELF_EDIT: return Math.min(PICK_VISIBLE, shelfRows.size());
                 case POWER: return powerRows().length;
                 case TMDB_KEY: return keyRowIds.length;
+                case MY_PHOTOS: return photoRowIds.length;
                 case PICK_FROM: return Math.min(PICK_VISIBLE, services.size());
                 case WATCH_APPS: return Math.min(PICK_VISIBLE, listSize());
                 default: return Prefs.KEYS.length;
@@ -531,6 +549,7 @@ public class SettingsActivity extends Activity {
 
             if (screen == MAIN) drawMain(c, seconds); else if (screen == HOME_CHOICE) drawChoice(c); else if (screen == PICKER) drawPicker(c); else if (screen == SHELF_EDIT) drawShelfEditor(c);
             else if (screen == TMDB_KEY) drawKey(c);
+            else if (screen == MY_PHOTOS) drawPhotos(c);
             else if (screen == PICK_FROM) drawServices(c);
             else if (screen == WATCH_APPS) drawWatchApps(c);
             else drawList(c);
@@ -799,6 +818,8 @@ public class SettingsActivity extends Activity {
                                 screen = HOME_SETTINGS;
                             } else if (screen == TMDB_KEY) {
                                 closeKeyScreen();
+                            } else if (screen == MY_PHOTOS) {
+                                closePhotosScreen();
                             } else if (screen == PICK_FROM) {
                                 countServicesOff();
                                 pickScroll = 0;
@@ -1550,7 +1571,183 @@ public class SettingsActivity extends Activity {
             }
         }
 
-        // MARK: - My Photos (sent from a computer: tools/photos.py)
+        // MARK: - My Photos (from a phone through PhotoPage's QR code, or a computer via tools/photos.py)
+
+        private static final int PH_NEW = 0, PH_REMOVE = 1;
+
+        private static String photoLabel(int id) {
+            return id == PH_NEW ? Ui.tr("New code") : Ui.tr("Remove all photos");
+        }
+
+        private void openPhotosScreen() {
+            screen = MY_PHOTOS;
+            pickScroll = 0;
+            focus = 0;
+            photoStatus = null;
+            photoRowIds = new int[0];
+            String steps = "1. " + Ui.tr("Connect your phone to the same Wi-Fi network as the TV.")
+                    + "\n2. " + Ui.tr("Scan this code with your phone to add or remove photos.");
+            int width = Math.round((LIST_R - LIST_X - 60 - QR_SIDE - 40) * k);
+            photoSteps = StaticLayout.Builder.obtain(steps, 0, steps.length(), notice, width).setLineSpacing(6 * k, 1).build();
+            String purpose = Ui.tr("Show your own photos on the screensaver, and as the home screen's background in Clock mode.");
+            photoPurpose = StaticLayout.Builder.obtain(purpose, 0, purpose.length(), notice, Math.round((LIST_R - LIST_X - 60) * k))
+                    .setMaxLines(3).setEllipsize(TextUtils.TruncateAt.END).build();
+            photoHelp = purpose + " " + steps.replace('\n', ' ');
+            startPhotoPage();
+        }
+
+        private void closePhotosScreen() {
+            stopPhotoPage();
+            screen = SAVER;
+            pickScroll = 0;
+            focus = SV_PHOTOS;
+        }
+
+        private void startPhotoPage() {
+            stopPhotoPage();
+            InetAddress lan = KeyPage.lanAddress(getContext());
+            if (lan == null) {
+                setPhotoStatus(Ui.tr("The TV isn't on a network: connect it to Wi-Fi or Ethernet."), true);
+            } else {
+                try {
+                    photoPage = new PhotoPage(getContext(), lan, photoListener);
+                    photoQr = qrBitmap(Qr.encode(photoPage.url));
+                    activity.getWindow().addFlags(WindowManager.LayoutParams.FLAG_KEEP_SCREEN_ON);
+                    updatePhotoStatus(false);
+                } catch (IOException | RuntimeException e) {
+                    stopPhotoPage();
+                    setPhotoStatus(Ui.trf("Error: {error}.", "error", e.getMessage()), true);
+                }
+            }
+            photosRowsChanged();
+        }
+
+        void stopPhotoPage() {
+            if (photoPage != null) photoPage.close();
+            photoPage = null;
+            photoQr = null;
+            if (keyPage == null) activity.getWindow().clearFlags(WindowManager.LayoutParams.FLAG_KEEP_SCREEN_ON);
+        }
+
+        private final PhotoPage.Listener photoListener = new PhotoPage.Listener() {
+            @Override public void receiving() {
+                handler.post(() -> {
+                    if (photoPage == null) return;
+                    updatePhotoStatus(true);
+                });
+            }
+
+            @Override public void changed() {
+                handler.post(() -> {
+                    if (screen == MY_PHOTOS) {
+                        updatePhotoStatus(false);
+                        photosRowsChanged();
+                    } else {
+                        invalidate();
+                    }
+                });
+            }
+
+            @Override public void closed(PhotoPage page, boolean expired) {
+                handler.post(() -> {
+                    if (page != photoPage) return;
+                    stopPhotoPage();
+                    if (expired) setPhotoStatus(Ui.tr("This code has expired."), false);
+                    photosRowsChanged();
+                });
+            }
+        };
+
+        private void updatePhotoStatus(boolean receiving) {
+            int n = Photos.files(getContext()).size();
+            String text = receiving
+                    ? Ui.trf("Receiving photos… ({a} of {b})", "a", n, "b", Photos.MAX)
+                    : Ui.trf("{a} of {b} photos on the TV.", "a", n, "b", Photos.MAX);
+            setPhotoStatus(text, false);
+        }
+
+        private void photosRowsChanged() {
+            int was = focus < photoRowIds.length ? photoRowIds[focus] : PH_REMOVE;
+            int[] ids = new int[2];
+            int n = 0;
+            if (photoPage == null) ids[n++] = PH_NEW;
+            if (!Photos.files(getContext()).isEmpty()) ids[n++] = PH_REMOVE;
+            boolean added = n > 0 && ids[0] == PH_NEW && (photoRowIds.length == 0 || photoRowIds[0] != PH_NEW);
+            photoRowIds = java.util.Arrays.copyOf(ids, n);
+            if (screen != MY_PHOTOS) return;
+            focus = 0;
+            if (!added) for (int i = 0; i < n; i++) if (ids[i] == was) focus = i;
+            invalidate();
+            spoken.focusMoved();
+        }
+
+        private void setPhotoStatus(String text, boolean error) {
+            int width = Math.round((LIST_R - LIST_X - 60) * k);
+            TextPaint paint = error ? new TextPaint(warn) : notice;
+            photoStatus = StaticLayout.Builder.obtain(text, 0, text.length(), paint, width)
+                    .setMaxLines(3).setEllipsize(TextUtils.TruncateAt.END).build();
+            if (screen == MY_PHOTOS && running) announceForAccessibility(text);
+            invalidate();
+        }
+
+        private void activatePhotos() {
+            if (focus >= photoRowIds.length) return;
+            if (photoRowIds[focus] == PH_NEW) startPhotoPage();
+            else askRemovePhotos();
+        }
+
+        private void drawPhotos(Canvas c) {
+            float x = LIST_X * k + 30 * k, pitch = LIST_ROW_H + LIST_ROW_GAP;
+            c.drawText(Ui.tr("My Photos"), x, (LIST_TOP - 24) * k, keyHeading);
+            int rows = rowCount();
+            for (int i = 0; i < rows; i++) {
+                float y = (LIST_TOP + 20 + i * pitch) * k;
+                rowRect.set(LIST_X * k, y, LIST_R * k, y + LIST_ROW_H * k);
+                float f = drawRowBackground(c, i);
+                rowLabel.setColor(rowInk(0xF2, 0xFF, f));
+                c.drawText(photoLabel(photoRowIds[i]), rowRect.left + 30 * k, rowRect.centerY() + Ui.halfCap(rowLabel), rowLabel);
+            }
+            float top = (LIST_TOP + 20 + rows * pitch + 16) * k;
+            if (photoPurpose != null) {
+                c.save();
+                c.translate(x, top);
+                photoPurpose.draw(c);
+                c.restore();
+                top += photoPurpose.getHeight() + 26 * k;
+            }
+            Bitmap qr = photoQr;
+            if (qr != null) {
+                int n = qr.getWidth();
+                float side = Math.max(1, (int) (QR_SIDE * k / n)) * n;
+                tmp.set(x, top, x + side, top + side);
+                c.drawBitmap(qr, null, tmp, qrPaint);
+            } else {
+                tmp.set(x, top, x + QR_SIDE * k, top + QR_SIDE * k);
+                c.drawRoundRect(tmp, 12 * k, 12 * k, qrSlot);
+            }
+            float below = top + QR_SIDE * k;
+            if (photoSteps != null) {
+                c.save();
+                c.translate(x + (QR_SIDE + 40) * k, top);
+                photoSteps.draw(c);
+                c.restore();
+                below = Math.max(below, top + photoSteps.getHeight());
+            }
+            below += 44 * k;
+            PhotoPage page = photoPage;
+            if (page != null) {
+                c.drawText(Ui.tr("No camera? On a phone on the same network, open:"), x, below, notice);
+                c.drawText(page.url, x, below + 38 * k, keyUrl);
+                below += 90 * k;
+            }
+            StaticLayout status = photoStatus;
+            if (status != null) {
+                c.save();
+                c.translate(x, below - status.getLineBaseline(0));
+                status.draw(c);
+                c.restore();
+            }
+        }
 
         /** OK on Remove (or My Photos): asks, then deletes them all. */
         private void askRemovePhotos() {
@@ -1561,8 +1758,13 @@ public class SettingsActivity extends Activity {
                     .setPositiveButton(Ui.tr("Remove"), (d, which) -> {
                         Photos.removeAll(getContext());
                         if (screen == SAVER && focus >= rowCount()) focus = Math.max(0, rowCount() - 1);
-                        invalidate();
-                        spoken.focusMoved();
+                        if (screen == MY_PHOTOS) {
+                            updatePhotoStatus(false);
+                            photosRowsChanged();
+                        } else {
+                            invalidate();
+                            spoken.focusMoved();
+                        }
                     })
                     .setNegativeButton(Ui.tr("Cancel"), null)
                     .show();
@@ -1935,6 +2137,7 @@ public class SettingsActivity extends Activity {
             switch (screen) {
                 case HOME_SETTINGS: return row == HS_SHELF || row == HS_TOP_BTNS;
                 case PICKS: return row == PK_FROM || row == PK_WATCH || row == PK_KEY;
+                case SAVER: return row == SV_PHOTOS;
                 case WEATHER: return row == WX_CITY;
                 case SYSTEM: return row == SYS_LANG || row == SYS_REMOTE || row == SYS_POWER;
                 default: return false;
@@ -1983,8 +2186,8 @@ public class SettingsActivity extends Activity {
             }
             float hy = (LIST_TOP + 20 + rows * pitch + 36) * k;
             String hint = screen == SAVER && focus == SV_PHOTOS ? (Photos.files(getContext()).isEmpty()
-                    ? Ui.tr("Send them from a computer: see “Your own photos” in the README.")
-                    : Ui.tr("OK removes them; the arrows turn them on or off."))
+                    ? Ui.tr("OK: add photos from your phone.")
+                    : Ui.tr("OK: add or remove photos; the arrows turn them on or off."))
                     : screen == POWER && powerRow() != P_SHOW && unavailable(focus) == null ? Ui.tr("OK opens the list. ← → change the value.")
                     : screen == PICKS && focus == PK_KEY ? Ui.tr("OK: send it from your phone, or type it.")
                     : Ui.tr("OK or the arrows change the value.");
@@ -2054,6 +2257,11 @@ public class SettingsActivity extends Activity {
                 invalidate();
                 spoken.focusMoved();
                 return;
+            } else if (screen == MY_PHOTOS) {
+                activatePhotos();
+                invalidate();
+                spoken.focusMoved();
+                return;
             } else if (screen == PICK_FROM) {
                 toggleService();
                 invalidate();
@@ -2090,6 +2298,8 @@ public class SettingsActivity extends Activity {
                 if (focus == SV_PREVIEW) {
                     pause();
                     activity.showPreview();
+                } else if (focus == SV_PHOTOS) {
+                    openPhotosScreen();
                 } else if (focus == SV_REMOVE) {
                     askRemovePhotos();
                     return;

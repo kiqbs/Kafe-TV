@@ -95,6 +95,26 @@ final class Photos {
         return listed;
     }
 
+    /** An imported photo by exact filename, or null (not found or invalid name). */
+    static File file(Context c, String name) {
+        if (name == null || name.isEmpty() || name.startsWith(".") || name.contains("/") || name.contains("\\")
+                || name.contains("..") || !name.endsWith(".jpg")) {
+            return null;
+        }
+        File f = new File(dir(c), name);
+        return f.isFile() ? f : null;
+    }
+
+    /** Deletes one imported photo by filename. Returns true if it was removed. */
+    static synchronized boolean removeOne(Context c, String name) {
+        File f = file(c, name);
+        if (f == null || !f.delete()) return false;
+        listedStamp = -1;
+        backdrop = null;
+        built = null;
+        return true;
+    }
+
     /** On in Home Settings and something imported. */
     static boolean on(Context c) {
         return Prefs.photos() && !files(c).isEmpty();
@@ -283,7 +303,77 @@ final class Photos {
         }
     }
 
+    private static final Object IMPORT_LOCK = new Object();
+
+    /** Result of importing one photo uploaded from a phone: either `name` is set, or `error` explains why not. */
+    static final class UploadResult {
+        final String name, error;
+        UploadResult(String name, String error) {
+            this.name = name;
+            this.error = error;
+        }
+    }
+
+    /**
+     * Imports one photo uploaded via PhotoPage, deleting `src` either way. Serialized with {@link #importNow} so two
+     * imports never exceed {@link #MAX} or collide.
+     */
+    static UploadResult importUploaded(Context c, File src, String originalName) {
+        synchronized (IMPORT_LOCK) {
+            try {
+                if (originalName == null || !isSupported(originalName.toLowerCase(Locale.ROOT))) {
+                    return new UploadResult(null, Ui.tr("Unsupported image format."));
+                }
+                File d = dir(c);
+                if (!d.isDirectory() && !d.mkdirs()) {
+                    return new UploadResult(null, Ui.tr("Could not save the photo on the TV."));
+                }
+                File[] imported = d.listFiles((dir, name) -> name.endsWith(".jpg"));
+                int have = imported == null ? 0 : imported.length;
+                if (have >= MAX) {
+                    return new UploadResult(null, Ui.trf("Limit of {n} photos reached.", "n", MAX));
+                }
+                File out = new File(d, String.format(Locale.US, "%013d-%d.jpg", System.currentTimeMillis(),
+                        android.os.Process.myPid()));
+                while (out.exists()) {
+                    out = new File(d, String.format(Locale.US, "%013d-%d.jpg", System.currentTimeMillis() + 1,
+                            android.os.Process.myPid()));
+                }
+                File part = new File(d, out.getName() + ".part");
+                try {
+                    Bitmap b = decode(src, W, H);
+                    if (b == null) {
+                        return new UploadResult(null, Ui.tr("Photo is too small or unreadable."));
+                    }
+                    try (OutputStream os = new FileOutputStream(part)) {
+                        b.compress(Bitmap.CompressFormat.JPEG, 86, os);
+                    } finally {
+                        b.recycle();
+                    }
+                    if (!part.renameTo(out)) throw new IOException("can't name " + out.getName());
+                } catch (IOException | RuntimeException | OutOfMemoryError e) {
+                    part.delete();
+                    AppLog.w("photos: upload skipped " + originalName + ": " + e.getMessage());
+                    return new UploadResult(null, Ui.tr("Could not save the photo on the TV."));
+                }
+                synchronized (Photos.class) {
+                    listedStamp = -1;
+                }
+                Prefs.setPhotos(true);
+                return new UploadResult(out.getName(), null);
+            } finally {
+                src.delete();
+            }
+        }
+    }
+
     private static int importNow(Context c) {
+        synchronized (IMPORT_LOCK) {
+            return importInboxLocked(c);
+        }
+    }
+
+    private static int importInboxLocked(Context c) {
         File[] all = sent(c);
         if (all.length == 0) return 0;
         File d = dir(c);
@@ -300,7 +390,7 @@ final class Photos {
             String name = sent.getName();
             if (name.startsWith(CLAIM) && !abandoned(name)) continue;   // another process is importing it
             String original = original(name);
-            if (!image(original.toLowerCase(Locale.ROOT))) {
+            if (!isSupported(original.toLowerCase(Locale.ROOT))) {
                 sent.delete();
                 continue;
             }
@@ -336,7 +426,12 @@ final class Photos {
             src.delete();
         }
         AppLog.w("photos: imported " + count + ", " + (have + count) + " in all");
-        if (count > 0) Prefs.setPhotos(true);   // new photos show, even if they had been turned off
+        if (count > 0) {
+            synchronized (Photos.class) {
+                listedStamp = -1;
+            }
+            Prefs.setPhotos(true);   // new photos show, even if they had been turned off
+        }
         return count;
     }
 
@@ -348,12 +443,13 @@ final class Photos {
         File[] queued = in == null ? null : in.listFiles();
         if (queued != null) for (File f : queued) f.delete();
         synchronized (Photos.class) {
+            listedStamp = -1;
             backdrop = null;
             built = null;
         }
     }
 
-    private static boolean image(String name) {
+    static boolean isSupported(String name) {
         return name.endsWith(".jpg") || name.endsWith(".jpeg") || name.endsWith(".png") || name.endsWith(".webp")
                 || (Build.VERSION.SDK_INT >= 28 && (name.endsWith(".heic") || name.endsWith(".heif")));
     }
