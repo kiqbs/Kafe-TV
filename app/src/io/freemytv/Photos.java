@@ -117,10 +117,43 @@ final class Photos {
 
     // MARK: - The home screen's background
 
+    static final String DEFAULT_WALLPAPER = "wallpaper.jpg";
+
     private static final ExecutorService worker = Executors.newSingleThreadExecutor();
     private static final Handler main = new Handler(Looper.getMainLooper());
     private static File built, building;
     private static Backdrop backdrop;
+    private static Backdrop defaultBg;
+    private static boolean buildingDefault;
+
+    /**
+     * Full-bleed background for the home screen's clock mode: this hour's photo when My Photos is on, otherwise the
+     * bundled default wallpaper ({@link #DEFAULT_WALLPAPER}). Built once off the main thread; `ready` runs when done.
+     */
+    static synchronized Backdrop clockBackdrop(Context c, Runnable ready) {
+        if (on(c)) return backdrop(c, ready);
+        backdrop = null;
+        built = null;
+        if (defaultBg == null && !buildingDefault) {
+            buildingDefault = true;
+            Context app = c.getApplicationContext();
+            worker.execute(() -> {
+                Backdrop b = null;
+                try {
+                    b = Backdrop.clockAsset(app, DEFAULT_WALLPAPER);
+                } catch (IOException | RuntimeException | OutOfMemoryError e) {
+                    AppLog.w("photos: default wallpaper: " + e.getMessage());
+                }
+                synchronized (Photos.class) {
+                    buildingDefault = false;
+                    if (b == null) return;
+                    defaultBg = b;
+                }
+                main.post(ready);
+            });
+        }
+        return defaultBg;
+    }
 
     /**
      * This hour's photo, ready to draw as the home screen's background, or null (off, or the first one still being
@@ -140,7 +173,7 @@ final class Photos {
                 Backdrop b = null;
                 try {
                     Bitmap src = BitmapFactory.decodeFile(want.getPath());
-                    if (src != null) b = Backdrop.make(src, true, true);
+                    if (src != null) b = Backdrop.clock(src);
                 } catch (RuntimeException | OutOfMemoryError e) {
                     AppLog.w("photos: background from " + want.getName() + ": " + e.getMessage());
                 }

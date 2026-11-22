@@ -55,6 +55,7 @@ final class Recs {
         String imdb;            // IMDb id ("tt…") from TMDB, for Nuvio's deep links when available
         boolean detailed;
         java.io.File photo;     // one of your own photos (Photos): no title, no caption
+        WatchNext.Item watch;   // non-null for Continue Watching cards (enriched with TMDB)
 
         Pick copy() {
             Pick c = new Pick();
@@ -70,6 +71,7 @@ final class Recs {
             c.imdb = imdb;
             c.detailed = detailed;
             c.photo = photo;
+            c.watch = watch;
             return c;
         }
     }
@@ -190,12 +192,20 @@ final class Recs {
     private final SharedPreferences cache;
     private final ExecutorService io = Executors.newSingleThreadExecutor();
     private final ExecutorService imageIo = Executors.newSingleThreadExecutor();
+    private final ExecutorService watchIo = Executors.newSingleThreadExecutor();
     private final Handler main = new Handler(Looper.getMainLooper());
     private final List<Listener> listeners = new ArrayList<>();
     private final Map<String, Poster> posters = new LinkedHashMap<>();   // narrow-card portraits, same keys as images
     private final Map<String, Backdrop> images = new LinkedHashMap<>(16, 0.75f, true);   // this hour's, built and ready to draw
     private final java.util.Set<String> pending = new java.util.HashSet<>();
     private volatile List<Pick> picks = new ArrayList<>();
+    private volatile List<Pick> watchingPicks = new ArrayList<>();
+    private final Object watchLock = new Object();
+    private final Map<String, Pick> watchCache = new HashMap<>();
+    private final Set<String> watchPending = new HashSet<>();
+    private final Set<String> watchMiss = new HashSet<>();
+    private List<WatchNext.Item> watchSource = new ArrayList<>();
+    private String watchCacheLang = "";
     private volatile int period = -1;
     private volatile long listAt;
     private volatile boolean fetching;
@@ -327,6 +337,280 @@ final class Recs {
     /** This hour's picks, movies only ("movie") or shows only ("tv"); null = both (the home screen tabs). */
     List<Pick> now(String kind) {
         return nowFrom(picks, kind, true);
+    }
+
+    // MARK: - Continue Watching (WatchNext items enriched with TMDB art and metadata)
+
+    private static final java.util.regex.Pattern IMDB_ID = java.util.regex.Pattern.compile("(?:^|[^a-zA-Z0-9])(tt\\d{6,10})(?:[^0-9]|$)");
+    private static final java.util.regex.Pattern TMDB_ID = java.util.regex.Pattern.compile(
+            "tmdb[/=:](movie|tv|series)[/=: ](\\d+)", java.util.regex.Pattern.CASE_INSENSITIVE);
+
+    /** Current Continue Watching cards (up to WatchNext.MAX), enriched with TMDB when matched. */
+    List<Pick> watching() {
+        return watchingPicks;
+    }
+
+    /** Updates the WatchNext items and resolves any uncached titles on TMDB in the background. */
+    void setWatching(List<WatchNext.Item> items) {
+        List<WatchNext.Item> src = new ArrayList<>();
+        if (items != null) {
+            for (int i = 0; i < items.size() && i < WatchNext.MAX; i++) src.add(items.get(i));
+        }
+        List<Pick> built;
+        List<WatchNext.Item> toFetch = new ArrayList<>();
+        List<String> toFetchKeys = new ArrayList<>();
+        synchronized (watchLock) {
+            if (!Ui.language.equals(watchCacheLang)) {
+                watchCache.clear();
+                watchMiss.clear();
+                watchCacheLang = Ui.language;
+            }
+            watchSource = src;
+            built = buildWatchingLocked(src, toFetch, toFetchKeys);
+        }
+        watchingPicks = built;
+        for (Pick p : built) if (p.backdrop != null) backdrop(p);
+        for (int i = 0; i < toFetch.size(); i++) {
+            final WatchNext.Item item = toFetch.get(i);
+            final String lookupKey = toFetchKeys.get(i);
+            watchIo.execute(() -> enrichWatch(item, lookupKey));
+        }
+    }
+
+    private List<Pick> buildWatchingLocked(List<WatchNext.Item> src, List<WatchNext.Item> toFetch, List<String> toFetchKeys) {
+        List<Pick> out = new ArrayList<>(src.size());
+        boolean canLookup = hasKey(context);
+        for (WatchNext.Item it : src) {
+            String lookupKey = watchLookupKey(it);
+            Pick cached = watchCache.get(lookupKey);
+            if (cached == null) {
+                cached = loadWatchCached(lookupKey);
+                if (cached != null) watchCache.put(lookupKey, cached);
+            }
+            if (cached != null) {
+                out.add(attachWatch(cached, it));
+            } else {
+                Pick fallback = new Pick();
+                fallback.title = it.title;
+                fallback.meta = it.app == null ? "" : it.app;
+                fallback.app = it.app;
+                fallback.pkg = it.pkg;
+                fallback.watch = it;
+                fallback.detailed = true;
+                out.add(fallback);
+                if (canLookup && !watchMiss.contains(lookupKey) && watchPending.add(lookupKey)) {
+                    toFetch.add(it);
+                    toFetchKeys.add(lookupKey);
+                }
+            }
+        }
+        return out;
+    }
+
+    private static Pick attachWatch(Pick template, WatchNext.Item it) {
+        Pick p = template.copy();
+        p.watch = it;
+        p.pkg = it.pkg;
+        p.app = it.app;
+        if (it.app != null && !it.app.isEmpty()) {
+            p.meta = p.meta == null || p.meta.isEmpty() ? it.app : p.meta + " · " + it.app;
+        }
+        return p;
+    }
+
+    private static String watchLookupKey(WatchNext.Item it) {
+        String imdb = findImdb(it);
+        if (imdb != null) return lang() + "|" + imdb;
+        String[] tmdb = findTmdb(it);
+        if (tmdb != null) return lang() + "|" + tmdb[0] + ":" + tmdb[1];
+        String kind = it.isTv() ? "tv" : it.isMovie() ? "movie" : "any";
+        return lang() + "|" + kind + ":" + cleanWatchTitle(it.title).toLowerCase(Locale.ROOT);
+    }
+
+    private static String findImdb(WatchNext.Item it) {
+        for (String s : new String[] {it.intent, it.providerId}) {
+            if (s == null || s.isEmpty()) continue;
+            java.util.regex.Matcher m = IMDB_ID.matcher(s);
+            if (m.find()) return m.group(1);
+        }
+        return null;
+    }
+
+    private static String[] findTmdb(WatchNext.Item it) {
+        for (String s : new String[] {it.intent, it.providerId}) {
+            if (s == null || s.isEmpty()) continue;
+            java.util.regex.Matcher m = TMDB_ID.matcher(s);
+            if (m.find()) {
+                String k = "series".equalsIgnoreCase(m.group(1)) ? "tv" : m.group(1).toLowerCase(Locale.ROOT);
+                return new String[] {k, m.group(2)};
+            }
+        }
+        return null;
+    }
+
+    private static String cleanWatchTitle(String raw) {
+        if (raw == null) return "";
+        // Strip trailing episode codes apps sometimes append to the title ("Show - S01E02", "Show S1 E2").
+        String s = raw.replaceAll("\\s*[-:·]?\\s*[SsTt]\\d{1,2}\\s*[EeXx]\\d{1,3}.*$", "").trim();
+        return s.isEmpty() ? raw.trim() : s;
+    }
+
+    private void enrichWatch(WatchNext.Item it, String lookupKey) {
+        Pick resolved = null;
+        boolean networkError = false;
+        try {
+            resolved = resolveWatchOnTmdb(it);
+            if (resolved != null && resolved.backdrop != null) download(resolved);
+        } catch (IOException e) {
+            networkError = true;
+            AppLog.w("continue watching TMDB: " + e.getMessage());
+        } catch (Exception e) {
+            AppLog.w("continue watching TMDB: " + e.getMessage());
+        }
+        List<Pick> updated = null;
+        synchronized (watchLock) {
+            watchPending.remove(lookupKey);
+            if (resolved != null) {
+                watchCache.put(lookupKey, resolved);
+                saveWatchCached(lookupKey, resolved);
+            } else if (!networkError) {
+                watchMiss.add(lookupKey);
+            }
+            if (resolved != null) {
+                updated = buildWatchingLocked(watchSource, new ArrayList<>(), new ArrayList<>());
+            }
+        }
+        if (updated != null) {
+            watchingPicks = updated;
+            for (Pick p : updated) if (p.backdrop != null) backdrop(p);
+            notifyListeners();
+        }
+    }
+
+    private Pick resolveWatchOnTmdb(WatchNext.Item it) throws Exception {
+        String kind = null;
+        int id = 0;
+        String imdb = findImdb(it);
+        if (imdb != null) {
+            JSONObject found = get("/find/" + imdb + "?external_source=imdb_id&language=" + lang());
+            JSONArray movies = found.optJSONArray("movie_results");
+            JSONArray shows = found.optJSONArray("tv_results");
+            if (it.isTv() && shows != null && shows.length() > 0) {
+                kind = "tv";
+                id = shows.getJSONObject(0).optInt("id");
+            } else if (movies != null && movies.length() > 0) {
+                kind = "movie";
+                id = movies.getJSONObject(0).optInt("id");
+            } else if (shows != null && shows.length() > 0) {
+                kind = "tv";
+                id = shows.getJSONObject(0).optInt("id");
+            }
+        }
+        if (id <= 0) {
+            String[] tmdb = findTmdb(it);
+            if (tmdb != null) {
+                kind = tmdb[0];
+                id = Integer.parseInt(tmdb[1]);
+            }
+        }
+        if (id <= 0) {
+            String query = cleanWatchTitle(it.title);
+            if (query.isEmpty()) return null;
+            String q = URLEncoder.encode(query, "UTF-8");
+            if (it.isTv()) {
+                id = firstResultId(get("/search/tv?query=" + q + "&language=" + lang() + "&include_adult=false").optJSONArray("results"));
+                if (id > 0) kind = "tv";
+            } else if (it.isMovie()) {
+                id = firstResultId(get("/search/movie?query=" + q + "&language=" + lang() + "&include_adult=false").optJSONArray("results"));
+                if (id > 0) kind = "movie";
+            }
+            if (id <= 0) {
+                JSONArray multi = get("/search/multi?query=" + q + "&language=" + lang() + "&include_adult=false").optJSONArray("results");
+                for (int i = 0; multi != null && i < multi.length(); i++) {
+                    JSONObject r = multi.optJSONObject(i);
+                    if (r == null) continue;
+                    String mt = r.optString("media_type");
+                    if ("movie".equals(mt) || "tv".equals(mt)) {
+                        kind = mt;
+                        id = r.optInt("id");
+                        break;
+                    }
+                }
+            }
+        }
+        if (id <= 0 || kind == null) return null;
+        JSONObject o = get("/" + kind + "/" + id + "?language=" + lang()
+                + "&append_to_response=images&include_image_language=null," + Ui.language.replaceAll("-.*", "") + ",en");
+        Pick p = new Pick();
+        p.id = id;
+        p.kind = kind;
+        p.title = title(p, o);
+        String best = bestBackdrop(o.optJSONObject("images"));
+        String back = best != null ? best : o.optString("backdrop_path", "");
+        p.backdrop = back.isEmpty() || "null".equals(back) ? null : back;
+        String poster = o.optString("poster_path", "");
+        p.poster = poster.isEmpty() || "null".equals(poster) ? "" : poster;
+        List<String> parts = new ArrayList<>();
+        if (kind.equals("tv")) parts.add(Ui.tr("Series"));
+        JSONArray genres = o.optJSONArray("genres");
+        if (genres != null && genres.length() > 0) parts.add(genre(genres.getJSONObject(0).optString("name")));
+        String length = kind.equals("movie") ? runtime(o.optInt("runtime")) : seasons(o.optInt("number_of_seasons"));
+        if (length != null) parts.add(length);
+        p.meta = String.join(" · ", parts);
+        p.detailed = true;
+        return p;
+    }
+
+    private static int firstResultId(JSONArray results) {
+        if (results == null || results.length() == 0) return 0;
+        JSONObject first = results.optJSONObject(0);
+        return first == null ? 0 : first.optInt("id");
+    }
+
+    private Pick loadWatchCached(String lookupKey) {
+        String raw = cache.getString("cw:" + lookupKey, null);
+        if (raw == null || raw.isEmpty()) return null;
+        try {
+            JSONObject o = new JSONObject(raw);
+            Pick p = new Pick();
+            p.id = o.optInt("id");
+            p.kind = o.optString("kind");
+            p.title = o.optString("title");
+            String back = o.optString("backdrop", "");
+            p.backdrop = back.isEmpty() ? null : back;
+            p.poster = o.optString("poster", "");
+            p.meta = o.optString("meta", "");
+            p.detailed = true;
+            return p.title.isEmpty() ? null : p;
+        } catch (Exception e) {
+            return null;
+        }
+    }
+
+    private void saveWatchCached(String lookupKey, Pick p) {
+        try {
+            JSONObject o = new JSONObject()
+                    .put("id", p.id)
+                    .put("kind", p.kind)
+                    .put("title", p.title)
+                    .put("backdrop", p.backdrop == null ? "" : p.backdrop)
+                    .put("poster", p.poster == null ? "" : p.poster)
+                    .put("meta", p.meta == null ? "" : p.meta);
+            SharedPreferences.Editor e = cache.edit().putString("cw:" + lookupKey, o.toString());
+            // Keep the cache bounded so old Continue Watching lookups don't accumulate forever.
+            int cwCount = 0;
+            for (String k : cache.getAll().keySet()) if (k.startsWith("cw:")) cwCount++;
+            if (cwCount > 30) {
+                for (String k : cache.getAll().keySet()) {
+                    if (k.startsWith("cw:") && !k.equals("cw:" + lookupKey)) {
+                        e.remove(k);
+                        if (--cwCount <= 20) break;
+                    }
+                }
+            }
+            e.apply();
+        } catch (Exception ignored) {
+        }
     }
 
     private static List<Pick> copyPicks(List<Pick> src) {
@@ -535,10 +819,12 @@ final class Recs {
 
     private void retainActiveImages() {
         java.util.Set<String> active = new java.util.HashSet<>();
+        for (Pick p : watchingPicks) if (p.backdrop != null) active.add(p.backdrop);
         for (Pick p : wanted()) if (p.backdrop != null) active.add(p.backdrop);
         synchronized (images) {
+            int limit = light ? Math.max(active.size(), Prefs.cards() + 10) : 4;
             java.util.Iterator<String> it = images.keySet().iterator();
-            while (images.size() > (light ? Prefs.cards() + 7 : 4) && it.hasNext()) {
+            while (images.size() > limit && it.hasNext()) {
                 if (!active.contains(it.next())) it.remove();
             }
             posters.keySet().retainAll(images.keySet());
@@ -1230,8 +1516,9 @@ final class Recs {
     }
 
     void trim() {
-        // Explore's picks stay: the home screen opens on that tab, so its cards are never gray when you come back.
+        // Explore's picks (and Continue Watching when present) stay: the home screen opens there, so cards aren't gray.
         java.util.Set<String> keep = new java.util.HashSet<>();
+        for (Pick p : watchingPicks) if (p.backdrop != null) keep.add(p.backdrop);
         for (Pick p : now(null)) if (p.backdrop != null) keep.add(p.backdrop);
         synchronized (images) {
             images.keySet().retainAll(keep);

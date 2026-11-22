@@ -59,14 +59,18 @@ button { font: inherit; color: inherit; background: none; border: 0; padding: 0;
 #sky .night { background: -webkit-linear-gradient(top, #1C1C1E, #0B0B0D); background: linear-gradient(#1C1C1E, #0B0B0D); opacity: 0; }
 #sky canvas { position: absolute; left: -4%; top: -4%; width: 108%; height: 108%; opacity: 0; -webkit-transition: opacity 0.8s; transition: opacity 0.8s; }
 #sky canvas.on { opacity: 1; }
+#sky .wallpaper { position: absolute; left: 0; top: 0; width: 100%; height: 100%; background: url('wallpaper.jpg') center center no-repeat; background-size: cover; opacity: 0; -webkit-transition: opacity 0.8s; transition: opacity 0.8s; }
+.no-picks #sky .wallpaper { opacity: 1; }
 #sky .veil { position: absolute; left: 0; top: 0; width: 100%; height: 100%; background: rgba(245, 245, 247, 0.74); -webkit-transition: background-color 2s; transition: background-color 2s; }
 #sky .lift { position: absolute; left: 0; top: 0; width: 100%; height: 100%; background: #FFF; opacity: 0; -webkit-transition: opacity 0.45s, background-color 2s; transition: opacity 0.45s, background-color 2s; }
 .night #sky .day { opacity: 0; }
 .night #sky .night { opacity: 1; }
 .night #sky .veil { background: rgba(11, 11, 13, 0.78); }
-.night #sky .lift { background: #000; }
+.no-picks #sky .veil { background: -webkit-linear-gradient(left, rgba(0, 0, 0, 0.42), rgba(0, 0, 0, 0.14) 55%, rgba(0, 0, 0, 0.04)); background: linear-gradient(90deg, rgba(0, 0, 0, 0.42), rgba(0, 0, 0, 0.14) 55%, rgba(0, 0, 0, 0.04)); }
+.no-picks.night #sky .veil { background: rgba(10, 10, 18, 0.42); }
+.night #sky .lift, .no-picks #sky .lift { background: #000; }
 .drawer-open #sky .lift { opacity: 0.32; }
-.night.drawer-open #sky .lift { opacity: 0.42; }
+.night.drawer-open #sky .lift, .no-picks.drawer-open #sky .lift { opacity: 0.42; }
 
 /* MARK: - Moving parts: the top fades and everything rises when the drawer opens. */
 
@@ -189,12 +193,14 @@ button { font: inherit; color: inherit; background: none; border: 0; padding: 0;
 }
 .round.last .tip { left: auto; right: -10px; margin-left: 0; text-align: right; }
 .round.focus .tip { opacity: 1; }
-.night .round {
-  background: -webkit-linear-gradient(top, rgba(40, 40, 44, 0.8), rgba(17, 17, 19, 0.62));
-  background: linear-gradient(rgba(40, 40, 44, 0.8), rgba(17, 17, 19, 0.62));
-  box-shadow: 0 6px 26px rgba(0, 0, 0, 0.3), inset 0 1px 0 rgba(255, 255, 255, 0.14), inset 0 0 0 1px rgba(255, 255, 255, 0.08);
+.night .round, .no-picks .round {
+  background: -webkit-linear-gradient(top, rgba(40, 40, 44, 0.72), rgba(17, 17, 19, 0.56));
+  background: linear-gradient(rgba(40, 40, 44, 0.72), rgba(17, 17, 19, 0.56));
+  box-shadow: 0 6px 26px rgba(0, 0, 0, 0.3), inset 0 1px 0 rgba(255, 255, 255, 0.2), inset 0 0 0 1px rgba(255, 255, 255, 0.12);
   color: rgba(255, 255, 255, 0.92);
 }
+.no-picks .round.focus { background: #FFF; color: #1D1D1F; }
+.no-picks .round .tip { color: #FFF; text-shadow: 0 2px 12px rgba(0, 0, 0, 0.5); }
 .night .round.focus { background: #FFF; color: #1D1D1F; }
 .night .round.focus .tip { color: #F5F5F7; }
 
@@ -300,24 +306,41 @@ button { font: inherit; color: inherit; background: none; border: 0; padding: 0;
 .night .card .name { color: #F5F5F7; }
 .night .card .meta { color: rgba(245, 245, 247, 0.62); }
 
-/* Without a TMDB key (or picks yet): the date and the time instead of the cards. */
+/* Without a TMDB key (or picks yet): the date and Liquid Glass-style clock over the default wallpaper. */
 #clock {
   position: absolute;
-  left: 76px;
-  top: 300px;
-  font-size: 176px;
-  font-weight: 200;
-  letter-spacing: -0.01em;
-  line-height: 1;
-  color: #1D1D1F;
+  left: 80px;
+  top: 276px;
   display: none;
 }
-#clock .date { display: block; font-size: 40px; font-weight: 500; letter-spacing: 0; margin-top: 18px; color: #6E6E73; }
+#clock .date {
+  display: block;
+  font-size: 34px;
+  font-weight: 600;
+  letter-spacing: 0;
+  margin-bottom: 18px;
+  color: rgba(255, 255, 255, 0.92);
+  text-shadow: 0 2px 18px rgba(0, 0, 0, 0.42);
+}
+#clock .time {
+  display: block;
+  font-size: 200px;
+  font-weight: 600;
+  letter-spacing: -0.01em;
+  line-height: 1;
+  color: rgba(255, 255, 255, 0.9);
+  text-shadow: 0 6px 32px rgba(0, 0, 0, 0.45), 0 1px 2px rgba(255, 255, 255, 0.35);
+  -webkit-font-feature-settings: 'tnum';
+  font-feature-settings: 'tnum';
+}
 .no-picks #clock { display: block; }
 .no-picks #title .head-time, .no-picks #title .head-wx { display: none; }
 .no-key #title, .no-key #tabs { visibility: hidden; }
-.night #clock { color: #F5F5F7; }
-.night #clock .date { color: rgba(245, 245, 247, 0.62); }
+.no-picks #platter {
+  background: -webkit-linear-gradient(top, rgba(34, 34, 38, 0.62), rgba(17, 17, 19, 0.52));
+  background: linear-gradient(rgba(34, 34, 38, 0.62), rgba(17, 17, 19, 0.52));
+  box-shadow: 0 18px 40px rgba(0, 0, 0, 0.32), inset 0 1.5px 0 rgba(255, 255, 255, 0.22), inset 0 0 0 1px rgba(255, 255, 255, 0.12);
+}
 
 /* MARK: - Shelf: the glass bar with the apps, each in its brand color; focused, a tile grows 20% and rises. */
 
@@ -569,7 +592,7 @@ button { font: inherit; color: inherit; background: none; border: 0; padding: 0;
   box-shadow: 0 30px 70px rgba(0, 0, 0, 0.35), inset 0 1.5px 0 rgba(255, 255, 255, 0.4), inset 0 0 0 1px rgba(255, 255, 255, 0.18);
   white-space: nowrap;
 }
-#saver .clock .time { font-size: 150px; font-weight: 300; line-height: 1; letter-spacing: -0.02em; -webkit-font-feature-settings: 'tnum'; font-feature-settings: 'tnum'; }
+#saver .clock .time { font-size: 160px; font-weight: 600; line-height: 1; letter-spacing: -0.01em; color: rgba(255, 255, 255, 0.92); text-shadow: 0 6px 28px rgba(0, 0, 0, 0.42); -webkit-font-feature-settings: 'tnum'; font-feature-settings: 'tnum'; }
 #saver .clock .date { margin-top: 10px; font-size: 34px; font-weight: 500; color: rgba(255, 255, 255, 0.82); }
 #saver .clock .title { margin-top: 18px; font-size: 26px; font-weight: 500; color: rgba(255, 255, 255, 0.65); }
 #saver .clock .hint { margin-top: 8px; font-size: 22px; color: rgba(255, 255, 255, 0.55); }

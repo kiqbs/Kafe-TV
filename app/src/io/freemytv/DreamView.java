@@ -40,7 +40,7 @@ import java.util.concurrent.Executors;
  * Dark scrims only where there is text, stronger where the photo is bright. Any key exits (as on Apple TV); with Watch
  * from the screensaver on (Prefs.saverWatch), OK first opens the title in its app, and the caption says so.
  * With your own photos on (Photos), those instead, without a caption.
- * Without photos (no TMDB key, or before the first fetch): the big clock over the night aurora.
+ * Without photos (no TMDB key, or before the first fetch): the bundled default wallpaper, with the same Liquid Glass clock.
  */
 final class DreamView extends View implements Choreographer.FrameCallback, HomeData.Listener, Recs.Listener {
     private static final long SHOW_MS = 30_000, FADE_MS = 3_000, FIRST_MS = 1_600;
@@ -49,11 +49,7 @@ final class DreamView extends View implements Choreographer.FrameCallback, HomeD
     private static final int PW = 2112, PH = 1188;
     private static final float MARGIN = 80, RIGHT = 1840, TITLE_W = 900, META_BASE = 1008;
     private static final float DATE_BASE = 92, CLOCK_TOP = 120, CLOCK_SIZE = 200, QUOTES_GAP = 52;
-    private static final double DRIFT_PERIOD_S = 600;
-    // The high and low, made again only when they change (drawn on every frame).
-    private String range = "";
-    private HomeData.Weather rangeWeather;
-    private int rangeGeneration = -1, rangePrefs = -1;
+    private static final String KIND_WALLPAPER = "wallpaper";
 
     /** One photo on screen: the image, its motion (zooming in or out, toward a corner) and its caption. */
     private static final class Slide {
@@ -81,40 +77,18 @@ final class DreamView extends View implements Choreographer.FrameCallback, HomeD
         }
     }
 
-    /** The glass clock's digits, rendered once a minute in the background. */
-    private static final class Glass {
-        final String text;
-        final Bitmap slope, cover, shadow;
-        final int x, y;
-        final float inkTop, inkHeight;
-
-        Glass(String text, Bitmap slope, Bitmap cover, Bitmap shadow, int x, int y, float inkTop, float inkHeight) {
-            this.text = text;
-            this.slope = slope;
-            this.cover = cover;
-            this.shadow = shadow;
-            this.x = x;
-            this.y = y;
-            this.inkTop = inkTop;
-            this.inkHeight = inkHeight;
-        }
-    }
-
-    private final Scene scene = new Scene(false);
     private final HomeData data;
     private final Recs recs;
     private final NowPlaying.Watch playing;
     private final TextPaint fit = new TextPaint();
-    private String playingCorner, playingBottom;
-    private float playingCornerWidth, playingBottomWidth, cornerCap, bottomCap, cornerBase;
+    private String playingCorner;
+    private float playingCornerWidth, cornerCap, cornerBase;
     // The bars before what's playing move on every frame (drawn over the recorded text, which stays still).
     private final Paint barPaint = new Paint(Paint.ANTI_ALIAS_FLAG);
     private final RectF barRect = new RectF();
     private final Handler handler = new Handler(Looper.getMainLooper());
     private ExecutorService worker = Executors.newSingleThreadExecutor();
-    private final Recording content = Recording.create("clock");     // without photos: the clock over the aurora
     private final Recording chrome = Recording.create("corner");     // date, weather, prices and the clock's shadow
-    private final float timeOffset = (float) (Math.random() * 300);
     private final Matrix matrix = new Matrix();
     private final float[] placeA = new float[3], placeB = new float[3];
     private final Paint photoPaint = new Paint(Paint.FILTER_BITMAP_FLAG | Paint.DITHER_FLAG);
@@ -123,19 +97,17 @@ final class DreamView extends View implements Choreographer.FrameCallback, HomeD
     private final Paint glassPaint = new Paint();
     private final Set<String> failed = new HashSet<>();     // Recs.key: a movie and a series can have the same ID
     private RuntimeShader glassShader;
-    private boolean running, dirty = true, chromeDirty = true;
-    private boolean fallback;       // the aurora with the clock (no photos)
+    private boolean running, chromeDirty = true;
     private boolean decoding;
     private int generation, slides;
     private Slide current, incoming, prepared;
-    private Glass glass;
+    private GlassClock glass;
     private String glassFor = "";
-    private long startedAt, firstAt, lastFrame, lastSky;
+    private long firstAt, lastFrame;
     private int w, h;
     private float k = 1;
     private long minute = -1;
     private String clock = "", date = "";
-    private Paint datePaint, clockPaint, weatherPaint, weatherDim, quotePaint, stalePaint;
     private Paint cornerDate, cornerQuote, cornerStale, cornerClock, labelPaint, metaPaint, hintPaint;
     private TextPaint titlePaint;
 
@@ -146,7 +118,6 @@ final class DreamView extends View implements Choreographer.FrameCallback, HomeD
             data.refreshIfStale();
             recs.refreshIfStale();
             recs.prefetchAll();
-            dirty = true;
             chromeDirty = true;
             prepareNext();
             handler.postDelayed(this, 60_000);
@@ -161,17 +132,8 @@ final class DreamView extends View implements Choreographer.FrameCallback, HomeD
             fitPlaying();
             onData();
         });
-        Shaders.dream(scene.palette);
-        scene.setMotion(0.4f, 0.32f);
-        scene.applyPalette();
-        content.setUseCompositingLayer(true, null);
-        try {
-            glassShader = new RuntimeShader(Shaders.GLASS_TEXT);
-            glassPaint.setShader(glassShader);
-        } catch (RuntimeException | LinkageError e) {   // Android 8 to 12: no AGSL
-            AppLog.w("glass clock unavailable: " + e.getMessage());
-            glassShader = null;
-        }
+        glassShader = GlassClock.shader();
+        if (glassShader != null) glassPaint.setShader(glassShader);
         black.setColor(0xFF000000);
         shadowPaint.setColor(0xFF000000);
     }
@@ -180,10 +142,8 @@ final class DreamView extends View implements Choreographer.FrameCallback, HomeD
         if (running) return;
         running = true;
         if (worker.isShutdown()) worker = Executors.newSingleThreadExecutor();
-        startedAt = clock();
         lastFrame = 0;
         failed.clear();
-        fallback = photos().isEmpty();
         data.addListener(this);
         recs.addListener(this);
         data.refreshIfStale();
@@ -227,7 +187,6 @@ final class DreamView extends View implements Choreographer.FrameCallback, HomeD
     }
 
     @Override public void onData() {
-        dirty = true;
         chromeDirty = true;
         invalidate();
     }
@@ -240,21 +199,8 @@ final class DreamView extends View implements Choreographer.FrameCallback, HomeD
         w = width;
         h = height;
         k = w / 1920f;
-        scene.setSize(w, h);
-        content.setPosition(0, 0, w, h);
         chrome.setPosition(0, 0, w, h);
-        // Without photos (the clock over the aurora).
-        datePaint = Ui.text(Ui.semibold, 36 * k, 0xD9FFFFFF);
-        datePaint.setTextAlign(Paint.Align.CENTER);
-        clockPaint = Ui.numbers(Ui.thin, 280 * k, 0xF2FFFFFF);
-        clockPaint.setTextAlign(Paint.Align.CENTER);
-        clockPaint.setLetterSpacing(-0.01f);
-        weatherPaint = Ui.numbers(Ui.medium, 30 * k, 0xC7FFFFFF);
-        weatherDim = Ui.numbers(Ui.regular, 28 * k, 0x80FFFFFF);
-        quotePaint = Ui.numbers(Ui.medium, 24 * k, 0x99FFFFFF);
-        stalePaint = Ui.text(Ui.regular, 20 * k, 0x59FFFFFF);
-        stalePaint.setTextAlign(Paint.Align.CENTER);
-        // With photos: the corner (date, clock, prices) and the caption.
+        // The corner (date, clock, now playing) and the caption.
         cornerDate = Ui.numbers(Ui.semibold, 30 * k, 0xEBFFFFFF);
         cornerQuote = Ui.numbers(Ui.regular, 23 * k, 0xC7FFFFFF);
         cornerStale = Ui.text(Ui.medium, 21 * k, 0x99FFFFFF);
@@ -267,22 +213,29 @@ final class DreamView extends View implements Choreographer.FrameCallback, HomeD
         hintPaint = Ui.text(Ui.regular, 24 * k, 0x99FFFFFF);
         metaPaint.setLetterSpacing(0.014f);
         Symbols.warmWeather(getContext(), 30 * k);   // the corner's
-        Symbols.warmWeather(getContext(), 32 * k);   // under the clock
         for (Paint p : new Paint[] {cornerDate, cornerQuote, cornerStale, cornerClock, labelPaint, titlePaint, metaPaint, barPaint}) {
             p.setShadowLayer(18 * k, 0, 2 * k, 0x66000000);
         }
         fitPlaying();
         glassFor = "";
-        dirty = true;
         chromeDirty = true;
         for (Slide s : new Slide[] {current, incoming, prepared}) if (s != null) recordCaption(s);
     }
 
     // MARK: - Photos
 
-    /** Your photos when they are on, otherwise the picks'. */
+    /** Your photos when they are on, otherwise the picks', otherwise the bundled default wallpaper. */
     private List<Recs.Pick> photos() {
-        return Photos.on(getContext()) ? Photos.picks(getContext()) : recs.showcase();
+        List<Recs.Pick> list = Photos.on(getContext()) ? Photos.picks(getContext()) : recs.showcase();
+        if (!list.isEmpty()) return list;
+        Recs.Pick wp = new Recs.Pick();
+        wp.kind = KIND_WALLPAPER;
+        wp.id = 0;
+        return java.util.Collections.singletonList(wp);
+    }
+
+    private static boolean isWallpaper(Recs.Pick p) {
+        return p != null && KIND_WALLPAPER.equals(p.kind);
     }
 
     /** Loads the next photo in the background (one at a time); once ready, it comes in at the right moment. */
@@ -305,17 +258,15 @@ final class DreamView extends View implements Choreographer.FrameCallback, HomeD
             Recs.Pick p = list.get((start + i) % list.size());
             if (!failed.contains(Recs.key(p))) pick = p;
         }
-        if (pick == null) {
-            if (current == null) fallback = true;
-            return;
-        }
+        if (pick == null) return;
         if (last != null && Recs.key(pick).equals(Recs.key(last.pick))) {
             // Only one photo: the same one again, with a different motion.
             prepared = newSlide(pick, last.image, last.frost, last.lightCaption, last.lightClock);
             return;
         }
-        File file = pick.photo != null ? (pick.photo.exists() ? pick.photo : null) : recs.readyImage(pick);
-        if (file == null) {
+        final boolean wp = isWallpaper(pick);
+        final File file = wp ? null : (pick.photo != null ? (pick.photo.exists() ? pick.photo : null) : recs.readyImage(pick));
+        if (!wp && file == null) {
             failed.add(Recs.key(pick));   // the image is gone from disk: try the next one
             prepareNext();
             return;
@@ -323,14 +274,16 @@ final class DreamView extends View implements Choreographer.FrameCallback, HomeD
         decoding = true;
         final int gen = generation;
         final Recs.Pick chosen = pick;
+        final Context app = getContext().getApplicationContext();
         worker.execute(() -> {
             Bitmap[] images = null;
             float[] light = new float[2];
             try {
-                images = Backdrop.photo(file, PW, PH, light);
-                images[0] = Backdrop.gpu(withScrims(images[0], chosen.photo == null, light[0], light[1]));
+                images = wp ? Backdrop.photoAsset(app, Photos.DEFAULT_WALLPAPER, PW, PH, light)
+                        : Backdrop.photo(file, PW, PH, light);
+                images[0] = Backdrop.gpu(withScrims(images[0], !wp && chosen.photo == null, light[0], light[1]));
             } catch (Exception | OutOfMemoryError e) {
-                AppLog.w("screensaver: photo for “" + (chosen.photo != null ? chosen.photo.getName() : chosen.title) + "”: " + e.getMessage());
+                AppLog.w("screensaver: photo for “" + (wp ? Photos.DEFAULT_WALLPAPER : chosen.photo != null ? chosen.photo.getName() : chosen.title) + "”: " + e.getMessage());
             }
             final Bitmap[] ready = images;
             handler.post(() -> {
@@ -446,19 +399,14 @@ final class DreamView extends View implements Choreographer.FrameCallback, HomeD
             minute = now / 60_000;
             clock = Ui.clock(now);
             date = Ui.date(now);
-            dirty = true;
             chromeDirty = true;
         }
         if (running) advance(up);
         if (!glassFor.equals(clock)) buildGlass(clock);
 
         float first = current == null ? 0 : fadeIn(up - firstAt, FIRST_MS);
-        if (current == null || first < 1) {
-            if (fallback) drawFallback(canvas, up, current == null ? 1 : 1 - first);
-            else canvas.drawRect(0, 0, w, h, black);
-        }
+        if (current == null || first < 1) canvas.drawRect(0, 0, w, h, black);
         if (current == null) return;
-        if (fallback && first >= 1) fallback = false;
 
         place(current, up, placeA);
         float e = incoming == null ? 0 : fadeIn(up - incoming.startedAt, FADE_MS);
@@ -479,21 +427,17 @@ final class DreamView extends View implements Choreographer.FrameCallback, HomeD
         drawCaptions(canvas, up);
     }
 
-    /** What an app is playing, cut to fit the corner and the bottom line: once per title, not while recording. */
+    /** What an app is playing, cut to fit the corner: once per title, not while recording. */
     private void fitPlaying() {
         String now = playing.text;
-        if (now == null || quotePaint == null) {
-            playingCorner = playingBottom = null;
+        if (now == null || cornerQuote == null) {
+            playingCorner = null;
             return;
         }
         fit.set(cornerQuote);
         playingCorner = TextUtils.ellipsize(now, fit, 860 * k, TextUtils.TruncateAt.END).toString();
         playingCornerWidth = cornerQuote.measureText(playingCorner);
-        fit.set(quotePaint);
-        playingBottom = TextUtils.ellipsize(now, fit, w - 2 * MARGIN * k - 60 * k, TextUtils.TruncateAt.END).toString();
-        playingBottomWidth = quotePaint.measureText(playingBottom);
         cornerCap = Ui.cap(cornerQuote);
-        bottomCap = Ui.cap(quotePaint);
         cornerBase = (CLOCK_TOP + Ui.cap(cornerClock) / k + QUOTES_GAP) * k;
     }
 
@@ -572,7 +516,7 @@ final class DreamView extends View implements Choreographer.FrameCallback, HomeD
             }
             c.drawText(date, x - cornerDate.measureText(date), DATE_BASE * k, cornerDate);
 
-            Glass g = glass;
+            GlassClock g = glass;
             if (g != null && glassShader != null) {
                 // The shadow under the glass: sets the digits apart from a bright photo.
                 shadowPaint.setAlpha(140);
@@ -593,7 +537,7 @@ final class DreamView extends View implements Choreographer.FrameCallback, HomeD
     }
 
     private void drawGlass(Canvas c, float alpha, float e) {
-        Glass g = glass;
+        GlassClock g = glass;
         if (g == null || glassShader == null || alpha <= 0.004f) return;
         // The glass samples the frosted version (1/6 of the photo): same position, with the scale 6 times larger.
         float f = Backdrop.PHOTO_FROST;
@@ -622,89 +566,16 @@ final class DreamView extends View implements Choreographer.FrameCallback, HomeD
         final float right = RIGHT * k, top = CLOCK_TOP * k, scale = k;
         final int gen = generation;
         worker.execute(() -> {
-            Glass g = makeGlass(text, paint, right, top, scale);
+            GlassClock g = GlassClock.make(text, paint, right, top, scale, true);
             handler.post(() -> {
                 if (gen != generation || !text.equals(glassFor)) return;
                 glass = g;
-                glassShader.setInputShader("slope", nearest(g.slope));
-                glassShader.setInputShader("cover", nearest(g.cover));
+                glassShader.setInputShader("slope", GlassClock.nearest(g.slope));
+                glassShader.setInputShader("cover", GlassClock.nearest(g.cover));
                 chromeDirty = true;
                 invalidate();
             });
         });
-    }
-
-    private static BitmapShader nearest(Bitmap b) {
-        BitmapShader s = new BitmapShader(b, Shader.TileMode.CLAMP, Shader.TileMode.CLAMP);
-        Frost.filter(s, BitmapShader.FILTER_MODE_NEAREST);
-        return s;
-    }
-
-    /**
-     * The sharp rendering of the digits, the surface height (the blurred rendering: 0.5 at the edge, 1 in the middle of
-     * the strokes), its slope (for the lens and the highlight) and the shadow.
-     */
-    private static Glass makeGlass(String text, Paint paint, float right, float top, float k) {
-        Rect ink = new Rect();
-        paint.getTextBounds(text, 0, text.length(), ink);
-        int pad = Math.round(40 * k);
-        int w = ink.width() + 2 * pad, h = ink.height() + 2 * pad;
-        Bitmap cover = Bitmap.createBitmap(w, h, Bitmap.Config.ARGB_8888);
-        new Canvas(cover).drawText(text, pad - ink.left, pad - ink.top, paint);
-        int[] px = new int[w * h];
-        cover.getPixels(px, 0, w, 0, 0, w, h);
-        int[] alpha = new int[px.length];
-        for (int i = 0; i < px.length; i++) alpha[i] = (px[i] >>> 24) * 16;
-        int[] height = blur(alpha, w, h, Math.max(2, Math.round(6 * k)), 3);
-        int[] soft = blur(alpha, w, h, Math.max(3, Math.round(12 * k)), 3);
-        float max = 1;
-        for (int y = 1; y < h - 1; y++) {
-            for (int x = 1; x < w - 1; x++) {
-                int i = y * w + x;
-                float gx = height[i + 1] - height[i - 1], gy = height[i + w] - height[i - w];
-                max = Math.max(max, (float) Math.sqrt(gx * gx + gy * gy));
-            }
-        }
-        int[] slope = new int[px.length], shadow = new int[px.length];
-        for (int y = 0; y < h; y++) {
-            for (int x = 0; x < w; x++) {
-                int i = y * w + x;
-                float gx = x > 0 && x < w - 1 ? height[i + 1] - height[i - 1] : 0;
-                float gy = y > 0 && y < h - 1 ? height[i + w] - height[i - w] : 0;
-                int r = 128 + Math.round(127 * gx / max), g = 128 + Math.round(127 * gy / max);
-                int b = Math.min(255, height[i] / 16);
-                slope[i] = 0xFF000000 | (r << 16) | (g << 8) | b;
-                shadow[i] = Math.min(255, soft[i] / 16) << 24;
-            }
-        }
-        int x = Math.round(right - ink.width()) - pad, y = Math.round(top) - pad;
-        return new Glass(text, Bitmap.createBitmap(slope, w, h, Bitmap.Config.ARGB_8888), cover,
-                Bitmap.createBitmap(shadow, w, h, Bitmap.Config.ARGB_8888), x, y, pad, Math.max(1, ink.height()));
-    }
-
-    /** Box blur (passes of radius r in both directions); anything outside the image counts as empty. */
-    private static int[] blur(int[] src, int w, int h, int r, int passes) {
-        int[] a = src.clone(), b = new int[src.length];
-        for (int pass = 0; pass < passes; pass++) {
-            box(a, b, w, h, r, true);
-            box(b, a, w, h, r, false);
-        }
-        return a;
-    }
-
-    private static void box(int[] in, int[] out, int w, int h, int r, boolean horizontal) {
-        int n = horizontal ? w : h, lines = horizontal ? h : w, step = horizontal ? 1 : w, lineStep = horizontal ? w : 1;
-        int div = 2 * r + 1;
-        for (int line = 0; line < lines; line++) {
-            int base = line * lineStep, sum = 0;
-            for (int i = 0; i <= r && i < n; i++) sum += in[base + i * step];
-            for (int i = 0; i < n; i++) {
-                out[base + i * step] = (sum + div / 2) / div;
-                int add = i + r + 1, sub = i - r;
-                if (add < n) sum += in[base + add * step];
-                if (sub >= 0) sum -= in[base + sub * step];
-            }
-        }
     }
 
     // MARK: - Photo caption (bottom left)
@@ -712,7 +583,7 @@ final class DreamView extends View implements Choreographer.FrameCallback, HomeD
     private void recordCaption(Slide s) {
         Canvas c = s.caption.beginRecording(w, h);
         try {
-            if (s.pick.photo != null) return;   // your photos have no caption
+            if (s.pick.photo != null || isWallpaper(s.pick)) return;   // your photos and default wallpaper have no caption
             // With the hint, the caption moves up a line: the hint takes the meta's place, 72 px from the bottom edge.
             boolean hint = Prefs.saverWatch() && Recs.canOpen(getContext(), s.pick);
             float x = MARGIN * k, metaBase = (META_BASE - (hint ? 44 : 0)) * k, titleBase = metaBase - 58 * k;
@@ -738,10 +609,10 @@ final class DreamView extends View implements Choreographer.FrameCallback, HomeD
         s.caption.setPosition(0, 0, w, h);
     }
 
-    /** The title whose caption shows, if it has an app on the TV; null for your photos and the clock. */
+    /** The title whose caption shows, if it has an app on the TV; null for your photos and the default wallpaper. */
     private Recs.Pick watchable() {
         Slide s = incoming != null && SystemClock.uptimeMillis() - incoming.startedAt > 1300 ? incoming : current;
-        return s == null || s.pick.photo != null || !Recs.canOpen(getContext(), s.pick) ? null : s.pick;
+        return s == null || s.pick.photo != null || isWallpaper(s.pick) || !Recs.canOpen(getContext(), s.pick) ? null : s.pick;
     }
 
     /** OK with Watch from the screensaver on: the title opens in its app, as its card does on the home screen. */
@@ -775,72 +646,6 @@ final class DreamView extends View implements Choreographer.FrameCallback, HomeD
             incoming.caption.setAlpha(in);
             incoming.caption.setTranslationY(14 * k * (1 - in));
             incoming.caption.draw(c);
-        }
-    }
-
-    // MARK: - Without photos: the big clock over the aurora
-
-    private void drawFallback(Canvas canvas, long up, float alpha) {
-        float t = (up - startedAt) / 1000f;
-        if (up - lastSky >= 100) {
-            lastSky = up;
-            scene.advance(timeOffset + t);
-        }
-        scene.drawBackground(canvas);
-        if (dirty) {
-            Canvas rc = content.beginRecording(w, h);
-            try {
-                drawContent(rc);
-            } finally {
-                content.endRecording();
-            }
-            dirty = false;
-        }
-        double phase = 2 * Math.PI * t / DRIFT_PERIOD_S;
-        float dx = (float) (40 * k * Math.sin(phase)), dy = (float) (26 * k * Math.sin(2 * phase + 0.7));
-        content.setTranslationX(dx);
-        content.setTranslationY(dy);
-        content.setAlpha(alpha);
-        content.draw(canvas);
-        if (playingBottom != null) {
-            float bars = NowPlaying.barsWidth(bottomCap) + bottomCap * 0.6f;
-            drawBars(canvas, w / 2f - (bars + playingBottomWidth) / 2 + dx, h - 92 * k + dy, bottomCap, quotePaint.getColor(), alpha);
-        }
-    }
-
-    private void drawContent(Canvas c) {
-        float cx = w / 2f;
-        float clockCap = Ui.cap(clockPaint);
-        float clockBase = h * 0.5f + clockCap / 2 - 10 * k;
-        c.drawText(date, cx, clockBase - clockCap - 34 * k, datePaint);
-        c.drawText(clock, cx, clockBase, clockPaint);
-
-        // Weather: symbol, temperature, high and low, centered under the clock.
-        HomeData.Weather wx = data.weather;
-        if (!Double.isNaN(wx.temp) && Prefs.weather()) {
-            float base = clockBase + 76 * k;
-            String symbol = Symbols.weather(wx.code, wx.isDay);
-            String now = HomeData.degrees(wx.temp);
-            if (wx != rangeWeather || Ui.generation != rangeGeneration || Prefs.version != rangePrefs) {
-                range = HomeData.highLow(wx, "  ");
-                rangeWeather = wx;
-                rangeGeneration = Ui.generation;
-                rangePrefs = Prefs.version;
-            }
-            float sw = Symbols.width(getContext(), symbol, 32 * k);
-            float width = sw + 12 * k + weatherPaint.measureText(now) + 18 * k + weatherDim.measureText(range);
-            float x = cx - width / 2;
-            Symbols.draw(getContext(), c, symbol, x + sw / 2, base - Ui.halfCap(weatherPaint), 32 * k, 0xC7FFFFFF);
-            x += sw + 12 * k;
-            c.drawText(now, x, base, weatherPaint);
-            x += weatherPaint.measureText(now) + 18 * k;
-            c.drawText(range, x, base, weatherDim);
-        }
-
-        // What an app is playing near the bottom edge.
-        if (playingBottom != null) {
-            float bars = NowPlaying.barsWidth(bottomCap) + bottomCap * 0.6f;
-            c.drawText(playingBottom, cx - (bars + playingBottomWidth) / 2 + bars, h - 92 * k, quotePaint);
         }
     }
 }

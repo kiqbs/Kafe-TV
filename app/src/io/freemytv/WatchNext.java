@@ -28,7 +28,7 @@ final class WatchNext {
     static final String PERMISSION = "android.permission.READ_TV_LISTINGS";
     /** Declared by apps that write the TV's lists (apps can also write their own rows and Watch Next without it). */
     private static final String WRITE_EPG = "com.android.providers.tv.permission.WRITE_EPG_DATA";
-    static final int PER_APP = 2, MAX = 12;
+    static final int PER_APP = 3, MAX = 3;
     /** Channel names that mean "continue watching" (apps name their own channel). */
     private static final Set<String> CHANNEL_NAMES = new HashSet<>(java.util.Arrays.asList(
             "continue watching", "seguir viendo", "continuar viendo", "continuar assistindo", "continue assistindo"));
@@ -36,6 +36,8 @@ final class WatchNext {
     static final class Item {
         String pkg, title, episode;     // episode: "S2 E5" (in the TV's language) or the episode's title, or null
         String app;                     // the app's name, for the card's details line
+        String providerId;              // internal_provider_id from TvContract (sometimes carries IMDb/TMDB id)
+        int type = -1;                  // TvContract.PreviewPrograms.COLUMN_TYPE (-1 when unknown)
         long duration, position, engaged;
         String intent;
         final Uri pictureUri;
@@ -50,6 +52,19 @@ final class WatchNext {
                     || "android.resource".equalsIgnoreCase(uri.getScheme())) ? uri : null;
             pictureKey = pictureUri == null ? null : picture;
             bannerKey = "banner:" + pkg;
+        }
+
+        /** True when TvContract says this is a TV series/season/episode, or season/episode info is present. */
+        boolean isTv() {
+            return type == TvContract.PreviewPrograms.TYPE_TV_SERIES
+                    || type == TvContract.PreviewPrograms.TYPE_TV_SEASON
+                    || type == TvContract.PreviewPrograms.TYPE_TV_EPISODE
+                    || episode != null;
+        }
+
+        /** True when TvContract explicitly says this is a movie (and no episode info contradicts it). */
+        boolean isMovie() {
+            return type == TvContract.PreviewPrograms.TYPE_MOVIE && episode == null;
         }
 
         /** The picture for a 16:9 card: the thumbnail (usually 16:9) before the poster. */
@@ -201,7 +216,9 @@ final class WatchNext {
                 TvContract.WatchNextPrograms.COLUMN_LAST_PLAYBACK_POSITION_MILLIS,
                 TvContract.WatchNextPrograms.COLUMN_POSTER_ART_URI,
                 TvContract.WatchNextPrograms.COLUMN_THUMBNAIL_URI,
-                TvContract.WatchNextPrograms.COLUMN_INTENT_URI));
+                TvContract.WatchNextPrograms.COLUMN_INTENT_URI,
+                TvContract.WatchNextPrograms.COLUMN_TYPE,
+                TvContract.WatchNextPrograms.COLUMN_INTERNAL_PROVIDER_ID));
         // Preview programs have no engagement time or Watch Next type.
         if (TvContract.WatchNextPrograms.CONTENT_URI.equals(uri)) {
             projection.add(TvContract.WatchNextPrograms.COLUMN_LAST_ENGAGEMENT_TIME_UTC_MILLIS);
@@ -231,6 +248,9 @@ final class WatchNext {
                 it.position = number(cur, TvContract.WatchNextPrograms.COLUMN_LAST_PLAYBACK_POSITION_MILLIS);
                 it.engaged = number(cur, TvContract.WatchNextPrograms.COLUMN_LAST_ENGAGEMENT_TIME_UTC_MILLIS);
                 it.intent = text(cur, TvContract.WatchNextPrograms.COLUMN_INTENT_URI);
+                int typeCol = cur.getColumnIndex(TvContract.WatchNextPrograms.COLUMN_TYPE);
+                it.type = typeCol < 0 || cur.isNull(typeCol) ? -1 : cur.getInt(typeCol);
+                it.providerId = text(cur, TvContract.WatchNextPrograms.COLUMN_INTERNAL_PROVIDER_ID);
                 out.add(it);
             }
         } catch (RuntimeException e) {   // a provider that refuses (no permission on some firmware) means nothing to show

@@ -47,6 +47,9 @@ final class Backdrop {
     final Bitmap lightImage;            // by day: the background (the lightened frosted version, scaled up on screen)
     final int[] nightFrost, nightGlass; // at night: frosted (the bottom drawer's frosted glass) and glass, darkened
     final Bitmap nightImage;            // at night: the background (the darkened frosted version)
+    final boolean photo;                // true: full-bleed clock wallpaper (white text + Liquid Glass clock)
+    final Bitmap clockFrost;            // 1/6 blurred copy of the wallpaper, for Shaders.GLASS_TEXT
+    final BitmapShader clockFrostShader;
 
     private Backdrop(Bitmap image, int[] frost, int[] glass, Bitmap wide, int[] light, int[] lightGlass,
                      int[] night, int[] nightGlass) {
@@ -67,6 +70,28 @@ final class Backdrop {
         this.nightGlass = nightGlass;
         lightImage = lightBg == null ? null : Bitmap.createBitmap(lightBg, bw, bh, Bitmap.Config.ARGB_8888);
         nightImage = nightBg == null ? null : Bitmap.createBitmap(nightBg, bw, bh, Bitmap.Config.ARGB_8888);
+        photo = false;
+        clockFrost = null;
+        clockFrostShader = null;
+    }
+
+    /** Full-bleed wallpaper for the home screen's clock mode (sharp photo + frosted copy for the glass clock). */
+    private Backdrop(Bitmap full, Bitmap clockFrost, int[] frost, int[] dayGlass, int[] night, int[] nightGlass) {
+        this.image = null;
+        this.frost = frost;
+        this.glass = null;
+        this.wide = null;
+        this.wideShader = null;
+        this.light = frost;
+        this.lightGlass = dayGlass;
+        this.nightFrost = night;
+        this.nightGlass = nightGlass;
+        this.lightImage = full;
+        this.nightImage = null;
+        this.photo = true;
+        this.clockFrost = clockFrost;
+        this.clockFrostShader = new BitmapShader(clockFrost, Shader.TileMode.CLAMP, Shader.TileMode.CLAMP);
+        Frost.filter(this.clockFrostShader, BitmapShader.FILTER_MODE_LINEAR);
     }
 
     static Backdrop make(Bitmap src, boolean forLight) {
@@ -139,6 +164,66 @@ final class Backdrop {
     /** How many times smaller the screensaver photo's frosted version is (the glass math uses the same number). */
     static final int PHOTO_FROST = 6;
 
+    /** Target width for a full-bleed clock wallpaper: 4K on native 4K UIs, otherwise the UI's size (1080p / 720p). */
+    private static int clockWidth() {
+        if (Ui.LEGACY) return W;
+        android.util.DisplayMetrics m = android.content.res.Resources.getSystem().getDisplayMetrics();
+        int longest = Math.max(m.widthPixels, m.heightPixels);
+        return longest >= 3840 ? 3840 : W;
+    }
+
+    /**
+     * Full-bleed wallpaper for the home screen's clock mode: crisp photo with subtle adaptive scrims behind the clock,
+     * top buttons and shelf, plus a frosted copy for the Liquid Glass clock and the shelf/drawer glass maps.
+     */
+    static Backdrop clock(Bitmap src) {
+        int tw = clockWidth(), th = Math.round(tw * 9f / 16f);
+        Bitmap crop = center(src, (float) tw / th);
+        if (crop != src) src.recycle();
+        Bitmap out = Ui.downscale(crop, tw, th);
+        if (out != crop) crop.recycle();
+        if (!out.isMutable()) {
+            Bitmap copy = out.copy(Bitmap.Config.ARGB_8888, true);
+            out.recycle();
+            out = copy;
+        }
+        int fw = W / PHOTO_FROST, fh = H / PHOTO_FROST;
+        // Frosted copy from the un-scrimmed photo so the Liquid Glass digits stay luminous and vivid.
+        Bitmap clockFrost = Bitmap.createBitmap(reduce(out, fw, fh, 3, 2), fw, fh, Bitmap.Config.ARGB_8888);
+        // Subtle scrims where text sits: stronger only when that region of the photo is bright.
+        float leftLight = luminance(out, 0.02f, 0.16f, 0.52f, 0.68f);
+        float leftStrength = Math.max(0.18f, Math.min(0.56f, 0.24f + (leftLight - 0.25f) * 0.72f));
+        Canvas c = new Canvas(out);
+        Paint scrim = new Paint(Paint.DITHER_FLAG);
+        scrim.setShader(new LinearGradient(0, 0, tw * 0.62f, 0,
+                new int[] {black(leftStrength), black(leftStrength * 0.72f), black(leftStrength * 0.28f), 0},
+                new float[] {0, 0.34f, 0.68f, 1}, Shader.TileMode.CLAMP));
+        c.drawRect(0, 0, tw * 0.62f, th, scrim);
+        // Bottom scrim behind the glass shelf.
+        scrim.setShader(new LinearGradient(0, th, 0, th * 0.62f,
+                new int[] {black(0.36f), black(0.18f), 0}, new float[] {0, 0.45f, 1}, Shader.TileMode.CLAMP));
+        c.drawRect(0, th * 0.62f, tw, th, scrim);
+        // Light top scrim behind the corner buttons.
+        scrim.setShader(new LinearGradient(0, 0, 0, th * 0.22f,
+                new int[] {black(0.24f), black(0.06f), 0}, new float[] {0, 0.5f, 1}, Shader.TileMode.CLAMP));
+        c.drawRect(0, 0, tw, th * 0.22f, scrim);
+
+        int[] frost = reduce(out, FW, FH, 3, 3);
+        int[] glass = reduce(out, GW, GH, 2, 2);
+        int[] dayGlass = darken(glass.clone(), 0.14f);
+        int[] night = darken(frost.clone(), 0.68f);
+        int[] nightGlass = darken(glass, 0.46f);
+        return new Backdrop(gpu(out), clockFrost, frost, dayGlass, night, nightGlass);
+    }
+
+    /** Decodes an asset image downsampled to the clock wallpaper size and builds a full-bleed Backdrop. */
+    static Backdrop clockAsset(android.content.Context c, String asset) throws java.io.IOException {
+        int tw = clockWidth(), th = Math.round(tw * 9f / 16f);
+        Bitmap src = decodeAsset(c, asset, tw, th);
+        if (src == null) throw new java.io.IOException("unreadable asset " + asset);
+        return clock(src);
+    }
+
     /**
      * Screensaver: the whole original from disk at w × h (center-cropped to that aspect ratio), filtered down, plus the
      * frosted version (1/6, blurred) for the glass clock. `light` receives the luminance (0 to 1) where the caption
@@ -154,6 +239,32 @@ final class Backdrop {
         while (bounds.outWidth / (opts.inSampleSize * 2) >= w && bounds.outHeight / (opts.inSampleSize * 2) >= h) opts.inSampleSize *= 2;
         Bitmap src = android.graphics.BitmapFactory.decodeFile(f.getPath(), opts);
         if (src == null) throw new java.io.IOException("unreadable image");
+        return processPhoto(src, w, h, light);
+    }
+
+    /** Same as {@link #photo(java.io.File, int, int, float[])}, loaded from an APK asset (default wallpaper). */
+    static Bitmap[] photoAsset(android.content.Context c, String asset, int w, int h, float[] light) throws java.io.IOException {
+        Bitmap src = decodeAsset(c, asset, w, h);
+        if (src == null) throw new java.io.IOException("unreadable asset " + asset);
+        return processPhoto(src, w, h, light);
+    }
+
+    private static Bitmap decodeAsset(android.content.Context c, String asset, int w, int h) throws java.io.IOException {
+        android.graphics.BitmapFactory.Options bounds = new android.graphics.BitmapFactory.Options();
+        bounds.inJustDecodeBounds = true;
+        try (java.io.InputStream in = c.getAssets().open(asset)) {
+            android.graphics.BitmapFactory.decodeStream(in, null, bounds);
+        }
+        if (bounds.outWidth <= 0 || bounds.outHeight <= 0) return null;
+        android.graphics.BitmapFactory.Options opts = new android.graphics.BitmapFactory.Options();
+        opts.inSampleSize = 1;
+        while (bounds.outWidth / (opts.inSampleSize * 2) >= w && bounds.outHeight / (opts.inSampleSize * 2) >= h) opts.inSampleSize *= 2;
+        try (java.io.InputStream in = c.getAssets().open(asset)) {
+            return android.graphics.BitmapFactory.decodeStream(in, null, opts);
+        }
+    }
+
+    private static Bitmap[] processPhoto(Bitmap src, int w, int h, float[] light) {
         float ratio = (float) w / h;
         int cw = Math.min(src.getWidth(), Math.round(src.getHeight() * ratio));
         int ch = Math.min(src.getHeight(), Math.round(cw / ratio));

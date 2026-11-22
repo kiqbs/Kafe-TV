@@ -123,6 +123,10 @@ def files(config, made_by):
     for name in ('InterVariable.ttf', 'OFL.txt'):
         with open(os.path.join(ROOT, 'app', 'assets', 'fonts', name), 'rb') as f:
             out['fonts/' + name] = f.read()
+    wallpaper = os.path.join(ROOT, 'app', 'assets', 'wallpaper.jpg')
+    if os.path.isfile(wallpaper):
+        with open(wallpaper, 'rb') as f:
+            out['wallpaper.jpg'] = f.read()
     return out
 
 

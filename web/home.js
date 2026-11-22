@@ -498,8 +498,8 @@
   function renderClock() {
     var d = new Date(), c = $('clock');
     var timeStr = formatDate('format|h:mm', d.getTime());
-    c.firstChild.textContent = timeStr;
-    c.lastChild.textContent = formatDate('format|EEEE, MMMM d', d.getTime());
+    c.querySelector('.date').textContent = formatDate('format|EEEE, MMMM d', d.getTime());
+    c.querySelector('.time').textContent = timeStr;
     var ht = $('title').querySelector('.head-time');
     if (ht) ht.textContent = timeStr;
   }
@@ -1458,6 +1458,18 @@
         // With Watch from the screensaver on, OK opens this title's app (any other key only closes).
         var app = Prefs.saverWatch() && Data.appFor(p.app);
         hint.textContent = app ? trf('Press OK to watch on {app} · any other button to close', {app: app.title}) : '';
+        setTimeout(function () {
+          setClass(back, 'on', true);
+          setClass(front, 'on', false);
+          back.style.webkitTransform = back.style.transform = 'scale(1.08) translateX(-1.5%)';
+          front = back;
+        }, 60);
+      } else {
+        back.style.backgroundImage = 'url(wallpaper.jpg)';
+        back.style.webkitTransform = back.style.transform = 'scale(1.0)';
+        clock.children[2].textContent = '';
+        hint.textContent = '';
+        saverPick = null;
         setTimeout(function () {
           setClass(back, 'on', true);
           setClass(front, 'on', false);
