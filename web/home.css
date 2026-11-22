@@ -60,13 +60,15 @@ button { font: inherit; color: inherit; background: none; border: 0; padding: 0;
 #sky canvas { position: absolute; left: -4%; top: -4%; width: 108%; height: 108%; opacity: 0; -webkit-transition: opacity 0.8s; transition: opacity 0.8s; }
 #sky canvas.on { opacity: 1; }
 #sky .wallpaper { position: absolute; left: 0; top: 0; width: 100%; height: 100%; background: url('wallpaper.jpg') center center no-repeat; background-size: cover; opacity: 0; -webkit-transition: opacity 0.8s; transition: opacity 0.8s; }
-.no-picks #sky .wallpaper { opacity: 1; }
+.no-picks #sky { background: #0B0B0D; }
+.no-picks #sky .day { opacity: 0; -webkit-transition: none; transition: none; }
+.no-picks #sky .wallpaper { opacity: 1; -webkit-transition: none; transition: none; }
 #sky .veil { position: absolute; left: 0; top: 0; width: 100%; height: 100%; background: rgba(245, 245, 247, 0.74); -webkit-transition: background-color 2s; transition: background-color 2s; }
 #sky .lift { position: absolute; left: 0; top: 0; width: 100%; height: 100%; background: #FFF; opacity: 0; -webkit-transition: opacity 0.45s, background-color 2s; transition: opacity 0.45s, background-color 2s; }
 .night #sky .day { opacity: 0; }
 .night #sky .night { opacity: 1; }
 .night #sky .veil { background: rgba(11, 11, 13, 0.78); }
-.no-picks #sky .veil { background: -webkit-linear-gradient(left, rgba(0, 0, 0, 0.42), rgba(0, 0, 0, 0.14) 55%, rgba(0, 0, 0, 0.04)); background: linear-gradient(90deg, rgba(0, 0, 0, 0.42), rgba(0, 0, 0, 0.14) 55%, rgba(0, 0, 0, 0.04)); }
+.no-picks #sky .veil { background: -webkit-linear-gradient(left, rgba(0, 0, 0, 0.42), rgba(0, 0, 0, 0.14) 55%, rgba(0, 0, 0, 0.04)); background: linear-gradient(90deg, rgba(0, 0, 0, 0.42), rgba(0, 0, 0, 0.14) 55%, rgba(0, 0, 0, 0.04)); -webkit-transition: none; transition: none; }
 .no-picks.night #sky .veil { background: rgba(10, 10, 18, 0.42); }
 .night #sky .lift, .no-picks #sky .lift { background: #000; }
 .drawer-open #sky .lift { opacity: 0.32; }

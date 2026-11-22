@@ -208,8 +208,10 @@ final class Backdrop {
                 new int[] {black(0.24f), black(0.06f), 0}, new float[] {0, 0.5f, 1}, Shader.TileMode.CLAMP));
         c.drawRect(0, 0, tw, th * 0.22f, scrim);
 
-        int[] frost = reduce(out, FW, FH, 3, 3);
-        int[] glass = reduce(out, GW, GH, 2, 2);
+        Bitmap scaled = stepDown(out, GW, GH);
+        int[] frost = reduce(scaled, FW, FH, 3, 3);
+        int[] glass = reduce(scaled, GW, GH, 2, 2);
+        if (scaled != out) scaled.recycle();
         int[] dayGlass = darken(glass.clone(), 0.14f);
         int[] night = darken(frost.clone(), 0.68f);
         int[] nightGlass = darken(glass, 0.46f);
@@ -237,6 +239,7 @@ final class Backdrop {
         android.graphics.BitmapFactory.Options opts = new android.graphics.BitmapFactory.Options();
         opts.inSampleSize = 1;
         while (bounds.outWidth / (opts.inSampleSize * 2) >= w && bounds.outHeight / (opts.inSampleSize * 2) >= h) opts.inSampleSize *= 2;
+        opts.inMutable = true;
         Bitmap src = android.graphics.BitmapFactory.decodeFile(f.getPath(), opts);
         if (src == null) throw new java.io.IOException("unreadable image");
         return processPhoto(src, w, h, light);
@@ -259,6 +262,7 @@ final class Backdrop {
         android.graphics.BitmapFactory.Options opts = new android.graphics.BitmapFactory.Options();
         opts.inSampleSize = 1;
         while (bounds.outWidth / (opts.inSampleSize * 2) >= w && bounds.outHeight / (opts.inSampleSize * 2) >= h) opts.inSampleSize *= 2;
+        opts.inMutable = true;
         try (java.io.InputStream in = c.getAssets().open(asset)) {
             return android.graphics.BitmapFactory.decodeStream(in, null, opts);
         }
@@ -303,6 +307,7 @@ final class Backdrop {
     private static Bitmap center(Bitmap b, float ratio) {
         int cw = Math.min(b.getWidth(), Math.round(b.getHeight() * ratio));
         int ch = Math.min(b.getHeight(), Math.round(cw / ratio));
+        if (cw == b.getWidth() && ch == b.getHeight()) return b;
         return Bitmap.createBitmap(b, (b.getWidth() - cw) / 2, (b.getHeight() - ch) / 2, cw, ch);
     }
 
@@ -351,19 +356,25 @@ final class Backdrop {
         return px;
     }
 
-    /** Halved at each step (a true average, no aliasing), then blurred (box passes of radius r). */
-    private static int[] reduce(Bitmap full, int w, int h, int radius, int passes) {
+    private static Bitmap stepDown(Bitmap full, int w, int h) {
         Bitmap b = full;
         while (b.getWidth() / 2 >= w * 1.5f) {
             Bitmap half = Bitmap.createScaledBitmap(b, b.getWidth() / 2, b.getHeight() / 2, true);
             if (b != full) b.recycle();
             b = half;
         }
+        if (b.getWidth() == w && b.getHeight() == h) return b;
         Bitmap small = Bitmap.createScaledBitmap(b, w, h, true);
         if (b != full) b.recycle();
+        return small;
+    }
+
+    /** Halved at each step (a true average, no aliasing), then blurred (box passes of radius r). */
+    private static int[] reduce(Bitmap full, int w, int h, int radius, int passes) {
+        Bitmap small = stepDown(full, w, h);
         int[] px = new int[w * h];
         small.getPixels(px, 0, w, 0, 0, w, h);
-        small.recycle();
+        if (small != full) small.recycle();
         int[] tmp = new int[px.length];
         for (int pass = 0; pass < passes; pass++) {
             box(px, tmp, w, h, radius, true);

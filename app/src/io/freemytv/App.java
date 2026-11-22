@@ -8,5 +8,6 @@ public class App extends Application {
         super.onCreate();
         Prefs.init(this);
         Place.init(this);
+        if (Prefs.topContent().equals(Prefs.TOP_NONE) || !Recs.hasKey(this)) Photos.warmClock(this);
     }
 }

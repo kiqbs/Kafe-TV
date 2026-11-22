@@ -125,6 +125,32 @@ final class Photos {
     private static Backdrop backdrop;
     private static Backdrop defaultBg;
     private static boolean buildingDefault;
+    private static Runnable defaultReady, photoReady;
+
+    /** Pre-warms the clock mode wallpaper in the background as soon as the process starts. */
+    static void warmClock(Context c) {
+        clockBackdrop(c, null);
+    }
+
+    /**
+     * Same as {@link #clockBackdrop(Context, Runnable)}, but waits for the initial build when no wallpaper is in
+     * memory yet, so the home screen's very first frame in clock mode already draws the wallpaper instead of gray.
+     */
+    static Backdrop clockBackdropNow(Context c, Runnable ready) {
+        Backdrop b = clockBackdrop(c, ready);
+        if (b != null) return b;
+        synchronized (Photos.class) {
+            while (buildingDefault || (on(c) && backdrop == null && building != null)) {
+                try {
+                    Photos.class.wait(1500);
+                } catch (InterruptedException e) {
+                    Thread.currentThread().interrupt();
+                    break;
+                }
+            }
+            return on(c) ? backdrop : defaultBg;
+        }
+    }
 
     /**
      * Full-bleed background for the home screen's clock mode: this hour's photo when My Photos is on, otherwise the
@@ -134,6 +160,7 @@ final class Photos {
         if (on(c)) return backdrop(c, ready);
         backdrop = null;
         built = null;
+        if (ready != null) defaultReady = ready;
         if (defaultBg == null && !buildingDefault) {
             buildingDefault = true;
             Context app = c.getApplicationContext();
@@ -144,12 +171,15 @@ final class Photos {
                 } catch (IOException | RuntimeException | OutOfMemoryError e) {
                     AppLog.w("photos: default wallpaper: " + e.getMessage());
                 }
+                Runnable tell;
                 synchronized (Photos.class) {
                     buildingDefault = false;
-                    if (b == null) return;
-                    defaultBg = b;
+                    if (b != null) defaultBg = b;
+                    tell = defaultReady;
+                    defaultReady = null;
+                    Photos.class.notifyAll();
                 }
-                main.post(ready);
+                if (b != null && tell != null) main.post(tell);
             });
         }
         return defaultBg;
@@ -165,6 +195,7 @@ final class Photos {
             built = null;
             return null;
         }
+        if (ready != null) photoReady = ready;
         List<File> list = files(c);
         File want = list.get((int) ((System.currentTimeMillis() / 3_600_000L) % list.size()));
         if (!want.equals(built) && !want.equals(building)) {
@@ -172,18 +203,25 @@ final class Photos {
             worker.execute(() -> {
                 Backdrop b = null;
                 try {
-                    Bitmap src = BitmapFactory.decodeFile(want.getPath());
+                    BitmapFactory.Options opts = new BitmapFactory.Options();
+                    opts.inMutable = true;
+                    Bitmap src = BitmapFactory.decodeFile(want.getPath(), opts);
                     if (src != null) b = Backdrop.clock(src);
                 } catch (RuntimeException | OutOfMemoryError e) {
                     AppLog.w("photos: background from " + want.getName() + ": " + e.getMessage());
                 }
+                Runnable tell;
                 synchronized (Photos.class) {
                     building = null;
-                    if (b == null) return;
-                    backdrop = b;
-                    built = want;
+                    if (b != null) {
+                        backdrop = b;
+                        built = want;
+                    }
+                    tell = photoReady;
+                    photoReady = null;
+                    Photos.class.notifyAll();
                 }
-                main.post(ready);
+                if (b != null && tell != null) main.post(tell);
             });
         }
         return backdrop;

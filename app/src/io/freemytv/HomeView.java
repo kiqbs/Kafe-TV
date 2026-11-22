@@ -457,6 +457,7 @@ final class HomeView extends ViewGroup implements Choreographer.FrameCallback, H
             cardRects[i] = new RectF();
         }
         topMode = Prefs.topContent();
+        if (!picksMode()) Photos.warmClock(a);
         watchArt = new WatchArt(a, () -> {
             heroDirty = true;
             heroLayer.invalidate();
@@ -708,9 +709,9 @@ final class HomeView extends ViewGroup implements Choreographer.FrameCallback, H
         layoutLight();
         hero = null;
         heroFrom = null;
+        updatePicks();
         // No photo yet (or none at all, in Continue Watching): the glass reads the plain background from the first frame.
         if (bgTo == null && bgFadeAt == 0) neutralGlass();
-        updatePicks();
         motionDirty = true;
         wake();
     }
@@ -1041,7 +1042,7 @@ final class HomeView extends ViewGroup implements Choreographer.FrameCallback, H
         // In the middle of another swap, start from whichever is more visible.
         if (bgFadeAt == 0 || fadeEase(bgFadeAt, up) >= 0.5f) bgFrom = bgTo;
         bgTo = b;
-        bgFadeAt = up;
+        bgFadeAt = (bgFrom == null && b != null && b.photo) ? 0 : up;
         nightPair = false;
         bindClockGlassPhotos();
         if (b == null || glassOf(b) == null) return;
@@ -1074,7 +1075,7 @@ final class HomeView extends ViewGroup implements Choreographer.FrameCallback, H
             nightPair = false;
             return;
         }
-        int plain = blend(0xFFEBEBF0, 0xFF141416, night);
+        int plain = blend(0xFFEBEBF0, 0xFF141416, dark());
         java.util.Arrays.fill(neutralFrostPx, plain);
         java.util.Arrays.fill(neutralGlassPx, plain);
         scene.setFrost(neutralFrostPx);
@@ -3084,7 +3085,8 @@ final class HomeView extends ViewGroup implements Choreographer.FrameCallback, H
         if (!picksMode()) {
             // Clock mode: no cards, and a full-bleed wallpaper (your photos if on, otherwise the bundled default).
             if (!cards.isEmpty()) cards = new ArrayList<>();
-            Backdrop b = Photos.clockBackdrop(getContext(), ownReady);
+            Backdrop b = bgTo == null ? Photos.clockBackdropNow(getContext(), ownReady)
+                    : Photos.clockBackdrop(getContext(), ownReady);
             if (b != null) showBackdrop(b);
             heroDirty = true;
             return;
@@ -3626,6 +3628,14 @@ final class HomeView extends ViewGroup implements Choreographer.FrameCallback, H
         paint.setColor(0xFFFFFFFF);
         final float left = MARGIN * k, top = L_CLOCK_TOP * k, scale = k;
         final int gen = ++clockGlassGen;
+        if (clockGlass == null) {
+            GlassClock g = GlassClock.make(text, paint, left, top, scale, false);
+            clockGlass = g;
+            clockGlassShader.setInputShader("slope", GlassClock.nearest(g.slope));
+            clockGlassShader.setInputShader("cover", GlassClock.nearest(g.cover));
+            bindClockGlassPhotos();
+            return;
+        }
         LOADER.execute(() -> {
             GlassClock g = GlassClock.make(text, paint, left, top, scale, false);
             handler.post(() -> {

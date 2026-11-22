@@ -10,10 +10,10 @@
 <script>
   // The look the home screen last had, before anything is drawn, so a night start doesn't flash the day one first.
   try {
-    if (localStorage.getItem('fmtv.night') === 'true') {
-      document.documentElement.style.background = '#0B0B0D';
-      document.body.className = 'night';
-    }
+    var night = localStorage.getItem('fmtv.night') === 'true';
+    var noPicks = !localStorage.getItem('fmtv.pool');
+    if (night || noPicks) document.documentElement.style.background = '#0B0B0D';
+    document.body.className = (night ? 'night' : '') + (noPicks ? (night ? ' no-picks' : 'no-picks') : '');
   } catch (e) {}
 </script>
 <div id="stage">
