@@ -517,13 +517,9 @@ final class HomeApps {
         return "hdmi";
     }
 
-    /** Installed, enabled TV apps that are not on the home screen (the TV's Settings is among them), plus our own. */
+    /** Installed, enabled TV apps (including those on the shelf and the TV's Settings), plus our own. */
     static List<Item> others(Context c) {
-        PackageManager pm = c.getPackageManager();
         Set<String> skip = new HashSet<>();
-        // A built-in app is skipped only while it is on the shelf: one the person took off must still be listed here.
-        List<String> onShelf = shelfPackages(c);
-        for (String[] d : SHELF) if (onShelf.contains(d[2])) skip.add(d[2]);
         skip.addAll(java.util.Arrays.asList(LIVE_TV_APPS));
         skip.add(c.getPackageName());
         skip.addAll(HIDDEN);
@@ -546,6 +542,41 @@ final class HomeApps {
         }
         items.add(special(c, SETTINGS, "freemytv-settings", "Free My TV", "sparkles"));
         return items;
+    }
+
+    /** Whether the package is currently shown on the home shelf (installed and within the shelf limit). */
+    static boolean isOnShelf(Context c, String pkg) {
+        PackageManager pm = c.getPackageManager();
+        int max = maxShelf(c), shown = 0;
+        for (String p : shelfPackages(c)) {
+            if (shown >= max) break;
+            if (launchIntent(pm, p) == null) continue;
+            shown++;
+            if (p.equals(pkg)) return true;
+        }
+        return false;
+    }
+
+    static Intent appInfoIntent(String pkg) {
+        return new Intent(Settings.ACTION_APPLICATION_DETAILS_SETTINGS,
+                android.net.Uri.fromParts("package", pkg, null)).addFlags(Intent.FLAG_ACTIVITY_NEW_TASK);
+    }
+
+    static Intent uninstallIntent(String pkg) {
+        return new Intent(Intent.ACTION_DELETE,
+                android.net.Uri.fromParts("package", pkg, null)).addFlags(Intent.FLAG_ACTIVITY_NEW_TASK);
+    }
+
+    /** Only user-installed apps can be uninstalled (never system apps), and only if the TV handles ACTION_DELETE. */
+    static boolean canUninstall(Context c, String pkg) {
+        PackageManager pm = c.getPackageManager();
+        try {
+            ApplicationInfo ai = pm.getApplicationInfo(pkg, 0);
+            if ((ai.flags & ApplicationInfo.FLAG_SYSTEM) != 0) return false;
+            return uninstallIntent(pkg).resolveActivity(pm) != null;
+        } catch (PackageManager.NameNotFoundException e) {
+            return false;
+        }
     }
 
     private static Item special(Context c, int kind, String key, String label, String symbol) {

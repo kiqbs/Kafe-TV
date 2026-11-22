@@ -164,15 +164,22 @@ final class HomeView extends ViewGroup implements Choreographer.FrameCallback, H
     private String topMode = Prefs.TOP_PICKS;
     private List<WatchNext.Item> watching = new ArrayList<>();
     private WatchArt watchArt;
-    // Holding OK on a card: a small menu (hide it, open the app, cancel) on its own layer, drawn only while it shows.
+    // Holding OK on a Continue Watching card or an app in All Apps: a small menu on its own layer, drawn only while it shows.
     private static final float MENU_W = 720, MENU_PAD = 44, MENU_INSET = 16, MENU_ROW = 76, MENU_STEP = 80, MENU_R = 36;
+    private static final int MENU_CANCEL = 0, MENU_WATCH_HIDE = 1, MENU_WATCH_OPEN = 2,
+            MENU_APP_OPEN = 3, MENU_APP_SHELF = 4, MENU_APP_INFO = 5, MENU_APP_UNINSTALL = 6;
+    private static final int MAX_MENU_OPTIONS = 5;
     private final Spring menu = new Spring(0.26f, 0.86f, 0), menuPick = new Spring(0.22f, 0.9f, 0);
-    private final String[] menuOptions = new String[3];
+    private final String[] menuOptions = new String[MAX_MENU_OPTIONS];
+    private final int[] menuActions = new int[MAX_MENU_OPTIONS];
+    private final boolean[] menuDestructive = new boolean[MAX_MENU_OPTIONS];
+    private int menuCount;
     private final RectF menuPanel = new RectF();
     private final Set<String> hiddenNow = new HashSet<>();   // hidden this session (a reload already under way may not know)
     private boolean menuOpen;
     private int menuIndex;
     private WatchNext.Item menuItem;
+    private HomeApps.Item menuApp;
     private String menuTitle = "", menuSub = "";
     private float menuOptionsTop;
     private Paint menuTitlePaint, menuSubPaint, menuOptionPaint;
@@ -265,9 +272,8 @@ final class HomeView extends ViewGroup implements Choreographer.FrameCallback, H
     private final Spring sheet = new Spring(0.38f, 0.9f, 0);
     private final Spring scroll = new Spring(0.34f, 1f, 0);
     private final RectF focusedCell = new RectF();
-    private boolean sheetOpen, shelfEdited;
+    private boolean sheetOpen;
     private int gridIndex;
-    private long toggledAt;
 
     // Toasts
     private final ArrayDeque<String> toasts = new ArrayDeque<>();
@@ -2035,10 +2041,6 @@ final class HomeView extends ViewGroup implements Choreographer.FrameCallback, H
         sheetOpen = false;
         sheet.target = 0;
         retarget(false);
-        if (shelfEdited) {     // the grid was kept as it was while open: apps that went to the shelf leave it now
-            shelfEdited = false;
-            reload();
-        }
     }
 
     private void retargetGrid(boolean snap) {
@@ -2239,10 +2241,15 @@ final class HomeView extends ViewGroup implements Choreographer.FrameCallback, H
                 if (s != null) setShelf(s);
                 setStatusItems(st);
                 setDrawerItems(d);
-                if (o != null && !sheetOpen) setOthers(o);
-                else if (o != null) appsStale = true;   // All Apps is open: its list comes next time
+                if (o != null && (!sheetOpen || !sameKeys(others, o))) setOthers(o);
             });
         });
+    }
+
+    private static boolean sameKeys(List<HomeApps.Item> a, List<HomeApps.Item> b) {
+        if (a.size() != b.size()) return false;
+        for (int i = 0; i < a.size(); i++) if (!a.get(i).key.equals(b.get(i).key)) return false;
+        return true;
     }
 
     /** Apps installed, removed or updated (also while another app is open): the next reload reads them again. */
@@ -2544,12 +2551,17 @@ final class HomeView extends ViewGroup implements Choreographer.FrameCallback, H
         if (!opened) showToast(Ui.trf("Couldn't open {app}.", "app", it.label));
     }
 
-    // MARK: - Holding OK: All Apps puts the app on the shelf or takes it off; on the shelf, the app is lifted to move;
+    // MARK: - Holding OK: All Apps opens the app's menu; on the shelf, the app is lifted to move;
     // on a Continue Watching card, its menu opens
 
     private void hold() {
         if (sheetOpen) {
-            toggleShelf();
+            if (!canToggleShelf(gridIndex)) return;
+            handler.removeCallbacks(holdStart);
+            holdArmed = false;
+            okDown = false;     // the menu gets keys now: this press's release must not pick an option
+            okHeld = true;
+            showAppMenu();
         } else if (canReorder()) {
             startReorder();
         } else if (canHold()) {
@@ -2560,11 +2572,12 @@ final class HomeView extends ViewGroup implements Choreographer.FrameCallback, H
         }
     }
 
-    /** TalkBack's long click on an app in All Apps (once per press, if the remote's hold also arrives). */
+    /** TalkBack's long click on an app in All Apps. */
     private void a11yHold() {
-        if (SystemClock.uptimeMillis() - toggledAt < 1000) return;
+        if (menuOpen || !canToggleShelf(gridIndex)) return;
         if (okDown) okHeld = true;     // the remote's release must not open the app
-        toggleShelf();
+        okDown = false;
+        showAppMenu();
     }
 
     private boolean canToggleShelf(int i) {
@@ -2573,14 +2586,9 @@ final class HomeView extends ViewGroup implements Choreographer.FrameCallback, H
         return it.kind == HomeApps.APP && it.pkg != null;
     }
 
-    /** Puts the focused app at the end of the shelf, or takes it off if it's there; a toast says which. */
-    private void toggleShelf() {
-        handler.removeCallbacks(holdStart);
-        holdArmed = false;
-        if (!canToggleShelf(gridIndex)) return;
-        okHeld = true;
-        toggledAt = SystemClock.uptimeMillis();
-        final HomeApps.Item it = others.get(gridIndex);
+    /** Puts the app at the end of the shelf, or takes it off if it's there; a toast says which. */
+    private void toggleShelf(final HomeApps.Item it) {
+        if (it == null || it.kind != HomeApps.APP || it.pkg == null) return;
         final Context c = getContext().getApplicationContext();
         click.open();
         LOADER.execute(() -> {
@@ -2609,7 +2617,6 @@ final class HomeView extends ViewGroup implements Choreographer.FrameCallback, H
             }
             Prefs.setShelf(list);   // here, so the next hold reads the new list
             handler.post(() -> {
-                shelfEdited = true;
                 showToast(text);
                 reload();
             });
@@ -2802,7 +2809,7 @@ final class HomeView extends ViewGroup implements Choreographer.FrameCallback, H
 
     private void a11yItems(List<Integer> out) {
         if (menuOpen) {
-            for (int i = 0; i < menuOptions.length; i++) out.add(a11yId(MENU_ITEMS, i));
+            for (int i = 0; i < menuCount; i++) out.add(a11yId(MENU_ITEMS, i));
             return;
         }
         if (sheetOpen) {
@@ -2821,9 +2828,10 @@ final class HomeView extends ViewGroup implements Choreographer.FrameCallback, H
         int group = (id - 1) / 1000, i = (id - 1) % 1000;
         switch (group) {
             case MENU_ITEMS:
-                if (!menuOpen || i >= menuOptions.length) return "";
-                return (i == 0 && menuItem != null ? menuItem.title + ". " : "") + menuOptions[i] + ", "
-                        + Ui.trf("{i} of {n}", "i", i + 1, "n", menuOptions.length);
+                if (!menuOpen || i >= menuCount) return "";
+                String heading = menuItem != null ? menuItem.title : menuApp != null ? menuApp.label : null;
+                return (i == 0 && heading != null ? heading + ". " : "") + menuOptions[i] + ", "
+                        + Ui.trf("{i} of {n}", "i", i + 1, "n", menuCount);
             case GRID:
                 if (i >= others.size()) return "";
                 return label(others, i) + ", " + Ui.trf("{i} of {n}", "i", i + 1, "n", others.size());
@@ -2852,7 +2860,7 @@ final class HomeView extends ViewGroup implements Choreographer.FrameCallback, H
         float dy;
         switch (group) {
             case MENU_ITEMS:
-                if (!menuOpen || i >= menuOptions.length) return false;
+                if (!menuOpen || i >= menuCount) return false;
                 menuRow(i, a11yRect);
                 dy = 0;
                 break;
@@ -2945,7 +2953,7 @@ final class HomeView extends ViewGroup implements Choreographer.FrameCallback, H
         wake();
         int group = (id - 1) / 1000, i = (id - 1) % 1000;
         if (menuOpen) {
-            if (group == MENU_ITEMS && i < menuOptions.length && i != menuIndex) moveMenu(i - menuIndex);
+            if (group == MENU_ITEMS && i < menuCount && i != menuIndex) moveMenu(i - menuIndex);
             return;
         }
         if (group == GRID) {
@@ -3148,7 +3156,7 @@ final class HomeView extends ViewGroup implements Choreographer.FrameCallback, H
         if (!modeChanged && !listChanged) return;
         topMode = mode;
         watching = list;
-        if (modeChanged || !hasContinueTab()) closeMenu(false);
+        if (menuItem != null && (modeChanged || !hasContinueTab())) closeMenu(false);
         recs.setWatching(mode.equals(Prefs.TOP_PICKS) ? list : new ArrayList<>());
         boolean nowContinue = hasContinueTab();
         if (hadContinue != nowContinue) {
@@ -3237,27 +3245,22 @@ final class HomeView extends ViewGroup implements Choreographer.FrameCallback, H
         }
     }
 
-    // MARK: - Continue Watching: the menu of a held card
+    // MARK: - Held-OK menu (Continue Watching cards and All Apps items)
 
     private boolean canHold() {
         return zone == Z_CARDS && !sheetOpen && !drawerOpen && isContinueTab()
                 && cardIndex < cards.size() && cards.get(cardIndex).watch != null;
     }
 
-    /** The focused card's menu (held OK, or TalkBack's long click). */
-    private void showMenu() {
-        if (menuOpen || !canHold() || menuTitlePaint == null) return;
-        Recs.Pick p = cards.get(cardIndex);
-        menuItem = p.watch;
-        float width = (MENU_W - 2 * MENU_PAD) * k;
-        String baseTitle = p.title != null && !p.title.isEmpty() ? p.title : menuItem.title;
-        String title = baseTitle + (menuItem.episode != null ? " · " + menuItem.episode : "");
-        menuTitle = TextUtils.ellipsize(title, new TextPaint(menuTitlePaint), width, TextUtils.TruncateAt.END).toString();
-        menuSub = menuItem.app == null ? "" : TextUtils.ellipsize(menuItem.app, new TextPaint(menuSubPaint), width,
-                TextUtils.TruncateAt.END).toString();
-        menuOptions[0] = Ui.tr("Hide from Continue Watching");
-        menuOptions[1] = Ui.tr("Open the app");
-        menuOptions[2] = Ui.tr("Cancel");
+    private void addMenuOption(String label, int action, boolean destructive) {
+        if (menuCount >= MAX_MENU_OPTIONS) return;
+        menuOptions[menuCount] = label;
+        menuActions[menuCount] = action;
+        menuDestructive[menuCount] = destructive;
+        menuCount++;
+    }
+
+    private void openMenuPanel() {
         layoutMenu();
         menuOpen = true;
         menuIndex = 0;
@@ -3270,9 +3273,57 @@ final class HomeView extends ViewGroup implements Choreographer.FrameCallback, H
         spoken.focusMoved();
     }
 
-    /** The panel, centered on the screen: title, the app's name (if known) and the three options. */
+    /** The focused Continue Watching card's menu (held OK, or TalkBack's long click). */
+    private void showMenu() {
+        if (menuOpen || !canHold() || menuTitlePaint == null) return;
+        Recs.Pick p = cards.get(cardIndex);
+        menuItem = p.watch;
+        menuApp = null;
+        float width = (MENU_W - 2 * MENU_PAD) * k;
+        String baseTitle = p.title != null && !p.title.isEmpty() ? p.title : menuItem.title;
+        String title = baseTitle + (menuItem.episode != null ? " · " + menuItem.episode : "");
+        menuTitle = TextUtils.ellipsize(title, new TextPaint(menuTitlePaint), width, TextUtils.TruncateAt.END).toString();
+        menuSub = menuItem.app == null ? "" : TextUtils.ellipsize(menuItem.app, new TextPaint(menuSubPaint), width,
+                TextUtils.TruncateAt.END).toString();
+        menuCount = 0;
+        addMenuOption(Ui.tr("Hide from Continue Watching"), MENU_WATCH_HIDE, true);
+        addMenuOption(Ui.tr("Open the app"), MENU_WATCH_OPEN, false);
+        addMenuOption(Ui.tr("Cancel"), MENU_CANCEL, false);
+        openMenuPanel();
+    }
+
+    /** The focused All Apps item's menu (held OK, or TalkBack's long click). */
+    private void showAppMenu() {
+        if (menuOpen || !canToggleShelf(gridIndex) || menuTitlePaint == null) return;
+        final HomeApps.Item app = others.get(gridIndex);
+        final Context c = getContext().getApplicationContext();
+        LOADER.execute(() -> {
+            final boolean onShelf = HomeApps.isOnShelf(c, app.pkg);
+            final boolean hasInfo = HomeApps.appInfoIntent(app.pkg).resolveActivity(c.getPackageManager()) != null;
+            final boolean canUninstall = HomeApps.canUninstall(c, app.pkg);
+            handler.post(() -> {
+                if (!sheetOpen || menuOpen || menuTitlePaint == null) return;
+                menuItem = null;
+                menuApp = app;
+                float width = (MENU_W - 2 * MENU_PAD) * k;
+                menuTitle = TextUtils.ellipsize(app.label, new TextPaint(menuTitlePaint), width,
+                        TextUtils.TruncateAt.END).toString();
+                menuSub = "";
+                menuCount = 0;
+                addMenuOption(Ui.tr("Open the app"), MENU_APP_OPEN, false);
+                addMenuOption(onShelf ? Ui.tr("Remove from shelf") : Ui.tr("Add to shelf"), MENU_APP_SHELF, false);
+                if (hasInfo) addMenuOption(Ui.tr("App info"), MENU_APP_INFO, false);
+                if (canUninstall) addMenuOption(Ui.tr("Uninstall"), MENU_APP_UNINSTALL, true);
+                addMenuOption(Ui.tr("Cancel"), MENU_CANCEL, false);
+                openMenuPanel();
+            });
+        });
+    }
+
+    /** The panel, centered on the screen: title, optional subtitle and the options. */
     private void layoutMenu() {
-        float rows = (MENU_PAD + 34 + (menuSub.isEmpty() ? 0 : 38) + 32 + 2 * MENU_STEP + MENU_ROW + MENU_INSET) * k;
+        float rows = (MENU_PAD + 34 + (menuSub.isEmpty() ? 0 : 38) + 32
+                + Math.max(0, menuCount - 1) * MENU_STEP + MENU_ROW + MENU_INSET) * k;
         float left = (w - MENU_W * k) / 2, top = (h - rows) / 2;
         menuPanel.set(left, top, left + MENU_W * k, top + rows);
         menuOptionsTop = top + (MENU_PAD + 34 + (menuSub.isEmpty() ? 0 : 38) + 32) * k;
@@ -3287,6 +3338,8 @@ final class HomeView extends ViewGroup implements Choreographer.FrameCallback, H
         if (!menuOpen && !snap) return;
         boolean was = menuOpen;
         menuOpen = false;
+        menuItem = null;
+        menuApp = null;
         menu.target = 0;
         if (snap) {
             menu.snap(0);
@@ -3336,7 +3389,7 @@ final class HomeView extends ViewGroup implements Choreographer.FrameCallback, H
     }
 
     private void moveMenu(int d) {
-        int next = Math.max(0, Math.min(menuOptions.length - 1, menuIndex + d));
+        int next = Math.max(0, Math.min(menuCount - 1, menuIndex + d));
         if (next == menuIndex) return;
         menuIndex = next;
         menuPick.target = next;
@@ -3347,19 +3400,58 @@ final class HomeView extends ViewGroup implements Choreographer.FrameCallback, H
     }
 
     private void pickMenu() {
-        WatchNext.Item it = menuItem;
-        int choice = menuIndex;
+        WatchNext.Item watch = menuItem;
+        HomeApps.Item app = menuApp;
+        int action = menuIndex >= 0 && menuIndex < menuCount ? menuActions[menuIndex] : MENU_CANCEL;
         closeMenu(false);
-        if (it == null) return;
-        if (choice == 0) {
-            click.open();
-            hideWatching(it);
-        } else if (choice == 1) {
-            click.open();
-            if (openApp(it)) return;
-            showToast(Ui.trf("Couldn't open {app}.", "app", appName(it)));
-        } else {
-            click.move();
+        switch (action) {
+            case MENU_WATCH_HIDE:
+                if (watch != null) {
+                    click.open();
+                    hideWatching(watch);
+                }
+                break;
+            case MENU_WATCH_OPEN:
+                if (watch != null) {
+                    click.open();
+                    if (!openApp(watch)) showToast(Ui.trf("Couldn't open {app}.", "app", appName(watch)));
+                }
+                break;
+            case MENU_APP_OPEN:
+                if (app != null) {
+                    click.open();
+                    if (!HomeApps.open(activity, app, this, Math.round(focusedCell.left), Math.round(focusedCell.top),
+                            Math.round(focusedCell.width()), Math.round(focusedCell.height()))) {
+                        showToast(Ui.trf("Couldn't open {app}.", "app", app.label));
+                    }
+                }
+                break;
+            case MENU_APP_SHELF:
+                if (app != null) toggleShelf(app);
+                break;
+            case MENU_APP_INFO:
+                if (app != null && app.pkg != null) {
+                    click.open();
+                    try {
+                        activity.startActivity(HomeApps.appInfoIntent(app.pkg));
+                    } catch (ActivityNotFoundException | SecurityException e) {
+                        AppLog.w("couldn't open app info for " + app.pkg + ": " + e.getMessage());
+                    }
+                }
+                break;
+            case MENU_APP_UNINSTALL:
+                if (app != null && app.pkg != null) {
+                    click.open();
+                    try {
+                        activity.startActivity(HomeApps.uninstallIntent(app.pkg));
+                    } catch (ActivityNotFoundException | SecurityException e) {
+                        AppLog.w("couldn't uninstall " + app.pkg + ": " + e.getMessage());
+                    }
+                }
+                break;
+            default:
+                click.move();
+                break;
         }
     }
 
@@ -3421,10 +3513,10 @@ final class HomeView extends ViewGroup implements Choreographer.FrameCallback, H
         fill.setColor(Ui.alpha(tone(L_INK, WHITE), a));
         c.drawRoundRect(tmp, rowR, rowR, fill);
         int ink = tone(L_INK, WHITE), onPill = tone(WHITE, L_INK);
-        for (int i = 0; i < menuOptions.length; i++) {
+        for (int i = 0; i < menuCount; i++) {
             menuRow(i, tmp);
             float f = Ui.clamp(1 - Math.abs(pick - i));
-            int base = i == 0 ? tone(0xFFD70015, 0xFFFF6961) : ink;   // hiding is the destructive one: red
+            int base = menuDestructive[i] ? tone(0xFFD70015, 0xFFFF6961) : ink;
             menuOptionPaint.setColor(Ui.alpha(blend(base, onPill, f), a));
             c.drawText(menuOptions[i], tmp.left + 28 * k, tmp.centerY() + Ui.halfCap(menuOptionPaint), menuOptionPaint);
         }
