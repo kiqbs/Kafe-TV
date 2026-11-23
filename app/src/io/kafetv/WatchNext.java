@@ -2,10 +2,14 @@ package io.kafetv;
 
 import android.content.ContentResolver;
 import android.content.Context;
+import android.content.SharedPreferences;
 import android.content.pm.PackageManager;
 import android.database.Cursor;
 import android.media.tv.TvContract;
 import android.net.Uri;
+
+import org.json.JSONArray;
+import org.json.JSONObject;
 
 import java.util.ArrayList;
 import java.util.Collections;
@@ -88,14 +92,91 @@ final class WatchNext {
         return c.checkSelfPermission(PERMISSION) == PackageManager.PERMISSION_GRANTED;
     }
 
+    /** Last loaded items from SharedPreferences, for instant cold start before TvContract is queried. */
+    static List<Item> cached(Context c) {
+        if (!allowed(c)) return Collections.emptyList();
+        String raw = c.getSharedPreferences("watchnext", Context.MODE_PRIVATE).getString("items", null);
+        if (raw == null || raw.isEmpty()) return Collections.emptyList();
+        Set<String> off = Prefs.watchOff(), hidden = Prefs.watchHidden();
+        List<Item> out = new ArrayList<>();
+        try {
+            JSONArray a = new JSONArray(raw);
+            for (int i = 0; i < a.length() && out.size() < MAX; i++) {
+                JSONObject o = a.optJSONObject(i);
+                if (o == null) continue;
+                String pkg = o.optString("pkg", ""), title = o.optString("title", "");
+                if (pkg.isEmpty() || title.isEmpty()) continue;
+                String pic = o.optString("picture", "");
+                Item it = new Item(pkg, null, pic.isEmpty() ? null : pic);
+                it.title = title;
+                String ep = o.optString("episode", "");
+                it.episode = ep.isEmpty() ? null : ep;
+                it.app = o.optString("app", "");
+                String pid = o.optString("providerId", "");
+                it.providerId = pid.isEmpty() ? null : pid;
+                it.type = o.optInt("type", -1);
+                it.duration = o.optLong("duration", 0);
+                it.position = o.optLong("position", 0);
+                it.engaged = o.optLong("engaged", 0);
+                String intent = o.optString("intent", "");
+                it.intent = intent.isEmpty() ? null : intent;
+                if (off.contains(it.pkg) || hidden.contains(hideKey(it))) continue;
+                out.add(it);
+            }
+        } catch (Exception ignored) {
+        }
+        return out;
+    }
+
+    /** Persists the current Continue Watching items (up to MAX) so the next cold start opens on Continue directly. */
+    static void saveCache(Context c, List<Item> items) {
+        try {
+            JSONArray a = new JSONArray();
+            if (items != null) {
+                for (int i = 0; i < items.size() && i < MAX; i++) {
+                    Item it = items.get(i);
+                    a.put(new JSONObject()
+                            .put("pkg", it.pkg)
+                            .put("title", it.title)
+                            .put("episode", it.episode == null ? "" : it.episode)
+                            .put("app", it.app == null ? "" : it.app)
+                            .put("providerId", it.providerId == null ? "" : it.providerId)
+                            .put("type", it.type)
+                            .put("duration", it.duration)
+                            .put("position", it.position)
+                            .put("engaged", it.engaged)
+                            .put("intent", it.intent == null ? "" : it.intent)
+                            .put("picture", it.picture() == null ? "" : it.picture()));
+                }
+            }
+            SharedPreferences sp = c.getSharedPreferences("watchnext", Context.MODE_PRIVATE);
+            sp.edit().putString("items", a.toString()).apply();
+        } catch (Exception ignored) {
+        }
+    }
+
     /** Everything to show, newest first (off the main thread: these are content provider queries). */
     static List<Item> load(Context c) {
+        List<Item> out = loadFresh(c);
+        return out == null ? Collections.emptyList() : out;
+    }
+
+    /**
+     * Same as {@link #load(Context)}, but returns null when TvProvider couldn't be read (e.g. still starting right
+     * after boot), so the caller can keep the cached items and retry shortly instead of flashing Explore.
+     */
+    static List<Item> loadFresh(Context c) {
         if (!allowed(c)) return Collections.emptyList();
         ContentResolver cr = c.getContentResolver();
-        List<Item> all = new ArrayList<>(read(cr, TvContract.WatchNextPrograms.CONTENT_URI));
+        boolean[] ok = new boolean[1];
+        List<Item> all = new ArrayList<>(read(cr, TvContract.WatchNextPrograms.CONTENT_URI, ok));
+        boolean anyOk = ok[0];
         for (long channel : continueChannels(cr, c.getPackageName())) {
-            all.addAll(read(cr, TvContract.buildPreviewProgramsUriForChannel(channel)));
+            ok[0] = false;
+            all.addAll(read(cr, TvContract.buildPreviewProgramsUriForChannel(channel), ok));
+            anyOk |= ok[0];
         }
+        if (!anyOk) return null;
         Set<String> off = Prefs.watchOff(), hidden = Prefs.watchHidden();
         for (java.util.Iterator<Item> i = all.iterator(); i.hasNext(); ) {
             Item it = i.next();
@@ -114,6 +195,7 @@ final class WatchNext {
             out.add(it);
             if (out.size() >= MAX) break;
         }
+        saveCache(c, out);
         return out;
     }
 
@@ -203,7 +285,7 @@ final class WatchNext {
         return ids;
     }
 
-    private static List<Item> read(ContentResolver cr, Uri uri) {
+    private static List<Item> read(ContentResolver cr, Uri uri, boolean[] ok) {
         List<Item> out = new ArrayList<>();
         List<String> projection = new ArrayList<>(java.util.Arrays.asList(
                 TvContract.WatchNextPrograms.COLUMN_BROWSABLE,
@@ -226,6 +308,7 @@ final class WatchNext {
         }
         try (Cursor cur = cr.query(uri, projection.toArray(new String[0]), null, null, null)) {
             if (cur == null) return out;
+            if (ok != null) ok[0] = true;
             while (cur.moveToNext()) {
                 if ("0".equals(text(cur, TvContract.WatchNextPrograms.COLUMN_BROWSABLE))) continue;
                 // Saved for later, not something you're in the middle of.

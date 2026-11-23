@@ -10,6 +10,7 @@ import android.net.ConnectivityManager;
 import android.net.Network;
 import android.os.Handler;
 import android.os.Looper;
+import android.os.SystemClock;
 
 import org.json.JSONArray;
 import org.json.JSONObject;
@@ -36,6 +37,10 @@ import java.util.Map;
 import java.util.Set;
 import java.util.concurrent.ExecutorService;
 import java.util.concurrent.Executors;
+import java.util.concurrent.PriorityBlockingQueue;
+import java.util.concurrent.ThreadPoolExecutor;
+import java.util.concurrent.TimeUnit;
+import java.util.concurrent.atomic.AtomicLong;
 
 /**
  * Home screen picks ("This morning / afternoon / tonight"): what's trending this week plus recent releases, only from
@@ -188,16 +193,40 @@ final class Recs {
         }
     }
 
+    private static final class ImageTask implements Runnable, Comparable<ImageTask> {
+        final int priority;
+        final long seq;
+        final Runnable task;
+
+        ImageTask(int priority, long seq, Runnable task) {
+            this.priority = priority;
+            this.seq = seq;
+            this.task = task;
+        }
+
+        @Override public void run() { task.run(); }
+
+        @Override public int compareTo(ImageTask o) {
+            int c = Integer.compare(priority, o.priority);
+            return c != 0 ? c : Long.compare(seq, o.seq);
+        }
+    }
+
     private final Context context;
     private final SharedPreferences cache;
     private final ExecutorService io = Executors.newSingleThreadExecutor();
-    private final ExecutorService imageIo = Executors.newSingleThreadExecutor();
+    /** Local disk image decoding only (priority 0 = visible tab, 1 = background tabs); never blocked by network I/O. */
+    private final ExecutorService decodeIo;
+    /** Network downloads for missing backdrops/posters, separated from local disk decoding. */
+    private final ExecutorService downloadIo = Executors.newSingleThreadExecutor();
     private final ExecutorService watchIo = Executors.newSingleThreadExecutor();
+    private final AtomicLong imageSeq = new AtomicLong();
     private final Handler main = new Handler(Looper.getMainLooper());
     private final List<Listener> listeners = new ArrayList<>();
     private final Map<String, Poster> posters = new LinkedHashMap<>();   // narrow-card portraits, same keys as images
     private final Map<String, Backdrop> images = new LinkedHashMap<>(16, 0.75f, true);   // this hour's, built and ready to draw
     private final java.util.Set<String> pending = new java.util.HashSet<>();
+    private final java.util.Set<String> posterPending = new java.util.HashSet<>();
     private volatile List<Pick> picks = new ArrayList<>();
     private volatile List<Pick> watchingPicks = new ArrayList<>();
     private final Object watchLock = new Object();
@@ -211,11 +240,14 @@ final class Recs {
     private volatile boolean fetching;
     private volatile String error = "";
     private volatile boolean light = true;     // light design: builds only the cards (all three tabs' cards fit in memory)
-    private volatile long failedAt, keyStamp, linkRetryAt;
+    private volatile long failedAt, watchFailedAt, keyStamp, linkRetryAt;
     private volatile String listLanguage = "";   // language used for the saved titles, genres and texts
 
     private Recs(Context c) {
         context = c;
+        int decodeThreads = HomeApps.lowRam(c) ? 1 : 2;
+        decodeIo = new ThreadPoolExecutor(decodeThreads, decodeThreads, 0L, TimeUnit.MILLISECONDS,
+                new PriorityBlockingQueue<>());
         cache = c.getSharedPreferences("recs", Context.MODE_PRIVATE);
         if (cache.getInt("version", 0) != CACHE_VERSION) cache.edit().clear().putInt("version", CACHE_VERSION).apply();
         try {
@@ -227,25 +259,84 @@ final class Recs {
             keyStamp = cache.getLong("keyStamp", 0);
         } catch (Exception ignored) {
         }
+        // Restore last Continue Watching items immediately so cold start opens on Continue with its images queued first.
+        if (Prefs.topContent().equals(Prefs.TOP_PICKS) && WatchNext.allowed(c)) {
+            List<WatchNext.Item> cached = WatchNext.cached(c);
+            if (!cached.isEmpty()) setWatching(cached);
+        }
         // Right after the TV starts, the first fetch runs before the Wi-Fi is up and fails, which would hold the old
         // picks for the 10 minutes after a failure: as soon as the network comes, try again.
         try {
             ConnectivityManager cm = c.getSystemService(ConnectivityManager.class);
             if (cm != null) cm.registerDefaultNetworkCallback(new ConnectivityManager.NetworkCallback() {
                 @Override public void onAvailable(Network network) {
-                    if (failedAt == 0) return;
-                    failedAt = 0;   // the next screen to show fetches at once
+                    boolean retryPicks = failedAt != 0, retryWatch = watchFailedAt != 0;
+                    if (!retryPicks && !retryWatch) return;
+                    if (retryPicks) failedAt = 0;   // the next screen to show fetches at once
+                    if (retryWatch) watchFailedAt = 0;
                     main.postDelayed(() -> {
                         if (listeners.isEmpty()) return;   // nothing showing: no downloads under another app
-                        AppLog.w("recommendations: network up, fetching again");
-                        refreshIfStale();
+                        if (retryPicks) {
+                            AppLog.w("recommendations: network up, fetching again");
+                            refreshIfStale();
+                        }
+                        if (retryWatch) retryWatching();
                     }, 2000);   // the routes and DNS settle just after
                 }
             });
         } catch (RuntimeException e) {
             AppLog.w("recommendations: no network callback: " + e.getMessage());
         }
-        for (Pick p : wanted()) backdrop(p);
+        warmInitial();
+    }
+
+    /** Pre-warms the first screen's visible cards (Continue Watching when present, else Explore) from local disk. */
+    void warmInitial() {
+        List<Pick> list = !watchingPicks.isEmpty() ? watchingPicks : now(null);
+        int limit = Math.min(3, list.size());
+        for (int i = 0; i < limit; i++) {
+            Pick p = list.get(i);
+            if (p.backdrop != null && hasImage(p)) backdrop(p, true);
+        }
+    }
+
+    /**
+     * Waits briefly on cold start for the visible tab's already-cached disk images to finish decoding so the first
+     * frame draws real art instead of gray cards. Never waits on network downloads.
+     */
+    void waitInitial(List<Pick> visible, long maxMs) {
+        if (visible == null || visible.isEmpty() || maxMs <= 0) return;
+        List<String> keys = new ArrayList<>(3);
+        int limit = Math.min(3, visible.size());
+        for (int i = 0; i < limit; i++) {
+            Pick p = visible.get(i);
+            if (p.backdrop != null && hasImage(p)) {
+                backdrop(p, true);
+                keys.add(p.backdrop);
+            }
+        }
+        if (keys.isEmpty()) return;
+        long deadline = SystemClock.uptimeMillis() + maxMs;
+        synchronized (images) {
+            while (true) {
+                boolean waiting = false;
+                for (String key : keys) {
+                    if (!images.containsKey(key) && pending.contains(key)) {
+                        waiting = true;
+                        break;
+                    }
+                }
+                if (!waiting) return;
+                long left = deadline - SystemClock.uptimeMillis();
+                if (left <= 0) return;
+                try {
+                    images.wait(left);
+                } catch (InterruptedException e) {
+                    Thread.currentThread().interrupt();
+                    return;
+                }
+            }
+        }
     }
 
     void addListener(Listener l) { if (!listeners.contains(l)) listeners.add(l); }
@@ -369,12 +460,21 @@ final class Recs {
             built = buildWatchingLocked(src, toFetch, toFetchKeys);
         }
         watchingPicks = built;
-        for (Pick p : built) if (p.backdrop != null) backdrop(p);
+        for (Pick p : built) if (p.backdrop != null) backdrop(p, true);
         for (int i = 0; i < toFetch.size(); i++) {
             final WatchNext.Item item = toFetch.get(i);
             final String lookupKey = toFetchKeys.get(i);
             watchIo.execute(() -> enrichWatch(item, lookupKey));
         }
+    }
+
+    /** Retries Continue Watching TMDB lookups and missing images once the network comes up after boot. */
+    private void retryWatching() {
+        List<WatchNext.Item> src;
+        synchronized (watchLock) {
+            src = new ArrayList<>(watchSource);
+        }
+        if (!src.isEmpty()) setWatching(src);
     }
 
     private List<Pick> buildWatchingLocked(List<WatchNext.Item> src, List<WatchNext.Item> toFetch, List<String> toFetchKeys) {
@@ -460,9 +560,13 @@ final class Recs {
         boolean networkError = false;
         try {
             resolved = resolveWatchOnTmdb(it);
-            if (resolved != null && resolved.backdrop != null) download(resolved);
+            if (resolved != null && resolved.backdrop != null) {
+                download(resolved);
+                decodeLocal(resolved, false);   // decode before exposing so the card swaps straight from fallback to TMDB art
+            }
         } catch (IOException e) {
             networkError = true;
+            watchFailedAt = System.currentTimeMillis();
             AppLog.w("continue watching TMDB: " + e.getMessage());
         } catch (Exception e) {
             AppLog.w("continue watching TMDB: " + e.getMessage());
@@ -482,7 +586,7 @@ final class Recs {
         }
         if (updated != null) {
             watchingPicks = updated;
-            for (Pick p : updated) if (p.backdrop != null) backdrop(p);
+            for (Pick p : updated) if (p.backdrop != null) backdrop(p, true);
             notifyListeners();
         }
     }
@@ -703,6 +807,11 @@ final class Recs {
 
     /** The pick's ready backdrop (or null: builds it in the background and notifies when it's ready). */
     Backdrop backdrop(Pick p) {
+        return backdrop(p, false);
+    }
+
+    /** Same as {@link #backdrop(Pick)}, putting visible-tab decodes ahead of background tabs. */
+    Backdrop backdrop(Pick p, boolean highPriority) {
         if (p == null || p.backdrop == null) return null;
         final String key = p.backdrop;    // the details may swap the image midway
         synchronized (images) {
@@ -710,13 +819,47 @@ final class Recs {
             if (b != null) return b;
             if (!pending.add(key)) return null;
         }
-        imageIo.execute(() -> {
-            try {
-                loadImage(p, true);
-            } finally {
-                synchronized (images) { pending.remove(key); }
-            }
-        });
+        final int prio = highPriority ? 0 : 1;
+        if (hasImage(p)) {
+            decodeIo.execute(new ImageTask(prio, imageSeq.incrementAndGet(), () -> {
+                try {
+                    decodeLocal(p, true);
+                } finally {
+                    synchronized (images) {
+                        pending.remove(key);
+                        images.notifyAll();
+                    }
+                }
+            }));
+        } else {
+            downloadIo.execute(() -> {
+                boolean downloaded = false;
+                try {
+                    download(p);
+                    downloaded = true;
+                } catch (IOException | RuntimeException e) {
+                    if (p.watch != null) watchFailedAt = System.currentTimeMillis();
+                    AppLog.w("recommendation image: " + e.getMessage());
+                }
+                if (!downloaded) {
+                    synchronized (images) {
+                        pending.remove(key);
+                        images.notifyAll();
+                    }
+                    return;
+                }
+                decodeIo.execute(new ImageTask(prio, imageSeq.incrementAndGet(), () -> {
+                    try {
+                        decodeLocal(p, true);
+                    } finally {
+                        synchronized (images) {
+                            pending.remove(key);
+                            images.notifyAll();
+                        }
+                    }
+                }));
+            });
+        }
         return null;
     }
 
@@ -763,7 +906,7 @@ final class Recs {
                             if (!pick.detailed) fetchDetails(pick);
                             if (pick.pkg != null) {
                                 download(pick);
-                                loadImage(pick, false);
+                                decodeLocal(pick, false);
                             }
                         } catch (Exception e) {
                             failures++;
@@ -1459,39 +1602,75 @@ final class Recs {
         prune(f.getParentFile());
     }
 
-    /** Reads the photo (≥ the UI's width) and builds the backdrop (Backdrop: cards plus frosted and glass versions). */
-    private void loadImage(Pick p, boolean notify) {
+    /** Reads the already-downloaded photo from disk (no network) and builds the backdrop and poster. */
+    private void decodeLocal(Pick p, boolean notify) {
+        final String key = p.backdrop;
+        if (key == null) return;
         synchronized (images) {
-            if (images.containsKey(p.backdrop)) return;
+            if (images.containsKey(key)) return;
         }
         File f = imageFile(p);
+        if (!f.exists()) return;
         try {
-            download(p);
+            boolean forLight = light;
+            int targetW = forLight ? Backdrop.WIDE_W : Backdrop.W;
             BitmapFactory.Options bounds = new BitmapFactory.Options();
             bounds.inJustDecodeBounds = true;
             BitmapFactory.decodeFile(f.getPath(), bounds);
             BitmapFactory.Options opts = new BitmapFactory.Options();
             opts.inSampleSize = 1;
-            while (bounds.outWidth / (opts.inSampleSize * 2) >= Backdrop.W) opts.inSampleSize *= 2;
+            while (bounds.outWidth / (opts.inSampleSize * 2) >= targetW) opts.inSampleSize *= 2;
             Bitmap b = BitmapFactory.decodeFile(f.getPath(), opts);
             if (b == null) throw new IOException("unreadable image");
-            AppLog.w("backdrop \u201c" + p.title + "\u201d: " + bounds.outWidth + "×" + bounds.outHeight + " → " + Backdrop.W + "×" + Backdrop.H);
-            boolean forLight = light;
+            AppLog.w("backdrop \u201c" + p.title + "\u201d: " + bounds.outWidth + "×" + bounds.outHeight + " → " + targetW);
             Backdrop backdrop = Backdrop.make(b, forLight);
             if (forLight != light) return;   // the design changed midway: this one is stale
             Poster poster = forLight ? loadPoster(p) : null;
             synchronized (images) {
-                images.put(p.backdrop, backdrop);
-                if (poster != null) posters.put(p.backdrop, poster);
+                images.put(key, backdrop);
+                if (poster != null) posters.put(key, poster);
                 while (images.size() > (forLight ? Prefs.cards() * 4 + 6 : 4)) images.remove(images.keySet().iterator().next());
                 posters.keySet().retainAll(images.keySet());
+                images.notifyAll();
             }
             if (notify) notifyListeners();
+            if (forLight && poster == null) fetchMissingPoster(p, key);
         } catch (IOException | RuntimeException | OutOfMemoryError e) {
             //noinspection ResultOfMethodCallIgnored
             f.delete();
             AppLog.w("recommendation image: " + e.getMessage());
         }
+    }
+
+    /** Downloads only a missing poster in the background without delaying the already-decoded backdrop. */
+    private void fetchMissingPoster(Pick p, String key) {
+        File pf = posterFile(p);
+        if (pf == null || pf.exists()) return;
+        synchronized (posterPending) {
+            if (!posterPending.add(key)) return;
+        }
+        downloadIo.execute(() -> {
+            try {
+                if (!pf.exists()) {
+                    fetchFile(pf, p.id < 0
+                            ? plexOpen("/photo/:/transcode?width=500&height=750&minSize=1&url=" + URLEncoder.encode(p.poster, "UTF-8"))
+                            : (HttpURLConnection) new URL(POSTERS + p.poster).openConnection());
+                }
+                Poster poster = loadPoster(p);
+                if (poster != null) {
+                    boolean added;
+                    synchronized (images) {
+                        added = images.containsKey(key);
+                        if (added) posters.put(key, poster);
+                    }
+                    if (added) notifyListeners();
+                }
+            } catch (IOException | RuntimeException e) {
+                AppLog.w("poster: " + e.getMessage());
+            } finally {
+                synchronized (posterPending) { posterPending.remove(key); }
+            }
+        });
     }
 
     /** The poster at the narrow card's size, or null (not downloaded yet or unreadable). */
@@ -1526,7 +1705,7 @@ final class Recs {
         }
     }
 
-    private static void prune(File dir) {
+    private void prune(File dir) {
         // A download cut off when the system stopped the app leaves its .part behind.
         long stale = System.currentTimeMillis() - 10 * 60_000L;
         File[] parts = dir.listFiles((d, name) -> name.endsWith(".part"));
@@ -1536,10 +1715,19 @@ final class Recs {
         }
         File[] files = dir.listFiles((d, name) -> !name.endsWith(".part"));
         if (files == null || files.length <= 60) return;
+        // Active Continue Watching art stays on disk so cold start never has to re-download it.
+        Set<String> keep = new HashSet<>();
+        for (Pick p : watchingPicks) {
+            if (p.backdrop != null) keep.add(imageFile(p).getName());
+            File pf = posterFile(p);
+            if (pf != null) keep.add(pf.getName());
+        }
         Arrays.sort(files, (a, b) -> Long.compare(a.lastModified(), b.lastModified()));
-        for (int i = 0; i < files.length - 60; i++) {
+        int remove = files.length - 60;
+        for (int i = 0; i < files.length && remove > 0; i++) {
+            if (keep.contains(files[i].getName())) continue;
             //noinspection ResultOfMethodCallIgnored
-            files[i].delete();
+            if (files[i].delete()) remove--;
         }
     }
 

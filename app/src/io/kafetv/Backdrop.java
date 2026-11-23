@@ -107,6 +107,30 @@ final class Backdrop {
         // Cropped to 16:9 at the source's resolution first, then filtered down (no step over 2×).
         Bitmap crop = center(src, (float) W / H);
         if (crop != src) src.recycle();
+        if (forLight) {
+            // Light design: everything comes from the photo without scrims; only WIDE_W is needed (no full W×H copy).
+            int lw = WIDE_W, lh = Math.round(WIDE_W * 9f / 16f);
+            Bitmap out = Ui.downscale(crop, lw, lh);
+            if (out != crop) crop.recycle();
+            Bitmap wide = card(out, WIDE_W, WIDE_H);
+            Bitmap scaled = stepDown(out, GW, GH);
+            int[] frost = reduce(scaled, FW, FH, 3, 3);
+            int[] light = whiten(frost.clone(), 0.82f);
+            int[] glass = reduce(scaled, GW, GH, 2, 2);
+            int[] lightGlass = whiten(glass.clone(), 0.74f);
+            int[] night = darken(frost.clone(), 0.76f);
+            int[] nightGlass = darken(glass, 0.56f);
+            if (own) {
+                int[] sharp = reduce(scaled, GW, GH, 1, 1);
+                int[] lightBg = ramp(sharp.clone(), 0.82f, 0.45f, true), nightBg = ramp(sharp, 0.76f, 0.5f, false);
+                if (scaled != out) scaled.recycle();
+                out.recycle();
+                return new Backdrop(null, frost, null, wide, light, lightGlass, night, nightGlass, lightBg, nightBg, GW, GH);
+            }
+            if (scaled != out) scaled.recycle();
+            out.recycle();
+            return new Backdrop(null, frost, null, wide, light, lightGlass, night, nightGlass);
+        }
         Bitmap out = Ui.downscale(crop, W, H);
         if (out != crop) crop.recycle();
         if (!out.isMutable()) {
@@ -115,24 +139,6 @@ final class Backdrop {
             out = copy;
         }
         Canvas c = new Canvas(out);
-        if (forLight) {
-            // Light design: everything comes from the photo without scrims.
-            Bitmap wide = card(out, WIDE_W, WIDE_H);
-            int[] frost = reduce(out, FW, FH, 3, 3);
-            int[] light = whiten(frost.clone(), 0.82f);
-            int[] glass = reduce(out, GW, GH, 2, 2);
-            int[] lightGlass = whiten(glass.clone(), 0.74f);
-            int[] night = darken(frost.clone(), 0.76f);
-            int[] nightGlass = darken(glass, 0.56f);
-            if (own) {
-                int[] sharp = reduce(out, GW, GH, 1, 1);
-                int[] lightBg = ramp(sharp.clone(), 0.82f, 0.45f, true), nightBg = ramp(sharp, 0.76f, 0.5f, false);
-                out.recycle();
-                return new Backdrop(null, frost, null, wide, light, lightGlass, night, nightGlass, lightBg, nightBg, GW, GH);
-            }
-            out.recycle();
-            return new Backdrop(null, frost, null, wide, light, lightGlass, night, nightGlass);
-        }
 
         float boost = Math.max(0, Math.min(0.3f, (luminance(out, 0, 0.22f, 0.5f, 0.62f) - 0.22f) * 1.1f));
         Paint scrim = new Paint(Paint.DITHER_FLAG);

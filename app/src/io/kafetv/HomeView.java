@@ -98,6 +98,8 @@ final class HomeView extends ViewGroup implements Choreographer.FrameCallback, H
     private static final int SKY = 0, HERO = 1, STATUS = 2, PLATTER = 3, TILES = 4, DRAWER = 5, SHEET = 6, TOAST = 7, MENU = 8;
     private static final int Z_STATUS = 0, Z_HERO = 1, Z_SHELF = 2, Z_DRAWER = 3;
     private static final ExecutorService LOADER = Executors.newSingleThreadExecutor();
+    /** Dedicated thread for Continue Watching queries so they never wait behind HomeApps / PackageManager scans. */
+    private static final ExecutorService WATCH_LOADER = Executors.newSingleThreadExecutor();
     // Light design (the L_ constants): title, tab bar, three recommendation cards and the shelf.
     // The tab bar is a 68 px capsule; the cards sit on the 5-column grid (the wide one spans 3).
     private static final float L_TITLE_BASE = 130, L_TABBAR_TOP = 158, L_TABBAR_H = 68, L_CARDS_TOP = 262, L_CARD_H = 442;
@@ -282,7 +284,8 @@ final class HomeView extends ViewGroup implements Choreographer.FrameCallback, H
 
     // Frames
     private boolean running, tilesDirty, statusDirty, heroDirty, drawerDirty, gridDirty, motionDirty = true;
-    private boolean drawerWasMoving, idle;
+    private boolean drawerWasMoving, idle, initialCardWait, drawnOnce;
+    private volatile boolean watchNeedsRetry;
     private long lastNanos, resumedAt, lastStep;
     private static final long BURST_MS = 1500;
     private int w, h;
@@ -403,6 +406,7 @@ final class HomeView extends ViewGroup implements Choreographer.FrameCallback, H
             playing.start();   // the listener allowed after the screen showed (a no-op once watching)
             data.refreshIfStale();
             recs.refreshIfStale();
+            if (watchNeedsRetry) reloadWatching();
             checkNotices();
             updatePalette();
             checkNight(true);
@@ -463,7 +467,12 @@ final class HomeView extends ViewGroup implements Choreographer.FrameCallback, H
             cardRects[i] = new RectF();
         }
         topMode = Prefs.topContent();
-        if (!picksMode()) Photos.warmClock(a);
+        if (picksMode()) {
+            watching = WatchNext.cached(a);
+            if (!watching.isEmpty()) recs.setWatching(watching);
+        } else {
+            Photos.warmClock(a);
+        }
         watchArt = new WatchArt(a, () -> {
             heroDirty = true;
             heroLayer.invalidate();
@@ -1048,7 +1057,7 @@ final class HomeView extends ViewGroup implements Choreographer.FrameCallback, H
         // In the middle of another swap, start from whichever is more visible.
         if (bgFadeAt == 0 || fadeEase(bgFadeAt, up) >= 0.5f) bgFrom = bgTo;
         bgTo = b;
-        bgFadeAt = (bgFrom == null && b != null && b.photo) ? 0 : up;
+        bgFadeAt = (bgFrom == null && b != null && (b.photo || !drawnOnce)) ? 0 : up;
         nightPair = false;
         bindClockGlassPhotos();
         if (b == null || glassOf(b) == null) return;
@@ -2226,23 +2235,35 @@ final class HomeView extends ViewGroup implements Choreographer.FrameCallback, H
             appsGeneration = Ui.generation;
             appsAt = up;
         }
+        reloadWatching();
         LOADER.execute(() -> {
             final List<HomeApps.Item> s = apps ? HomeApps.shelf(c, true) : null;
             final List<HomeApps.Item> st = statusList(c);
             final List<HomeApps.Item> d = drawerList(c);
             final List<HomeApps.Item> o = apps ? HomeApps.others(c) : null;
             final List<HomeApps.Item> top = apps ? HomeApps.topButtons() : null;   // they change with Prefs too
-            // Only read Continue Watching when Content (picks) is shown.
-            final String mode = Prefs.topContent();
-            final List<WatchNext.Item> w = mode.equals(Prefs.TOP_PICKS) ? WatchNext.load(c) : new ArrayList<>();
             handler.post(() -> {
                 if (top != null) setLightButtons(top);
-                setTopContent(mode, w);
                 if (s != null) setShelf(s);
                 setStatusItems(st);
                 setDrawerItems(d);
                 if (o != null && (!sheetOpen || !sameKeys(others, o))) setOthers(o);
             });
+        });
+    }
+
+    /** Refreshes Continue Watching on its own thread so it never waits behind app/input scans. */
+    private void reloadWatching() {
+        final Context c = getContext().getApplicationContext();
+        final String mode = Prefs.topContent();
+        WATCH_LOADER.execute(() -> {
+            final List<WatchNext.Item> w = mode.equals(Prefs.TOP_PICKS) ? WatchNext.loadFresh(c) : new ArrayList<>();
+            if (w == null) {
+                watchNeedsRetry = true;   // TvProvider still starting on boot: keep cached items and retry on next tick
+                return;
+            }
+            watchNeedsRetry = false;
+            handler.post(() -> setTopContent(mode, w));
         });
     }
 
@@ -3106,21 +3127,28 @@ final class HomeView extends ViewGroup implements Choreographer.FrameCallback, H
             if (zone == Z_CARDS && list.isEmpty()) zone = Z_SHELF;
             retarget(false);   // the wide card and the scroll follow the clamped index, whatever has the focus
         }
-        // This tab's cards, then the first three of the others (what shows at first): switching tabs is quick, and
-        // the images stay under Recs's cap in memory.
-        for (Recs.Pick p : list) if (p.backdrop != null) recs.backdrop(p);
+        // This tab's cards first (high priority); on cold start, wait briefly for already-cached disk images so the
+        // very first frame mounts with real art instead of gray cards.
+        for (Recs.Pick p : list) {
+            if (p.backdrop != null) recs.backdrop(p, true);
+            else if (p.watch != null) watchArt.get(p.watch.pictureUri, p.watch.pictureKey, p.watch.bannerKey, p.watch.pkg);
+        }
+        if (!initialCardWait) {
+            initialCardWait = true;
+            recs.waitInitial(list, 600);
+        }
         int n = tabCount();
         for (int t = 0; t < n; t++) {
             if (t == tab) continue;
             List<Recs.Pick> other = (hasContinueTab() && t == 0) ? recs.watching() : recs.now(tabKind(t));
             for (int i = 0; i < Math.min(3, other.size()); i++) {
-                if (other.get(i).backdrop != null) recs.backdrop(other.get(i));
+                if (other.get(i).backdrop != null) recs.backdrop(other.get(i), false);
             }
         }
         // Picks bring their own background; without them (no TMDB key), your photo if there is one.
         boolean own = !picksOn() && Photos.on(getContext());
         Backdrop b = own ? Photos.backdrop(getContext(), ownReady)
-                : (cards.isEmpty() || cards.get(0).backdrop == null) ? null : recs.backdrop(cards.get(0));
+                : (cards.isEmpty() || cards.get(0).backdrop == null) ? null : recs.backdrop(cards.get(0), true);
         if (b != null || (cards.isEmpty() && !own)) showBackdrop(b);
         heroDirty = true;
         spoken.focusMoved();    // new picks under the focused card
@@ -3465,6 +3493,7 @@ final class HomeView extends ViewGroup implements Choreographer.FrameCallback, H
         List<WatchNext.Item> list = new ArrayList<>(watching.size());
         for (WatchNext.Item x : watching) if (!key.equals(WatchNext.hideKey(x))) list.add(x);
         watching = list;
+        WatchNext.saveCache(getContext(), list);
         recs.setWatching(list);
         if (list.isEmpty()) {
             // Continue tab disappears: tab 0 becomes Explore, cards reset cleanly.
@@ -3540,6 +3569,7 @@ final class HomeView extends ViewGroup implements Choreographer.FrameCallback, H
      * same photo almost black (or a dark gradient), drawn on top during the transition.
      */
     private void drawLightSky(Canvas c) {
+        drawnOnce = true;
         long up = SystemClock.uptimeMillis();
         float e = bgFadeAt == 0 ? 1 : fadeEase(bgFadeAt, up);
         boolean fading = bgFadeAt != 0;
@@ -3764,7 +3794,7 @@ final class HomeView extends ViewGroup implements Choreographer.FrameCallback, H
         shadowDeep.setColor(Ui.alpha(0xFF000000, tone(0.14f, 0.32f) + tone(0.2f, 0.28f) * f));
         shadows.draw(c, tmp, r0, DEEP_BLUR * k, shadowDeep);
         c.restore();
-        Backdrop b = p == null || p.backdrop == null ? null : recs.backdrop(p);
+        Backdrop b = p == null || p.backdrop == null ? null : recs.backdrop(p, true);
         Bitmap img = b == null ? null : b.wide;
         Recs.Poster poster = recs.poster(p);
         float open = Ui.clamp(cardOpen[i].value);
@@ -3774,7 +3804,7 @@ final class HomeView extends ViewGroup implements Choreographer.FrameCallback, H
             if (back > 0.001f) coverImage(c, img, b.wideShader, cell, r, back);
         } else if (img != null) {
             coverImage(c, img, b.wideShader, cell, r, 1);
-        } else if (p != null && p.watch != null && p.backdrop == null) {
+        } else if (p != null && p.watch != null) {
             Bitmap wImg = watchArt.get(p.watch.pictureUri, p.watch.pictureKey, p.watch.bannerKey, p.watch.pkg);
             if (wImg != null) {
                 coverImage(c, wImg, watchArt.shader(wImg), cell, r, 1);
