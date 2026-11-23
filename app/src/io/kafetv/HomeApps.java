@@ -540,7 +540,9 @@ final class HomeApps {
         synchronized (HomeApps.class) {
             TILES.keySet().removeIf(k -> k.contains(".") && !seen.contains(k));
         }
-        items.add(special(c, SETTINGS, "kafetv-settings", "Kafe TV", "sparkles"));
+        Item own = shortcut(SETTINGS, "kafetv-settings", "Kafe TV", null);
+        own.setTile(appTile(c, "kafetv-settings", c.getPackageName(), 0));
+        items.add(own);
         return items;
     }
 
@@ -577,12 +579,6 @@ final class HomeApps {
         } catch (PackageManager.NameNotFoundException e) {
             return false;
         }
-    }
-
-    private static Item special(Context c, int kind, String key, String label, String symbol) {
-        Item it = shortcut(kind, key, label, symbol);
-        it.setTile(symbolTile(c, key, symbol));
-        return it;
     }
 
     /** Opens the item with the system zoom transition growing out of the card (the app starts opening right away). */
@@ -1206,17 +1202,6 @@ final class HomeApps {
         Bitmap out = Ui.downscale(big, w, h);
         if (out != big) big.recycle();
         return out;
-    }
-
-    /** Settings and the like: the icon in white on a dark card. */
-    private static synchronized Bitmap symbolTile(Context c, String key, String symbol) {
-        if (TILES.containsKey(key)) return TILES.get(key);
-        Bitmap b = darkTile(TILE_W, TILE_H);
-        Symbols.warm(c, symbol, TILE_H * 0.36f);
-        Symbols.draw(c, new Canvas(b), symbol, TILE_W / 2f, TILE_H / 2f, TILE_H * 0.36f, 0xF2FFFFFF);
-        b.setHasMipMap(true);
-        TILES.put(key, b);
-        return b;
     }
 
     /** The official logo (no background) on dark glass with a faint brand tint coming from below. */
