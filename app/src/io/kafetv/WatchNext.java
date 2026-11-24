@@ -12,6 +12,7 @@ import org.json.JSONArray;
 import org.json.JSONObject;
 
 import java.util.ArrayList;
+import java.util.Arrays;
 import java.util.Collections;
 import java.util.HashMap;
 import java.util.HashSet;
@@ -22,26 +23,22 @@ import java.util.Set;
 
 /**
  * What you were watching in your apps, from Android TV's own lists (TvContract, needs READ_TV_LISTINGS): the system
- * Watch Next list, where Prime Video, Disney+, HBO Max, Plex and others note what you left half-way, and the home
- * screen channels some apps publish under the name "Continue Watching" instead (Stremio). Newest first, a few per app,
- * so one show doesn't fill the row.
+ * Watch Next list and the home screen channels some apps publish under "Continue Watching" instead (Stremio).
  */
 final class WatchNext {
     private WatchNext() {}
 
     static final String PERMISSION = "android.permission.READ_TV_LISTINGS";
-    /** Declared by apps that write the TV's lists (apps can also write their own rows and Watch Next without it). */
     private static final String WRITE_EPG = "com.android.providers.tv.permission.WRITE_EPG_DATA";
     static final int PER_APP = 3, MAX = 3;
-    /** Channel names that mean "continue watching" (apps name their own channel). */
-    private static final Set<String> CHANNEL_NAMES = new HashSet<>(java.util.Arrays.asList(
+    private static final Set<String> CHANNEL_NAMES = new HashSet<>(Arrays.asList(
             "continue watching", "seguir viendo", "continuar viendo", "continuar assistindo", "continue assistindo"));
 
     static final class Item {
-        String pkg, title, episode;     // episode: "S2 E5" (in the TV's language) or the episode's title, or null
-        String app;                     // the app's name, for the card's details line
-        String providerId;              // internal_provider_id from TvContract (sometimes carries IMDb/TMDB id)
-        int type = -1;                  // TvContract.PreviewPrograms.COLUMN_TYPE (-1 when unknown)
+        String pkg, title, episode;
+        String app;
+        String providerId;
+        int type = -1;
         long duration, position, engaged;
         String intent;
         final Uri pictureUri;
@@ -58,7 +55,6 @@ final class WatchNext {
             bannerKey = "banner:" + pkg;
         }
 
-        /** True when TvContract says this is a TV series/season/episode, or season/episode info is present. */
         boolean isTv() {
             return type == TvContract.PreviewPrograms.TYPE_TV_SERIES
                     || type == TvContract.PreviewPrograms.TYPE_TV_SEASON
@@ -66,24 +62,15 @@ final class WatchNext {
                     || episode != null;
         }
 
-        /** True when TvContract explicitly says this is a movie (and no episode info contradicts it). */
         boolean isMovie() {
             return type == TvContract.PreviewPrograms.TYPE_MOVIE && episode == null;
         }
 
-        /** The picture for a 16:9 card: the thumbnail (usually 16:9) before the poster. */
         String picture() {
             return picture;
         }
-
-        /** 0 to 1, or -1 when there is no position worth showing (not started, or no length). */
-        float progress() {
-            if (duration <= 0 || position < 1000 || position >= duration) return -1;
-            return (float) position / duration;
-        }
     }
 
-    /** How a hidden item is remembered: its app and title (apps can't be asked to drop another app's entry). */
     static String hideKey(Item it) {
         return it.pkg + "|" + it.title;
     }
@@ -128,7 +115,6 @@ final class WatchNext {
         return out;
     }
 
-    /** Persists the current Continue Watching items (up to MAX) so the next cold start opens on Continue directly. */
     static void saveCache(Context c, List<Item> items) {
         try {
             JSONArray a = new JSONArray();
@@ -155,15 +141,9 @@ final class WatchNext {
         }
     }
 
-    /** Everything to show, newest first (off the main thread: these are content provider queries). */
-    static List<Item> load(Context c) {
-        List<Item> out = loadFresh(c);
-        return out == null ? Collections.emptyList() : out;
-    }
-
     /**
-     * Same as {@link #load(Context)}, but returns null when TvProvider couldn't be read (e.g. still starting right
-     * after boot), so the caller can keep the cached items and retry shortly instead of flashing Explore.
+     * Queries Watch Next + Continue Watching preview channels off the main thread. Returns null when TvProvider
+     * couldn't be read yet (e.g. right after boot), so the caller can keep cached items and retry shortly.
      */
     static List<Item> loadFresh(Context c) {
         if (!allowed(c)) return Collections.emptyList();
@@ -178,10 +158,7 @@ final class WatchNext {
         }
         if (!anyOk) return null;
         Set<String> off = Prefs.watchOff(), hidden = Prefs.watchHidden();
-        for (java.util.Iterator<Item> i = all.iterator(); i.hasNext(); ) {
-            Item it = i.next();
-            if (off.contains(it.pkg) || hidden.contains(hideKey(it))) i.remove();
-        }
+        all.removeIf(it -> off.contains(it.pkg) || hidden.contains(hideKey(it)));
         Collections.sort(all, (a, b) -> Long.compare(b.engaged, a.engaged));
         List<Item> out = new ArrayList<>();
         Map<String, Integer> perApp = new HashMap<>();
@@ -199,10 +176,6 @@ final class WatchNext {
         return out;
     }
 
-    /**
-     * The apps that can feed Continue Watching (Settings, off the main thread): those allowed to write Android TV's
-     * lists, plus any publishing right now. As {package, name}, sorted by name, without Kafe TV.
-     */
     static List<String[]> sources(Context c) {
         Set<String> pkgs = new HashSet<>();
         PackageManager pm = c.getPackageManager();
@@ -219,16 +192,17 @@ final class WatchNext {
         if (allowed(c)) {
             ContentResolver cr = c.getContentResolver();
             packages(cr, TvContract.WatchNextPrograms.CONTENT_URI, TvContract.WatchNextPrograms.COLUMN_PACKAGE_NAME, null, pkgs);
-            // Home screen rows (not the tuner's channels): apps write these, and Watch Next, without any permission.
             packages(cr, TvContract.Channels.CONTENT_URI, TvContract.Channels.COLUMN_PACKAGE_NAME, TvContract.Channels.COLUMN_TYPE, pkgs);
         }
         pkgs.remove(c.getPackageName());
-        // Only apps you can open from the TV: leaves out system pieces (Shell) and home screens (other launchers),
-        // which ask for the permission but have nothing to resume.
         Set<String> homes = new HashSet<>();
-        for (android.content.pm.ResolveInfo ri : pm.queryIntentActivities(
-                new android.content.Intent(android.content.Intent.ACTION_MAIN).addCategory(android.content.Intent.CATEGORY_HOME), 0)) {
-            homes.add(ri.activityInfo.packageName);
+        try {
+            for (android.content.pm.ResolveInfo ri : pm.queryIntentActivities(
+                    new android.content.Intent(android.content.Intent.ACTION_MAIN).addCategory(android.content.Intent.CATEGORY_HOME), 0)) {
+                if (ri.activityInfo != null) homes.add(ri.activityInfo.packageName);
+            }
+        } catch (RuntimeException e) {
+            AppLog.w("continue watching homes: " + e.getMessage());
         }
         List<String[]> out = new ArrayList<>();
         for (String p : pkgs) {
@@ -240,7 +214,6 @@ final class WatchNext {
         return out;
     }
 
-    /** The packages in a TvContract table (only preview channels when typeColumn is given). */
     private static void packages(ContentResolver cr, Uri uri, String column, String typeColumn, Set<String> out) {
         String[] projection = typeColumn == null ? new String[] {column} : new String[] {column, typeColumn};
         try (Cursor cur = cr.query(uri, projection, null, null, null)) {
@@ -255,7 +228,7 @@ final class WatchNext {
         }
     }
 
-    private static String appName(Context c, String pkg) {
+    static String appName(Context c, String pkg) {
         try {
             PackageManager pm = c.getPackageManager();
             return String.valueOf(pm.getApplicationLabel(pm.getApplicationInfo(pkg, 0)));
@@ -287,7 +260,8 @@ final class WatchNext {
 
     private static List<Item> read(ContentResolver cr, Uri uri, boolean[] ok) {
         List<Item> out = new ArrayList<>();
-        List<String> projection = new ArrayList<>(java.util.Arrays.asList(
+        boolean isWatchNext = TvContract.WatchNextPrograms.CONTENT_URI.equals(uri);
+        List<String> projection = new ArrayList<>(Arrays.asList(
                 TvContract.WatchNextPrograms.COLUMN_BROWSABLE,
                 TvContract.WatchNextPrograms.COLUMN_TITLE,
                 TvContract.WatchNextPrograms.COLUMN_PACKAGE_NAME,
@@ -301,54 +275,62 @@ final class WatchNext {
                 TvContract.WatchNextPrograms.COLUMN_INTENT_URI,
                 TvContract.WatchNextPrograms.COLUMN_TYPE,
                 TvContract.WatchNextPrograms.COLUMN_INTERNAL_PROVIDER_ID));
-        // Preview programs have no engagement time or Watch Next type.
-        if (TvContract.WatchNextPrograms.CONTENT_URI.equals(uri)) {
+        if (isWatchNext) {
             projection.add(TvContract.WatchNextPrograms.COLUMN_LAST_ENGAGEMENT_TIME_UTC_MILLIS);
             projection.add(TvContract.WatchNextPrograms.COLUMN_WATCH_NEXT_TYPE);
         }
         try (Cursor cur = cr.query(uri, projection.toArray(new String[0]), null, null, null)) {
             if (cur == null) return out;
             if (ok != null) ok[0] = true;
+            int colBrowsable = cur.getColumnIndex(TvContract.WatchNextPrograms.COLUMN_BROWSABLE);
+            int colTitle = cur.getColumnIndex(TvContract.WatchNextPrograms.COLUMN_TITLE);
+            int colPkg = cur.getColumnIndex(TvContract.WatchNextPrograms.COLUMN_PACKAGE_NAME);
+            int colSeason = cur.getColumnIndex(TvContract.WatchNextPrograms.COLUMN_SEASON_DISPLAY_NUMBER);
+            int colEpisode = cur.getColumnIndex(TvContract.WatchNextPrograms.COLUMN_EPISODE_DISPLAY_NUMBER);
+            int colEpTitle = cur.getColumnIndex(TvContract.WatchNextPrograms.COLUMN_EPISODE_TITLE);
+            int colDuration = cur.getColumnIndex(TvContract.WatchNextPrograms.COLUMN_DURATION_MILLIS);
+            int colPosition = cur.getColumnIndex(TvContract.WatchNextPrograms.COLUMN_LAST_PLAYBACK_POSITION_MILLIS);
+            int colPoster = cur.getColumnIndex(TvContract.WatchNextPrograms.COLUMN_POSTER_ART_URI);
+            int colThumb = cur.getColumnIndex(TvContract.WatchNextPrograms.COLUMN_THUMBNAIL_URI);
+            int colIntent = cur.getColumnIndex(TvContract.WatchNextPrograms.COLUMN_INTENT_URI);
+            int colType = cur.getColumnIndex(TvContract.WatchNextPrograms.COLUMN_TYPE);
+            int colProvider = cur.getColumnIndex(TvContract.WatchNextPrograms.COLUMN_INTERNAL_PROVIDER_ID);
+            int colEngaged = isWatchNext ? cur.getColumnIndex(TvContract.WatchNextPrograms.COLUMN_LAST_ENGAGEMENT_TIME_UTC_MILLIS) : -1;
+            int colWnType = isWatchNext ? cur.getColumnIndex(TvContract.WatchNextPrograms.COLUMN_WATCH_NEXT_TYPE) : -1;
+
             while (cur.moveToNext()) {
-                if ("0".equals(text(cur, TvContract.WatchNextPrograms.COLUMN_BROWSABLE))) continue;
-                // Saved for later, not something you're in the middle of.
-                if (number(cur, TvContract.WatchNextPrograms.COLUMN_WATCH_NEXT_TYPE)
-                        == TvContract.WatchNextPrograms.WATCH_NEXT_TYPE_WATCHLIST) continue;
-                String title = text(cur, TvContract.WatchNextPrograms.COLUMN_TITLE);
-                String pkg = text(cur, TvContract.WatchNextPrograms.COLUMN_PACKAGE_NAME);
+                if ("0".equals(textAt(cur, colBrowsable))) continue;
+                if (numberAt(cur, colWnType) == TvContract.WatchNextPrograms.WATCH_NEXT_TYPE_WATCHLIST) continue;
+                String title = textAt(cur, colTitle);
+                String pkg = textAt(cur, colPkg);
                 if (title == null || pkg == null) continue;
-                Item it = new Item(pkg, text(cur, TvContract.WatchNextPrograms.COLUMN_POSTER_ART_URI),
-                        text(cur, TvContract.WatchNextPrograms.COLUMN_THUMBNAIL_URI));
+                Item it = new Item(pkg, textAt(cur, colPoster), textAt(cur, colThumb));
                 it.title = title;
-                String season = text(cur, TvContract.WatchNextPrograms.COLUMN_SEASON_DISPLAY_NUMBER);
-                String episode = text(cur, TvContract.WatchNextPrograms.COLUMN_EPISODE_DISPLAY_NUMBER);
-                // Season and episode as each language writes them: "S2 E5", "T2 E5" (temporada), "St. 2 F. 5".
+                String season = textAt(cur, colSeason);
+                String episode = textAt(cur, colEpisode);
                 it.episode = season != null && episode != null
                         ? Ui.trf("S{season} E{episode}", "season", season, "episode", episode)
-                        : text(cur, TvContract.WatchNextPrograms.COLUMN_EPISODE_TITLE);
+                        : textAt(cur, colEpTitle);
                 if (it.episode != null && (it.episode.isEmpty() || it.title.contains(it.episode))) it.episode = null;
-                it.duration = number(cur, TvContract.WatchNextPrograms.COLUMN_DURATION_MILLIS);
-                it.position = number(cur, TvContract.WatchNextPrograms.COLUMN_LAST_PLAYBACK_POSITION_MILLIS);
-                it.engaged = number(cur, TvContract.WatchNextPrograms.COLUMN_LAST_ENGAGEMENT_TIME_UTC_MILLIS);
-                it.intent = text(cur, TvContract.WatchNextPrograms.COLUMN_INTENT_URI);
-                int typeCol = cur.getColumnIndex(TvContract.WatchNextPrograms.COLUMN_TYPE);
-                it.type = typeCol < 0 || cur.isNull(typeCol) ? -1 : cur.getInt(typeCol);
-                it.providerId = text(cur, TvContract.WatchNextPrograms.COLUMN_INTERNAL_PROVIDER_ID);
+                it.duration = numberAt(cur, colDuration);
+                it.position = numberAt(cur, colPosition);
+                it.engaged = numberAt(cur, colEngaged);
+                it.intent = textAt(cur, colIntent);
+                it.type = colType < 0 || cur.isNull(colType) ? -1 : cur.getInt(colType);
+                it.providerId = textAt(cur, colProvider);
                 out.add(it);
             }
-        } catch (RuntimeException e) {   // a provider that refuses (no permission on some firmware) means nothing to show
+        } catch (RuntimeException e) {
             AppLog.w("continue watching " + uri + ": " + e.getMessage());
         }
         return out;
     }
 
-    private static String text(Cursor c, String column) {
-        int i = c.getColumnIndex(column);
+    private static String textAt(Cursor c, int i) {
         return i < 0 || c.isNull(i) ? null : c.getString(i);
     }
 
-    private static long number(Cursor c, String column) {
-        int i = c.getColumnIndex(column);
+    private static long numberAt(Cursor c, int i) {
         return i < 0 || c.isNull(i) ? 0 : c.getLong(i);
     }
 }

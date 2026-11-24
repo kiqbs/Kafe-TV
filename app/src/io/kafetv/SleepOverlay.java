@@ -75,21 +75,25 @@ public class SleepOverlay extends Service {
     private static void allow(Context c) {
         if (!allowing.compareAndSet(false, true)) return;   // one at a time, however fast the timer is stepped
         new Thread(() -> {
-            try (Adb adb = Adb.connect(c, 10_000, null)) {
-                adb.shell("appops set " + HomeMode.PKG + " SYSTEM_ALERT_WINDOW allow");
-            } catch (java.io.IOException e) {
-                AppLog.w("over other apps: " + e.getMessage());   // ADB didn't answer: tried again next time, not refused
+            try {
+                try (Adb adb = Adb.connect(c, 10_000, null)) {
+                    adb.shell("appops set " + HomeMode.PKG + " SYSTEM_ALERT_WINDOW allow");
+                } catch (java.io.IOException e) {
+                    AppLog.w("over other apps: " + e.getMessage());   // ADB didn't answer: tried again next time, not refused
+                    return;
+                }
+                boolean works = Settings.canDrawOverlays(c);
+                for (int i = 0; i < 5 && !works; i++) {   // Android 8 can take a moment to see it
+                    android.os.SystemClock.sleep(200);
+                    works = Settings.canDrawOverlays(c);
+                }
+                Capabilities.prove(c, Capabilities.OVERLAY, works);
+                if (works) new Handler(Looper.getMainLooper()).post(() -> update(c));
+            } catch (Throwable e) {
+                AppLog.w("over other apps: " + e.getMessage());
+            } finally {
                 allowing.set(false);
-                return;
             }
-            boolean works = Settings.canDrawOverlays(c);
-            for (int i = 0; i < 5 && !works; i++) {   // Android 8 can take a moment to see it
-                android.os.SystemClock.sleep(200);
-                works = Settings.canDrawOverlays(c);
-            }
-            Capabilities.prove(c, Capabilities.OVERLAY, works);
-            allowing.set(false);
-            if (works) new Handler(Looper.getMainLooper()).post(() -> update(c));
         }).start();
     }
 

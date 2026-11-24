@@ -491,6 +491,10 @@ final class HomeMode {
                     AppLog.w("remote buttons service: " + e.getMessage());
                 }
             }
+            Prefs.reload();
+            if (!WatchNext.allowed(c) && Prefs.topContent().equals(Prefs.TOP_PICKS)) {
+                adb.shell("pm grant " + PKG + " " + WatchNext.PERMISSION);
+            }
             notice(c, Ui.trf("Kafe TV is on: new home screen and screensaver, {n} apps turned off.", "n", disabled.size()));
             busy(c, Ui.tr("Measuring Kafe TV…"));
             measure(c, adb, FREE, false);
