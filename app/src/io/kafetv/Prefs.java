@@ -374,7 +374,10 @@ final class Prefs {
     }
 
     private static final String[] keyApps = new String[KEYS.length];   // null = the default
+    private static final Object KEYS_WRITE_LOCK = new Object();
     private static long keysStamp = Long.MIN_VALUE;
+    private static boolean keysDirty;
+    private static volatile int keysWriteGen;
 
     /** A temporary file per process (two can start together after an update), synced before it replaces the old one. */
     private static boolean writeKeys(String text) {
@@ -405,21 +408,23 @@ final class Prefs {
     /** Package the key opens ("" = nothing). */
     static String keyApp(int keyCode) {
         synchronized (keyApps) {
-            File f = keysFile();
-            long stamp = f.lastModified() * 31 + f.length();   // 0 without the file: every key opens its default
-            if (stamp != keysStamp) {
-                keysStamp = stamp;
-                java.util.Arrays.fill(keyApps, null);
-                if (stamp != 0) {
-                    try (BufferedReader r = new BufferedReader(new FileReader(f))) {
-                        String line;
-                        while ((line = r.readLine()) != null) {
-                            for (int i = 0; i < KEYS.length; i++) {
-                                String prefix = KEYS[i] + "=";
-                                if (line.startsWith(prefix)) keyApps[i] = line.substring(prefix.length());
+            if (!keysDirty) {
+                File f = keysFile();
+                long stamp = f.lastModified() * 31 + f.length();   // 0 without the file: every key opens its default
+                if (stamp != keysStamp) {
+                    keysStamp = stamp;
+                    java.util.Arrays.fill(keyApps, null);
+                    if (stamp != 0) {
+                        try (BufferedReader r = new BufferedReader(new FileReader(f))) {
+                            String line;
+                            while ((line = r.readLine()) != null) {
+                                for (int i = 0; i < KEYS.length; i++) {
+                                    String prefix = KEYS[i] + "=";
+                                    if (line.startsWith(prefix)) keyApps[i] = line.substring(prefix.length());
+                                }
                             }
+                        } catch (IOException ignored) {
                         }
-                    } catch (IOException ignored) {
                     }
                 }
             }
@@ -428,10 +433,41 @@ final class Prefs {
         }
     }
 
+    /** Updates memory immediately and syncs `remote-keys.txt` off the UI thread so `fsync` never stalls Settings. */
     static void setKeyApp(int keyCode, String pkg) {
-        StringBuilder sb = new StringBuilder();
-        for (int key : KEYS) sb.append(key).append('=').append(key == keyCode ? pkg : keyApp(key)).append('\n');
-        if (writeKeys(sb.toString())) version++;
+        keyApp(keyCode);   // ensure current file state is loaded first
+        final String text;
+        final int gen;
+        synchronized (keyApps) {
+            StringBuilder sb = new StringBuilder();
+            for (int i = 0; i < KEYS.length; i++) {
+                String val = KEYS[i] == keyCode ? pkg : (keyApps[i] != null ? keyApps[i] : defaultApp(KEYS[i]));
+                keyApps[i] = val;
+                sb.append(KEYS[i]).append('=').append(val).append('\n');
+            }
+            keysDirty = true;
+            gen = ++keysWriteGen;
+            text = sb.toString();
+        }
+        version++;
+        new Thread(() -> {
+            try {
+                if (gen != keysWriteGen) return;
+                synchronized (KEYS_WRITE_LOCK) {
+                    if (gen != keysWriteGen) return;
+                    writeKeys(text);
+                    synchronized (keyApps) {
+                        if (gen == keysWriteGen) {
+                            File f = keysFile();
+                            keysStamp = f.lastModified() * 31 + f.length();
+                            keysDirty = false;
+                        }
+                    }
+                }
+            } catch (Throwable t) {
+                AppLog.w("remote keys write: " + t.getMessage());
+            }
+        }, "RemoteKeysWrite").start();
     }
 
     static boolean airplayEnabled() {

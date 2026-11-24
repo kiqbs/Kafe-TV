@@ -2,11 +2,9 @@ package io.kafetv;
 
 import android.app.Activity;
 import android.app.AlertDialog;
-import android.content.ComponentName;
 import android.content.Context;
 import android.content.Intent;
 import android.content.pm.PackageManager;
-import android.content.pm.ResolveInfo;
 import android.graphics.Bitmap;
 import android.graphics.BitmapFactory;
 import android.graphics.BlurMaskFilter;
@@ -114,8 +112,6 @@ public class SettingsActivity extends Activity {
 
     @Override public boolean dispatchKeyEvent(KeyEvent event) {
         if (preview != null) {
-            // Like the real screensaver: arrows, OK or Back close it (other keys go on to the system); with Watch from the
-            // screensaver on, OK opens the title first.
             switch (event.getKeyCode()) {
                 case KeyEvent.KEYCODE_DPAD_UP:
                 case KeyEvent.KEYCODE_DPAD_DOWN:
@@ -159,61 +155,58 @@ public class SettingsActivity extends Activity {
         private static final float LIST_ROW_H = 68, LIST_ROW_GAP = 6;
         private static final int PICK_VISIBLE = 9;
         private static final float LIST_X = 1000, LIST_R = 1824, LIST_TOP = 186, ROW_GAP = 8, CHOICE_H = 104;
-        private static final int AMBER_DARK = 0xFFFFC266, AMBER_LIGHT = 0xFFB25000, INK = 0xFF1C1C1E;
-        // Apple tvOS solid settings backgrounds (Light: #EBEBF0, Dark: #1C1C1E).
+        private static final int AMBER_DARK = 0xFFFFC266, AMBER_LIGHT = 0xFFB25000;
         private static final int LIGHT_BG = 0xFFEBEBF0, DARK_BG = 0xFF1C1C1E;
 
         private final SettingsActivity activity;
+        private final String appVersion;
         private boolean night = true;
         private final Handler handler = new Handler(Looper.getMainLooper());
         private final Spring[] pop = new Spring[12];
         private final List<String> appPkgs = new ArrayList<>(), appLabels = new ArrayList<>();
-        // The list picker (the app of a remote button): what it shows, which one is in use, where we are.
+        private boolean appsLoading;
+        private int appsLoadGen;
+        private String[] cachedKeyValues;
+        private String airplayName = "";
+        private int cachedPhotoCount;
+
         private final List<String> pickLabels = new ArrayList<>();
-        // The shelf editor (also the top buttons' one, with editingTop): what it can hold (selected ones first, in
-        // order) and the selection.
         private final List<String[]> shelfRows = new ArrayList<>();
         private final List<String[]> shelfFixed = new ArrayList<>();
-        private boolean someServicesOff;   // is a streaming service on the TV switched off in Picks from (counted when the screen opens)
-        private final List<String[]> services = new ArrayList<>();   // {key, name} of the streaming services on the TV (Picks from)
         private final List<String> shelfOrder = new ArrayList<>();
-        private boolean editingTop;
-        private int pickFor, pickCurrent, pickScroll;   // pickFor: the remote button (index + 1)
+        private boolean editingTop, shelfLoading;
+        private int shelfLoadGen;
+
+        private boolean someServicesOff;
+        private final List<String[]> services = new ArrayList<>();
+        private int pickFor, pickCurrent, pickScroll;
         private static final int PICK_CITY = 0, PICK_LANGUAGE = -1, PICK_SLEEP = -2, PICK_PLACE = -3;
-        /** Sleep Timer's pickers (PICK_SLEEP and below): their choices as {value, name}, and the value now. */
         private final List<String[]> choices = new ArrayList<>();
         private String choiceNow = "";
         private final List<String[]> cities = new ArrayList<>();
         private String cityStatus = "";
 
-        // TMDB key: the page a phone opens (KeyPage), its QR code and what the screen says, all made when they change,
-        // never while drawing.
         private KeyPage keyPage;
-        private Bitmap keyQr;
         private boolean keyChecking;
-        private int[] keyRowIds = new int[0];
-        private StaticLayout keyPurpose, keySteps, keyStatus;
-        private String keyHelp;   // the purpose and the steps, for TalkBack
-        private Paint keyHeading, keyUrl, qrPaint, qrSlot;
-        // My Photos: the page a phone opens (PhotoPage), its QR code and what the screen says.
+        private final QrPairingScreen keyQrScreen = new QrPairingScreen();
+
         private PhotoPage photoPage;
-        private Bitmap photoQr;
-        private int[] photoRowIds = new int[0];
-        private StaticLayout photoPurpose, photoSteps, photoStatus;
-        private String photoHelp;
-        // Continue Watching apps: {package, name}, null until the background scan is done; hidden items when opened.
+        private final QrPairingScreen photoQrScreen = new QrPairingScreen();
+
+        private Paint keyHeading, keyUrl, qrPaint, qrSlot;
+
         private List<String[]> watchApps;
         private int watchScan, watchHiddenCount;
         private final RectF tmp = new RectF(), rowRect = new RectF(), focusBox = new RectF();
         private JSONObject state = new JSONObject(), recs = new JSONObject();
         private boolean hasKey;
         private int screen = MAIN, focus;
-        private boolean running, okDown, backDown, wasBusy;
-        private StaticLayout errorLayout;   // the last error, wrapped (rebuilt only when it changes)
-        private Toast whyToast;   // why the focused option is unavailable
-        private String[] whyRows;  // each row's reason, worked out once per screen (null: again on the next frame)
+        private boolean running, animating, okDown, backDown, wasBusy;
+        private StaticLayout errorLayout;
+        private Toast whyToast;
+        private String[] whyRows;
         private int whyScreen = -1, whyScroll = -1;
-        private int sleepLeft;     // the sleep timer's minutes left, read with the state, not on every frame
+        private int sleepLeft;
         private int whyState = -1;
         private String errorShown;
         private final Spoken spoken;
@@ -221,7 +214,7 @@ public class SettingsActivity extends Activity {
         private int w, h;
         private float k = 1;
         private Paint title, subtitle, version, rowLabel, rowValue, rowSub, header, cellLabel, cellValue, warn, spinner, white, shadow, subHeading, subHint;
-        private TextPaint notice, rowValueFit;
+        private TextPaint notice, warnText, rowLabelFit, rowValueFit;
 
         private final Runnable poll = new Runnable() {
             @Override public void run() {
@@ -237,20 +230,17 @@ public class SettingsActivity extends Activity {
                 recs = Recs.status(getContext());
                 boolean nowBusy = !busyText().isEmpty();
                 if (nowBusy) pendingAt = 0;
-                // What can change the reasons away from a key: a switch (or the watchdog's revert) and the overlay's and the
-                // listener's checks.
                 int whyNow = (freeActive() ? 1 : 0) | (Capabilities.refused(getContext(), Capabilities.OVERLAY) ? 2 : 0)
                         | (Capabilities.refused(getContext(), Capabilities.LISTENER) ? 4 : 0);
                 if (whyNow != whyState) whyRows = null;
                 whyState = whyNow;
-                // A switch just ended: TalkBack reads how it went (the newest notice).
                 JSONArray notices = state.optJSONArray("notices");
                 if (wasBusy && !nowBusy && notices != null && notices.length() > 0) {
                     JSONObject newest = notices.optJSONObject(0);
                     if (newest != null) announceForAccessibility(newest.optString("text"));
                 }
                 wasBusy = nowBusy;
-                invalidate();
+                wake();
                 handler.postDelayed(this, busy() ? 500 : 2000);
             }
         };
@@ -262,13 +252,13 @@ public class SettingsActivity extends Activity {
         SettingsView(SettingsActivity a) {
             super(a);
             activity = a;
+            appVersion = versionName(a);
             appIcon = BitmapFactory.decodeResource(a.getResources(), R.drawable.icon);
             for (int i = 0; i < pop.length; i++) pop[i] = new Spring(0.28f, 0.85f, 0);
             night = HomeData.get(a).isNight(System.currentTimeMillis());
             setFocusable(true);
             setContentDescription("Kafe TV");
 
-            // TalkBack: one item per row, id = row + 1.
             spoken = new Spoken(this, new Spoken.Source() {
                 @Override public void items(List<Integer> out) { for (int i = 1; i <= rowCount(); i++) out.add(i); }
                 @Override public String text(int id) { return id >= 1 && id <= rowCount() ? rowText(id - 1) : ""; }
@@ -281,7 +271,7 @@ public class SettingsActivity extends Activity {
                 @Override public void focus(int id) {
                     if (screen == HOME_SETTINGS && focus == HS_TOP && id - 1 != focus) commitWatch();
                     focus = id - 1;
-                    invalidate();
+                    wake();
                 }
                 @Override public void click(int id) { activate(); }
             });
@@ -291,7 +281,6 @@ public class SettingsActivity extends Activity {
             return spoken;
         }
 
-        /** A row as TalkBack reads it: its name and its value, as on screen, and why where it's unavailable. */
         private String rowText(int row) {
             String why = unavailable(row);
             return why == null ? rowValueText(row) : rowValueText(row) + ", " + Ui.tr("Unavailable") + ". " + why;
@@ -362,12 +351,9 @@ public class SettingsActivity extends Activity {
                             : Ui.tr("not on the shelf"));
                 }
                 case TMDB_KEY:
-                    if (row >= keyRowIds.length) return "";
-                    // TalkBack can't see the drawn text: the first row also says what the key is for and how to get one.
-                    return row == 0 && keyHelp != null ? keyLabel(keyRowIds[0]) + ". " + keyHelp : keyLabel(keyRowIds[row]);
+                    return keyQrScreen.talkBackText(row, SettingsView::keyLabel);
                 case MY_PHOTOS:
-                    if (row >= photoRowIds.length) return photoHelp != null ? photoHelp : "";
-                    return row == 0 && photoHelp != null ? photoLabel(photoRowIds[0]) + ". " + photoHelp : photoLabel(photoRowIds[row]);
+                    return photoQrScreen.talkBackText(row, SettingsView::photoLabel);
                 default:
                     return "";
             }
@@ -386,28 +372,79 @@ public class SettingsActivity extends Activity {
             return focusBox;
         }
 
+        private void refreshPhotoCount() {
+            cachedPhotoCount = Photos.files(getContext()).size();
+        }
+
+        private void refreshAirPlayName() {
+            airplayName = AirPlayServer.deviceName(getContext());
+        }
+
+        private void refreshKeyValues() {
+            String[] v = new String[Prefs.KEYS.length];
+            for (int i = 0; i < v.length; i++) {
+                if (appsLoading) {
+                    v[i] = "…";
+                } else {
+                    int at = appPkgs.indexOf(Prefs.keyApp(Prefs.KEYS[i]));
+                    v[i] = at >= 0 ? appLabels.get(at) : Ui.tr("Not installed");
+                }
+            }
+            cachedKeyValues = v;
+        }
+
+        private void syncPopTargets(boolean snap) {
+            int n = rowCount();
+            for (int i = 0; i < pop.length; i++) {
+                float t = i == focus && i < n ? 1 : 0;
+                pop[i].target = t;
+                if (snap) pop[i].snap(t);
+            }
+        }
+
+        private void wake() {
+            syncPopTargets(false);
+            invalidate();
+            if (!running || animating) return;
+            boolean need = busy();
+            for (Spring s : pop) need |= !s.settled();
+            if (need) {
+                animating = true;
+                lastNanos = 0;
+                Choreographer.getInstance().postFrameCallback(this);
+            }
+        }
+
         void resume() {
             if (running) return;
             running = true;
+            animating = false;
             night = HomeData.get(getContext()).isNight(System.currentTimeMillis());
             applyTheme();
+            refreshAirPlayName();
+            refreshPhotoCount();
             whyRows = null;
             startedAt = SystemClock.uptimeMillis();
             lastNanos = 0;
             handler.post(poll);
             if (watchGrantPending) handler.postDelayed(askWatch, WATCH_GRANT_MS);
-            Choreographer.getInstance().postFrameCallback(this);
+            syncPopTargets(true);
+            wake();
             spoken.readAgain();
-            Photos.importInbox(getContext(), this::invalidate);   // photos a computer just sent
+            Photos.importInbox(getContext(), () -> {
+                refreshPhotoCount();
+                wake();
+            });
         }
 
         void pause() {
             commitWatch();
             running = false;
+            animating = false;
             handler.removeCallbacks(poll);
             handler.removeCallbacks(askWatch);
             Choreographer.getInstance().removeFrameCallback(this);
-            if (keyPage != null) {   // the phone's page answers only while its code shows (not after Home, standby, another app)
+            if (keyPage != null) {
                 stopKeyPage();
                 setKeyStatus(Ui.tr("This code has expired."), false);
                 keyRowsChanged();
@@ -420,21 +457,27 @@ public class SettingsActivity extends Activity {
         }
 
         @Override public void doFrame(long frameTimeNanos) {
+            animating = false;
             if (!running) return;
+            float dt = lastNanos == 0 ? 1 / 60f : Math.min(0.05f, (frameTimeNanos - lastNanos) / 1e9f);
+            lastNanos = frameTimeNanos;
+            syncPopTargets(false);
             boolean moving = busy();
-            for (Spring s : pop) moving |= !s.settled();
-            if (moving) invalidate();
-            Choreographer.getInstance().postFrameCallback(this);
+            for (Spring s : pop) moving |= s.step(dt);
+            invalidate();
+            if (moving) {
+                animating = true;
+                Choreographer.getInstance().postFrameCallback(this);
+            }
         }
 
         private int tone(int onLight, int onDark) {
             return night ? onDark : onLight;
         }
 
-        /** Row ink from unfocused (`restAlpha`) to the focused white pill (`focusAlpha` on `#1C1C1E`). */
         private int rowInk(int restAlpha, int focusAlpha, float f) {
             int restRgb = night ? 0xFFFFFF : 0x1C1C1E;
-            return blend((restAlpha << 24) | restRgb, (focusAlpha << 24) | 0x1C1C1E, f);
+            return Ui.blend((restAlpha << 24) | restRgb, (focusAlpha << 24) | 0x1C1C1E, f);
         }
 
         private void applyTheme() {
@@ -446,6 +489,7 @@ public class SettingsActivity extends Activity {
             cellLabel.setColor(tone(0xD91D1D1F, 0xD9FFFFFF));
             cellValue.setColor(tone(0xD91D1D1F, 0xD9FFFFFF));
             warn.setColor(tone(AMBER_LIGHT, AMBER_DARK));
+            warnText.setColor(tone(AMBER_LIGHT, AMBER_DARK));
             notice.setColor(tone(0xB31D1D1F, 0xB3FFFFFF));
             white.setColor(tone(0xFFFFFFFF, 0xFFF5F5F7));
             keyHeading.setColor(tone(0xFF1D1D1F, 0xFFFFFFFF));
@@ -453,6 +497,8 @@ public class SettingsActivity extends Activity {
             qrSlot.setColor(tone(0x14000000, 0x14FFFFFF));
             subHeading.setColor(tone(0xFF1D1D1F, 0xFFFFFFFF));
             subHint.setColor(tone(0x991D1D1F, 0x8CFFFFFF));
+            keyQrScreen.rebuildLayouts(notice, warnText, k);
+            photoQrScreen.rebuildLayouts(notice, warnText, k);
             errorShown = null;
         }
 
@@ -470,6 +516,7 @@ public class SettingsActivity extends Activity {
             version = Ui.text(Ui.regular, 22 * k, 0x66FFFFFF);
             version.setTextAlign(Paint.Align.CENTER);
             rowLabel = Ui.text(Ui.medium, 30 * k, 0xF2FFFFFF);
+            rowLabelFit = new TextPaint(rowLabel);
             rowValue = Ui.text(Ui.regular, 28 * k, 0x8CFFFFFF);
             rowValue.setTextAlign(Paint.Align.RIGHT);
             rowValueFit = new TextPaint(rowValue);
@@ -480,6 +527,7 @@ public class SettingsActivity extends Activity {
             cellValue = Ui.numbers(Ui.regular, 25 * k, 0xD9FFFFFF);
             cellValue.setTextAlign(Paint.Align.RIGHT);
             warn = Ui.text(Ui.regular, 23 * k, AMBER_DARK);
+            warnText = new TextPaint(warn);
             notice = new TextPaint(Ui.text(Ui.regular, 23 * k, 0xB3FFFFFF));
             spinner = new Paint(Paint.ANTI_ALIAS_FLAG);
             spinner.setStyle(Paint.Style.STROKE);
@@ -491,7 +539,7 @@ public class SettingsActivity extends Activity {
             shadow.setMaskFilter(new BlurMaskFilter(22 * k, BlurMaskFilter.Blur.NORMAL));
             keyHeading = Ui.text(Ui.displaySemibold, 34 * k, 0xFFFFFFFF);
             keyUrl = Ui.text(Ui.medium, 27 * k, 0xF2FFFFFF);
-            qrPaint = new Paint();   // no filtering: each module stays a sharp square
+            qrPaint = new Paint();
             qrPaint.setFilterBitmap(false);
             qrSlot = new Paint(Paint.ANTI_ALIAS_FLAG);
             qrSlot.setColor(0x14FFFFFF);
@@ -526,8 +574,8 @@ public class SettingsActivity extends Activity {
                 case PICKER: return Math.min(PICK_VISIBLE, pickLabels.size());
                 case SHELF_EDIT: return Math.min(PICK_VISIBLE, shelfRows.size());
                 case POWER: return powerRows().length;
-                case TMDB_KEY: return keyRowIds.length;
-                case MY_PHOTOS: return photoRowIds.length;
+                case TMDB_KEY: return keyQrScreen.rowIds.length;
+                case MY_PHOTOS: return photoQrScreen.rowIds.length;
                 case PICK_FROM: return Math.min(PICK_VISIBLE, services.size());
                 case WATCH_APPS: return Math.min(PICK_VISIBLE, listSize());
                 default: return Prefs.KEYS.length;
@@ -536,18 +584,10 @@ public class SettingsActivity extends Activity {
 
         @Override protected void onDraw(Canvas c) {
             if (w == 0) return;
-            long now = System.nanoTime();
-            float dt = lastNanos == 0 ? 1 / 60f : Math.min(0.05f, (now - lastNanos) / 1e9f);
-            lastNanos = now;
-            for (int i = 0; i < pop.length; i++) {
-                pop[i].target = i == focus && i < rowCount() ? 1 : 0;
-                pop[i].step(dt);
-            }
             long up = SystemClock.uptimeMillis();
             float seconds = (up - startedAt) / 1000f;
             c.drawColor(night ? DARK_BG : LIGHT_BG);
 
-            // On the left: app icon, title, description.
             float cx = 500 * k;
             if (appIcon != null) {
                 float r = 90 * k;
@@ -558,12 +598,19 @@ public class SettingsActivity extends Activity {
             }
             c.drawText("Kafe TV", cx, 612 * k, title);
             c.drawText(Ui.tr("Your TV's home screen and screensaver"), cx, 660 * k, subtitle);
-            c.drawText(versionName(getContext()), cx, 704 * k, version);
+            c.drawText(appVersion, cx, 704 * k, version);
 
-            if (screen == MAIN) drawMain(c, seconds); else if (screen == HOME_CHOICE) drawChoice(c); else if (screen == PICKER) drawPicker(c); else if (screen == SHELF_EDIT) drawShelfEditor(c);
-            else if (screen == TMDB_KEY) drawKey(c);
-            else if (screen == MY_PHOTOS) drawPhotos(c);
-            else if (screen == PICK_FROM) drawServices(c);
+            if (screen == MAIN) drawMain(c, seconds);
+            else if (screen == HOME_CHOICE) drawChoice(c);
+            else if (screen == PICKER) drawPicker(c);
+            else if (screen == SHELF_EDIT) drawShelfEditor(c);
+            else if (screen == TMDB_KEY) {
+                keyQrScreen.draw(c, k, keyHeading, rowLabel, keyUrl, notice, qrPaint, qrSlot, rowRect, tmp,
+                        SettingsView::keyLabel, this::drawRowBackground, this::rowInk);
+            } else if (screen == MY_PHOTOS) {
+                photoQrScreen.draw(c, k, keyHeading, rowLabel, keyUrl, notice, qrPaint, qrSlot, rowRect, tmp,
+                        SettingsView::photoLabel, this::drawRowBackground, this::rowInk);
+            } else if (screen == PICK_FROM) drawServices(c);
             else if (screen == WATCH_APPS) drawWatchApps(c);
             else drawList(c);
         }
@@ -590,10 +637,10 @@ public class SettingsActivity extends Activity {
                     rowValue.setColor(rowInk(0x59, 0x59, f));
                     c.drawText(Ui.tr("Unavailable"), right, base, rowValue);
                 } else if (i == 0 && working) {
-                    // Switching: the current step in place of the value, with the spinning arc.
                     String text = busyText.isEmpty() ? Ui.tr("Starting…") : busyText;
                     rowValue.setColor(rowInk(0xB3, 0xB3, f));
-                    String shown = TextUtils.ellipsize(text, new TextPaint(rowValue), 470 * k, TextUtils.TruncateAt.END).toString();
+                    rowValueFit.setColor(rowValue.getColor());
+                    String shown = TextUtils.ellipsize(text, rowValueFit, 470 * k, TextUtils.TruncateAt.END).toString();
                     c.drawText(shown, right, base, rowValue);
                     float sx = right - rowValue.measureText(shown) - 26 * k;
                     spinner.setColor(rowInk(0xFF, 0xFF, f));
@@ -614,11 +661,10 @@ public class SettingsActivity extends Activity {
                 c.drawText(Ui.tr("On the TV: tick “Always allow” and press OK."),
                         LIST_X * k + 30 * k, y, warn);
             } else if (!working && !error.isEmpty()) {
-                // The whole message, on up to five lines: some say what to do (the Wi-Fi one, #14).
                 int width = Math.round(760 * k);
                 if (errorLayout == null || !error.equals(errorShown) || errorLayout.getWidth() != width) {
                     errorShown = error;
-                    errorLayout = StaticLayout.Builder.obtain(error, 0, error.length(), new TextPaint(warn), width)
+                    errorLayout = StaticLayout.Builder.obtain(error, 0, error.length(), warnText, width)
                             .setMaxLines(5).setEllipsize(TextUtils.TruncateAt.END).build();
                 }
                 c.save();
@@ -628,14 +674,13 @@ public class SettingsActivity extends Activity {
             }
         }
 
-        /** Home screen picks: status, and the credit TMDB asks for. */
         private float drawRecs(Canvas c, float y) {
             float x = LIST_X * k + 30 * k;
             c.drawText(Ui.tr("RECOMMENDATIONS"), x, y, header);
             String line;
             String error = recs.optString("error");
             int count = recs.optInt("count");
-            if (!hasKey) line = Ui.tr("No TMDB key: add yours in Home Settings > TMDB key.");
+            if (!hasKey) line = Ui.tr("No TMDB key: add yours in Picks > TMDB key.");
             else if (error.equals(Recs.NO_KNOWN_APPS)) line = Ui.tr("None of the TV's streaming apps can give picks.");
             else if (error.equals(Recs.NO_APPS)) line = Ui.trf("TMDB has none of the TV's apps for tmdb_region={region}.", "region", Recs.REGION);
             else if (!error.isEmpty()) line = Ui.trf("Error: {error}.", "error", error);
@@ -651,7 +696,6 @@ public class SettingsActivity extends Activity {
             return y + (Config.WATCHMODE_KEY.trim().isEmpty() ? 78 : 108) * k;
         }
 
-        /** List row: no background; focused, white with a shadow (the Apple TV focus). Returns how focused it is. */
         private float drawRowBackground(Canvas c, int i) {
             float f = Ui.clamp(pop[i].value);
             if (f > 0.01f) {
@@ -699,14 +743,13 @@ public class SettingsActivity extends Activity {
             for (int i = 0; notices != null && i < notices.length() && shown < 2; i++) {
                 JSONObject o = notices.optJSONObject(i);
                 if (o == null) continue;
-                String line = ago(o.optLong("at")) + " · " + o.optString("text");
+                String line = Ui.ago(o.optLong("at")) + " · " + o.optString("text");
                 c.drawText(TextUtils.ellipsize(line, notice, 790 * k, TextUtils.TruncateAt.END).toString(), x, y + (42 + 38 * shown) * k, notice);
                 shown++;
             }
             if (shown == 0) c.drawText(Ui.tr("None yet."), x, y + 42 * k, notice);
         }
 
-        /** Home screen choice: Kafe TV or the original, with a check on the one in use, plus comparison and notices. */
         private void drawChoice(Canvas c) {
             c.drawText(Ui.tr("Home Screen"), LIST_X * k + 30 * k, (LIST_TOP - 24) * k, subHeading);
             String[][] options = {{"Kafe TV", Ui.tr("No ads, with the new screensaver")},
@@ -731,13 +774,6 @@ public class SettingsActivity extends Activity {
             drawNotices(c, y + 36 * k);
         }
 
-        private static int blend(int a, int b, float f) {
-            int aa = a >>> 24, ar = (a >> 16) & 255, ag = (a >> 8) & 255, ab = a & 255;
-            int ba = b >>> 24, br = (b >> 16) & 255, bg = (b >> 8) & 255, bb = b & 255;
-            return (Math.round(aa + (ba - aa) * f) << 24) | (Math.round(ar + (br - ar) * f) << 16)
-                    | (Math.round(ag + (bg - ag) * f) << 8) | Math.round(ab + (bb - ab) * f);
-        }
-
         private static String metric(JSONObject m, String key) {
             if (m == null || !m.has(key)) return "—";
             long v = m.optLong(key);
@@ -746,18 +782,10 @@ public class SettingsActivity extends Activity {
             return Ui.trf("{n} MB", "n", v);
         }
 
-        private static String ago(long at) {
-            long minutes = Math.max(0, (System.currentTimeMillis() - at) / 60_000);
-            if (minutes < 1) return Ui.tr("now");
-            if (minutes < 60) return Ui.trf("{n} min ago", "n", minutes);
-            if (minutes < 48 * 60) return Ui.trf("{n} h ago", "n", minutes / 60);
-            return Ui.plural("plural|one:{n} day ago|other:{n} days ago", minutes / 1440);
-        }
-
         private static String versionName(Context c) {
             try {
                 return "Kafe TV " + c.getPackageManager().getPackageInfo(c.getPackageName(), 0).versionName;
-            } catch (android.content.pm.PackageManager.NameNotFoundException e) {
+            } catch (PackageManager.NameNotFoundException e) {
                 return "Kafe TV";
             }
         }
@@ -769,14 +797,14 @@ public class SettingsActivity extends Activity {
                     if (down && screen == HOME_SETTINGS && focus == HS_TOP) commitWatch();
                     if (down && focus > 0) focus--;
                     else if (down && scrolling() && pickScroll > 0) pickScroll--;
-                    invalidate();
+                    wake();
                     spoken.focusMoved();
                     return true;
                 case KeyEvent.KEYCODE_DPAD_DOWN:
                     if (down && screen == HOME_SETTINGS && focus == HS_TOP) commitWatch();
                     if (down && focus < rowCount() - 1) focus++;
                     else if (down && scrolling() && pickScroll + rowCount() < listSize()) pickScroll++;
-                    invalidate();
+                    wake();
                     spoken.focusMoved();
                     return true;
                 case KeyEvent.KEYCODE_DPAD_LEFT:
@@ -787,8 +815,8 @@ public class SettingsActivity extends Activity {
                             || screen == SYSTEM || screen == REMOTE_KEYS || screen == POWER || screen == PICK_FROM)) {
                         adjust(e.getKeyCode() == KeyEvent.KEYCODE_DPAD_RIGHT ? 1 : -1);
                     }
-                    whyRows = null;   // a value or the rows' order changed: what each row needs may have too
-                    invalidate();
+                    whyRows = null;
+                    wake();
                     return true;
                 case KeyEvent.KEYCODE_DPAD_CENTER:
                 case KeyEvent.KEYCODE_ENTER:
@@ -798,13 +826,13 @@ public class SettingsActivity extends Activity {
                     } else {
                         if (okDown && !e.isCanceled() && spoken.keyClick()) {
                             activate();
-                            whyRows = null;   // the same after OK
+                            whyRows = null;
                         }
                         okDown = false;
                     }
                     return true;
                 case KeyEvent.KEYCODE_BACK:
-                    if (screen == MAIN) return false;   // leaves the settings
+                    if (screen == MAIN) return false;
                     if (down) {
                         if (e.getRepeatCount() == 0) backDown = true;
                     } else {
@@ -812,7 +840,7 @@ public class SettingsActivity extends Activity {
                             if (screen == HOME_SETTINGS) commitWatch();
                             if (screen == PICKER && pickFor <= PICK_SLEEP) {
                                 focus = powerFocus(pickFor == PICK_SLEEP ? P_SLEEP : P_WHERE);
-                                pickScroll = 0;   // the picker's scroll isn't this short list's
+                                pickScroll = 0;
                                 screen = POWER;
                             } else if (screen == PICKER && pickFor == PICK_CITY) {
                                 focus = WX_CITY;
@@ -826,6 +854,7 @@ public class SettingsActivity extends Activity {
                                 focus = pickFor - 1;
                                 screen = REMOTE_KEYS;
                             } else if (screen == SHELF_EDIT) {
+                                shelfLoading = false;
                                 focus = editingTop ? HS_TOP_BTNS : HS_SHELF;
                                 pickScroll = 0;
                                 screen = HOME_SETTINGS;
@@ -843,6 +872,7 @@ public class SettingsActivity extends Activity {
                                 pickScroll = 0;
                                 screen = PICKS;
                             } else if (screen == REMOTE_KEYS) {
+                                appsLoading = false;
                                 focus = SYS_REMOTE;
                                 pickScroll = 0;
                                 screen = SYSTEM;
@@ -856,10 +886,11 @@ public class SettingsActivity extends Activity {
                                 pickScroll = 0;
                                 screen = MAIN;
                             }
+                            syncPopTargets(true);
                         }
                         backDown = false;
                     }
-                    invalidate();
+                    wake();
                     spoken.focusMoved();
                     return true;
                 default:
@@ -867,7 +898,7 @@ public class SettingsActivity extends Activity {
             }
         }
 
-        // MARK: - Category screens (Home Settings, Picks, Screensaver, Weather, System) and Remote Buttons
+        // MARK: - Category screens & Remote Buttons
 
         private static final String[] UNITS = {"auto", "C", "F"}, THEMES = {"auto", "light", "dark"};
         private static final int HS_TOP = 0, HS_SHELF = 1, HS_TOP_BTNS = 2, HS_WEATHER = 3, HS_PLAYING = 4;
@@ -892,7 +923,6 @@ public class SettingsActivity extends Activity {
             };
         }
 
-        /** The TMDB key row: "Not set", or the key's last 4 characters (all that's ever shown of it). */
         private static String keyValue() {
             String key = Recs.key();
             return key.length() < 4 ? Ui.tr("Not set") : "•••• " + key.substring(key.length() - 4);
@@ -913,14 +943,13 @@ public class SettingsActivity extends Activity {
         }
 
         private String[] saverLabels() {
-            int photos = Photos.files(getContext()).size();
-            return photos > 0
+            return cachedPhotoCount > 0
                     ? new String[] {Ui.tr("Screensaver"), Ui.tr("Watch from the screensaver"), Ui.tr("My Photos"), Ui.tr("Remove")}
                     : new String[] {Ui.tr("Screensaver"), Ui.tr("Watch from the screensaver"), Ui.tr("My Photos")};
         }
 
         private String[] saverValues() {
-            int photos = Photos.files(getContext()).size();
+            int photos = cachedPhotoCount;
             String photoVal = photos == 0 ? Ui.tr("photos|None")
                     : Prefs.photos() ? Ui.plural("plural|one:{n} photo|other:{n} photos", photos) : Ui.tr("Off");
             return photos > 0
@@ -951,17 +980,17 @@ public class SettingsActivity extends Activity {
         private String[] systemValues() {
             String lang = Prefs.language();
             String theme = Prefs.theme();
+            if (airplayName.isEmpty()) refreshAirPlayName();
             return new String[] {
                     lang.equals("auto") ? Ui.tr("Automatic") : Ui.languageName(lang),
                     theme.equals("light") ? Ui.tr("Light") : theme.equals("dark") ? Ui.tr("Dark") : Ui.tr("Automatic"),
                     onOff(Prefs.sounds()),
                     "›",
                     sleepLeft == 0 ? Ui.tr("Off") : Ui.trf("{time} left", "time", SleepTimer.duration(sleepLeft)),
-                    Prefs.airplayEnabled() ? Ui.tr("On") + " \u00b7 " + AirPlayServer.deviceName(getContext()) : Ui.tr("Off")
+                    Prefs.airplayEnabled() ? Ui.tr("On") + " \u00b7 " + airplayName : Ui.tr("Off")
             };
         }
 
-        /** "auto", then English and every language with a catalogue. */
         private static String[] languageChoices() {
             String[] all = Ui.languages();
             String[] v = new String[all.length + 1];
@@ -970,10 +999,6 @@ public class SettingsActivity extends Activity {
             return v;
         }
 
-        /**
-         * What the focused screen's row `i` needs from the TV (Capabilities.NEED_…), or null. A new option that needs
-         * something adds its line here; drawing, keys and TalkBack then treat it as unavailable where the TV lacks it.
-         */
         private String need(int i) {
             switch (screen) {
                 case HOME_SETTINGS:
@@ -984,7 +1009,8 @@ public class SettingsActivity extends Activity {
                     int id = powerRows()[i];
                     return id == P_WHERE ? Capabilities.NEED_OVERLAY : null;
                 }
-                case SHELF_EDIT: {   // only to add it: one already among the buttons can still move or go
+                case SHELF_EDIT: {
+                    if (pickScroll + i >= shelfRows.size()) return null;
                     String key = shelfRows.get(pickScroll + i)[0];
                     return editingTop && !shelfOrder.contains(key) ? (HomeApps.TOP_LIVE.equals(key) ? Capabilities.NEED_LIVE_TV
                             : HomeApps.TOP_INPUTS.equals(key) ? Capabilities.NEED_INPUTS : null) : null;
@@ -994,7 +1020,6 @@ public class SettingsActivity extends Activity {
             }
         }
 
-        /** Why row `i` can't be used here, for the person to read; null where it works. */
         private String unavailable(int i) {
             int n = rowCount();
             if (i < 0 || i >= n) return null;
@@ -1010,7 +1035,6 @@ public class SettingsActivity extends Activity {
             return whyRows[i];
         }
 
-        /** OK on an unavailable row: a toast says why; false if it isn't unavailable. */
         private boolean tellWhy() {
             String why = unavailable(focus);
             if (whyToast != null) whyToast.cancel();
@@ -1019,10 +1043,6 @@ public class SettingsActivity extends Activity {
             return why != null;
         }
 
-        /**
-         * Sleep Timer's rows, by what they set: the timer, whether it shows on screen and (where it shows over other
-         * apps) where. Values are picked from lists (OK), as on the TV's own settings; ← → step them.
-         */
         private static final int P_SLEEP = 0, P_SHOW = 1, P_WHERE = 2;
 
         private int[] powerRows() {
@@ -1066,7 +1086,6 @@ public class SettingsActivity extends Activity {
             return out;
         }
 
-        /** OK on a Sleep Timer row: its list of choices, or (on a switch) the other value. */
         private void activatePower() {
             Context c = getContext();
             List<String[]> list = new ArrayList<>();
@@ -1095,7 +1114,6 @@ public class SettingsActivity extends Activity {
             openPicker(which);
         }
 
-        /** OK in a Sleep Timer picker: applied, and back to its row. */
         private void pickPower() {
             Context c = getContext();
             String[] choice = choices.get(pickScroll + focus);
@@ -1126,7 +1144,9 @@ public class SettingsActivity extends Activity {
 
         private String[] listValues() {
             switch (screen) {
-                case REMOTE_KEYS: return keyValues();
+                case REMOTE_KEYS:
+                    if (cachedKeyValues == null) refreshKeyValues();
+                    return cachedKeyValues.clone();
                 case POWER: return powerValues();
                 case PICKS: return picksValues();
                 case SAVER: return saverValues();
@@ -1159,45 +1179,52 @@ public class SettingsActivity extends Activity {
                     Ui.tr("Prime Video button"), Ui.tr("TCL Channel button")};
         }
 
-        private String[] keyValues() {
-            String[] v = new String[Prefs.KEYS.length];
-            for (int i = 0; i < v.length; i++) {
-                int at = appPkgs.indexOf(Prefs.keyApp(Prefs.KEYS[i]));
-                v[i] = at >= 0 ? appLabels.get(at) : Ui.tr("Not installed");
-            }
-            return v;
+        /** Loads installed TV apps off the UI thread so opening Remote Buttons never stalls on PackageManager IPC. */
+        private void loadAppsAsync() {
+            appsLoading = appPkgs.isEmpty();
+            refreshKeyValues();
+            final int gen = ++appsLoadGen;
+            final Context c = getContext().getApplicationContext();
+            new Thread(() -> {
+                try {
+                    final List<String[]> found = new ArrayList<>();
+                    for (String[] app : HomeApps.launchable(c)) {
+                        if (!app[0].equals(c.getPackageName())) found.add(app);
+                    }
+                    Collections.sort(found, (a, b) -> a[1].toLowerCase(Locale.ROOT).compareTo(b[1].toLowerCase(Locale.ROOT)));
+                    handler.post(() -> {
+                        if (gen != appsLoadGen) return;
+                        appPkgs.clear();
+                        appLabels.clear();
+                        appPkgs.add("");
+                        appLabels.add(RemoteKeys.SONY ? Ui.tr("Sony default")
+                                : RemoteKeys.XIAOMI ? Ui.tr("Xiaomi default") : Ui.tr("Nothing"));
+                        if (RemoteKeys.XIAOMI) {
+                            appPkgs.add(HomeMode.PKG);
+                            appLabels.add("Kafe TV");
+                        }
+                        if (RemoteKeys.HISENSE) {
+                            appPkgs.add(Prefs.ALL_APPS);
+                            appLabels.add(Ui.tr("All Apps"));
+                        }
+                        for (String[] f : found) {
+                            appPkgs.add(f[0]);
+                            appLabels.add(f[1]);
+                        }
+                        appsLoading = false;
+                        refreshKeyValues();
+                        if (screen == REMOTE_KEYS) {
+                            spoken.focusMoved();
+                            wake();
+                        }
+                    });
+                } catch (Throwable t) {
+                    AppLog.w("load remote apps: " + t.getMessage());
+                }
+            }, "RemoteApps").start();
         }
 
-        /** Installed TV apps, by name, after "Nothing": what a remote button can open. */
-        private void loadApps() {
-            List<String[]> found = new ArrayList<>();
-            for (String[] app : HomeApps.launchable(getContext())) {
-                if (!app[0].equals(getContext().getPackageName())) found.add(app);
-            }
-            Collections.sort(found, (a, b) -> a[1].toLowerCase(Locale.ROOT).compareTo(b[1].toLowerCase(Locale.ROOT)));
-            appPkgs.clear();
-            appLabels.clear();
-            appPkgs.add("");
-            // On Sony and Xiaomi, "nothing" leaves the key to the TV, which opens its usual app.
-            appLabels.add(RemoteKeys.SONY ? Ui.tr("Sony default") : RemoteKeys.XIAOMI ? Ui.tr("Xiaomi default") : Ui.tr("Nothing"));
-            // On Xiaomi the Mi button is the remote's Home button: it can open this home screen.
-            if (RemoteKeys.XIAOMI) {
-                appPkgs.add(HomeMode.PKG);
-                appLabels.add("Kafe TV");
-            }
-            if (RemoteKeys.HISENSE) {
-                appPkgs.add(Prefs.ALL_APPS);
-                appLabels.add(Ui.tr("All Apps"));
-            }
-            for (String[] f : found) {
-                appPkgs.add(f[0]);
-                appLabels.add(f[1]);
-            }
-        }
-
-        /** Changes the focused row's value one step (OK and → go forward, ← goes back). */
         private void adjust(int dir) {
-            // Refused or without Kafe TV mode, Now Playing can still be turned off (and the refusal is then forgotten).
             boolean turnOff = screen == HOME_SETTINGS && focus == HS_PLAYING && Prefs.nowPlaying();
             if (unavailable(focus) != null && !turnOff) return;
             if (screen == HOME_SETTINGS) {
@@ -1236,7 +1263,7 @@ public class SettingsActivity extends Activity {
                 if (focus == SV_WATCH) {
                     Prefs.setSaverWatch(!Prefs.saverWatch());
                     HomeData.get(getContext()).settingsChanged();
-                } else if (focus == SV_PHOTOS && !Photos.files(getContext()).isEmpty()) {
+                } else if (focus == SV_PHOTOS && cachedPhotoCount > 0) {
                     Prefs.setPhotos(!Prefs.photos());
                 }
                 return;
@@ -1268,7 +1295,7 @@ public class SettingsActivity extends Activity {
                         Prefs.setTheme(THEMES[(at + dir + THEMES.length) % THEMES.length]);
                         night = HomeData.get(getContext()).isNight(System.currentTimeMillis());
                         applyTheme();
-                        SleepOverlay.update(getContext());   // the pill's glass follows
+                        SleepOverlay.update(getContext());
                         break;
                     }
                     case SYS_SOUNDS:
@@ -1276,6 +1303,7 @@ public class SettingsActivity extends Activity {
                         break;
                     case SYS_AIRPLAY:
                         Prefs.setAirplayEnabled(!Prefs.airplayEnabled());
+                        refreshAirPlayName();
                         AirPlayServer.startIfEnabled(getContext());
                         break;
                     default:
@@ -1296,7 +1324,7 @@ public class SettingsActivity extends Activity {
                     Prefs.setSleepPlace((Prefs.sleepPlace() + dir + SleepOverlay.PLACES) % SleepOverlay.PLACES);
                     SleepOverlay.update(getContext());
                 }
-                focus = powerFocus(row);   // rows come and go with the switches above them
+                focus = powerFocus(row);
                 return;
             }
             if (screen == PICK_FROM) {
@@ -1304,11 +1332,13 @@ public class SettingsActivity extends Activity {
                 return;
             }
             if (screen == REMOTE_KEYS) {
+                if (appsLoading || appPkgs.isEmpty()) return;
                 int n = appPkgs.size();
                 int at = appPkgs.indexOf(Prefs.keyApp(Prefs.KEYS[focus]));
                 int next = at < 0 ? (dir > 0 ? 0 : n - 1) : (at + dir + n) % n;
                 Prefs.setKeyApp(Prefs.KEYS[focus], appPkgs.get(next));
-                HomeMode.ensureRemoteService(getContext(), 3_000);   // all on Nothing: the service goes off
+                refreshKeyValues();
+                HomeMode.ensureRemoteService(getContext(), 3_000);
             }
         }
 
@@ -1332,11 +1362,17 @@ public class SettingsActivity extends Activity {
             dialog.show();
         }
 
+        // MARK: - QR Pairing screens (TMDB key & My Photos)
 
-        // MARK: - TMDB key (from a phone through KeyPage's QR code, or typed with the remote)
+        private void updateKeepScreenOn() {
+            if (keyPage != null || photoPage != null) {
+                activity.getWindow().addFlags(WindowManager.LayoutParams.FLAG_KEEP_SCREEN_ON);
+            } else {
+                activity.getWindow().clearFlags(WindowManager.LayoutParams.FLAG_KEEP_SCREEN_ON);
+            }
+        }
 
         private static final int K_NEW = 0, K_TYPE = 1, K_REMOVE = 2;
-        private static final float QR_SIDE = 300;
 
         private static String keyLabel(int id) {
             return id == K_NEW ? Ui.tr("New code") : id == K_TYPE ? Ui.tr("Type it with the remote") : Ui.tr("Remove the key");
@@ -1346,18 +1382,11 @@ public class SettingsActivity extends Activity {
             screen = TMDB_KEY;
             pickScroll = 0;
             focus = 0;
-            keyStatus = null;
-            keyRowIds = new int[0];
-            // The steps, in the TV's language, beside the code; the phone's page says the same.
             String steps = Ui.tr("Free, and it takes two minutes:") + "\n1. " + Ui.tr("Create an account at themoviedb.org.")
                     + "\n2. " + Ui.tr("Open Settings → API and request a developer key.")
                     + "\n3. " + Ui.tr("Scan this code with your phone and paste the API Read Access Token (or the API Key) there.");
-            int width = Math.round((LIST_R - LIST_X - 60 - QR_SIDE - 40) * k);
-            keySteps = StaticLayout.Builder.obtain(steps, 0, steps.length(), notice, width).setLineSpacing(6 * k, 1).build();
             String purpose = Ui.tr("The key brings the picks: what's trending on your streaming apps, with their photos on the screensaver.");
-            keyPurpose = StaticLayout.Builder.obtain(purpose, 0, purpose.length(), notice, Math.round((LIST_R - LIST_X - 60) * k))
-                    .setMaxLines(3).setEllipsize(TextUtils.TruncateAt.END).build();
-            keyHelp = purpose + " " + steps.replace('\n', ' ');
+            keyQrScreen.configure(Ui.tr("TMDB key"), purpose, steps, notice, k);
             startKeyPage();
         }
 
@@ -1368,7 +1397,6 @@ public class SettingsActivity extends Activity {
             focus = PK_KEY;
         }
 
-        /** A new page and its code (a new port and token); the old one stops. */
         private void startKeyPage() {
             stopKeyPage();
             InetAddress lan = KeyPage.lanAddress(getContext());
@@ -1377,9 +1405,8 @@ public class SettingsActivity extends Activity {
             } else {
                 try {
                     keyPage = new KeyPage(lan, keyListener);
-                    keyQr = qrBitmap(Qr.encode(keyPage.url));
-                    // While the code waits (5 minutes at most), the TV's screensaver doesn't cover it.
-                    activity.getWindow().addFlags(WindowManager.LayoutParams.FLAG_KEEP_SCREEN_ON);
+                    keyQrScreen.setPage(keyPage.url);
+                    updateKeepScreenOn();
                     setKeyStatus(Ui.tr("Waiting for your phone. The code works for 5 minutes."), false);
                 } catch (IOException | RuntimeException e) {
                     stopKeyPage();
@@ -1392,19 +1419,8 @@ public class SettingsActivity extends Activity {
         void stopKeyPage() {
             if (keyPage != null) keyPage.close();
             keyPage = null;
-            keyQr = null;
-            activity.getWindow().clearFlags(WindowManager.LayoutParams.FLAG_KEEP_SCREEN_ON);
-        }
-
-        /** The QR code's modules as a bitmap, one pixel each, with the light margin readers need (4 modules). */
-        private static Bitmap qrBitmap(boolean[][] modules) {
-            int quiet = 4, n = modules.length + 2 * quiet;
-            int[] pixels = new int[n * n];
-            java.util.Arrays.fill(pixels, 0xFFFFFFFF);
-            for (int y = 0; y < modules.length; y++) {
-                for (int x = 0; x < modules.length; x++) if (modules[y][x]) pixels[(y + quiet) * n + x + quiet] = 0xFF000000;
-            }
-            return Bitmap.createBitmap(pixels, n, n, Bitmap.Config.ARGB_8888);
+            keyQrScreen.clearPage();
+            updateKeepScreenOn();
         }
 
         private final KeyPage.Listener keyListener = new KeyPage.Listener() {
@@ -1422,7 +1438,7 @@ public class SettingsActivity extends Activity {
 
             @Override public void closed(KeyPage page, boolean expired) {
                 handler.post(() -> {
-                    if (page != keyPage) return;   // an older page, or the key came another way
+                    if (page != keyPage) return;
                     stopKeyPage();
                     if (expired) setKeyStatus(Ui.tr("This code has expired."), false);
                     keyRowsChanged();
@@ -1430,7 +1446,6 @@ public class SettingsActivity extends Activity {
             }
         };
 
-        /** Off the UI thread: checks the key with TMDB and saves it if it works. Null when it's saved, else why not. */
         private String saveKey(String pasted) {
             String key = Recs.cleanKey(pasted);
             String why = key.isEmpty() ? Ui.tr("That doesn't look like a TMDB key.") : Recs.checkKey(key);
@@ -1438,7 +1453,7 @@ public class SettingsActivity extends Activity {
             handler.post(() -> {
                 keyChecking = false;
                 if (why == null) {
-                    stopKeyPage();   // typed: the phone's page has nothing left to do
+                    stopKeyPage();
                     setKeyStatus(Ui.tr("Saved. The picks arrive in a moment."), false);
                     Recs.get(getContext()).refreshIfStale();
                 } else {
@@ -1449,42 +1464,34 @@ public class SettingsActivity extends Activity {
             return why;
         }
 
-        /** The rows for now: a new code once the last one is used up, typing, and removing a key given on the TV. */
         private void keyRowsChanged() {
-            int was = focus < keyRowIds.length ? keyRowIds[focus] : K_TYPE;
             int[] ids = new int[3];
             int n = 0;
             if (keyPage == null && !keyChecking) ids[n++] = K_NEW;
             ids[n++] = K_TYPE;
             if (!Prefs.tmdbKey().isEmpty()) ids[n++] = K_REMOVE;
-            boolean added = n > 0 && ids[0] == K_NEW && (keyRowIds.length == 0 || keyRowIds[0] != K_NEW);
-            keyRowIds = java.util.Arrays.copyOf(ids, n);
+            int nextFocus = keyQrScreen.updateRows(ids, n, focus, K_TYPE, K_NEW);
             if (screen != TMDB_KEY) return;
-            focus = 0;   // a new code just became possible: there first
-            if (!added) for (int i = 0; i < n; i++) if (ids[i] == was) focus = i;
-            invalidate();
-            spoken.focusMoved();   // the rows changed under TalkBack: it reads the focused one again
+            focus = nextFocus;
+            wake();
+            spoken.focusMoved();
         }
 
         private void setKeyStatus(String text, boolean error) {
-            int width = Math.round((LIST_R - LIST_X - 60) * k);
-            TextPaint paint = error ? new TextPaint(warn) : notice;
-            keyStatus = StaticLayout.Builder.obtain(text, 0, text.length(), paint, width)
-                    .setMaxLines(3).setEllipsize(TextUtils.TruncateAt.END).build();
-            if (screen == TMDB_KEY && running) announceForAccessibility(text);   // not over another app
-            invalidate();
+            keyQrScreen.setStatus(text, error, notice, warnText, k);
+            if (screen == TMDB_KEY && running) announceForAccessibility(text);
+            wake();
         }
 
         private void activateKey() {
-            if (focus >= keyRowIds.length) return;
-            switch (keyRowIds[focus]) {
+            if (focus >= keyQrScreen.rowIds.length) return;
+            switch (keyQrScreen.rowIds[focus]) {
                 case K_NEW: startKeyPage(); break;
                 case K_TYPE: askKey(); break;
                 default: askRemoveKey();
             }
         }
 
-        /** The fallback: the key typed with the remote (the on-screen keyboard), then checked as a phone's would be. */
         private void askKey() {
             if (keyChecking) return;
             EditText field = new EditText(activity);
@@ -1512,79 +1519,30 @@ public class SettingsActivity extends Activity {
             keyChecking = true;
             setKeyStatus(Ui.tr("Checking the key with TMDB…"), false);
             keyRowsChanged();
-            new Thread(() -> saveKey(text), "TmdbKey").start();
+            new Thread(() -> {
+                try {
+                    saveKey(text);
+                } catch (Throwable t) {
+                    AppLog.w("typed key: " + t.getMessage());
+                }
+            }, "TmdbKey").start();
         }
 
-        /** Asks, then forgets the key given on the TV (one built in from config.properties is used again). */
         private void askRemoveKey() {
             AlertDialog dialog = new AlertDialog.Builder(activity, android.R.style.Theme_DeviceDefault_Dialog_Alert)
                     .setTitle(Ui.tr("Remove the TMDB key?"))
                     .setPositiveButton(Ui.tr("Remove"), (d, which) -> {
                         Prefs.setTmdbKey("");
-                        keyStatus = null;   // the row and Home Settings say it
+                        keyQrScreen.clearStatus();
                         keyRowsChanged();
                         spoken.focusMoved();
                     })
                     .setNegativeButton(Ui.tr("Cancel"), null)
                     .show();
-            dialog.getButton(AlertDialog.BUTTON_NEGATIVE).requestFocus();   // one stray OK keeps it
+            dialog.getButton(AlertDialog.BUTTON_NEGATIVE).requestFocus();
         }
 
-        /** The rows, the code with the steps beside it, the address under it for a phone without a camera, and the status. */
-        private void drawKey(Canvas c) {
-            float x = LIST_X * k + 30 * k, pitch = LIST_ROW_H + LIST_ROW_GAP;
-            c.drawText(Ui.tr("TMDB key"), x, (LIST_TOP - 24) * k, keyHeading);
-            int rows = rowCount();
-            for (int i = 0; i < rows; i++) {
-                float y = (LIST_TOP + 20 + i * pitch) * k;
-                rowRect.set(LIST_X * k, y, LIST_R * k, y + LIST_ROW_H * k);
-                float f = drawRowBackground(c, i);
-                rowLabel.setColor(rowInk(0xF2, 0xFF, f));
-                c.drawText(keyLabel(keyRowIds[i]), rowRect.left + 30 * k, rowRect.centerY() + Ui.halfCap(rowLabel), rowLabel);
-            }
-            float top = (LIST_TOP + 20 + rows * pitch + 16) * k;
-            if (keyPurpose != null) {   // what the key is for, then how to get one
-                c.save();
-                c.translate(x, top);
-                keyPurpose.draw(c);
-                c.restore();
-                top += keyPurpose.getHeight() + 26 * k;
-            }
-            Bitmap qr = keyQr;
-            if (qr != null) {
-                int n = qr.getWidth();
-                float side = Math.max(1, (int) (QR_SIDE * k / n)) * n;   // whole pixels per module
-                tmp.set(x, top, x + side, top + side);
-                c.drawBitmap(qr, null, tmp, qrPaint);
-            } else {   // used up or expired: where the code goes, until New code
-                tmp.set(x, top, x + QR_SIDE * k, top + QR_SIDE * k);
-                c.drawRoundRect(tmp, 12 * k, 12 * k, qrSlot);
-            }
-            float below = top + QR_SIDE * k;
-            if (keySteps != null) {
-                c.save();
-                c.translate(x + (QR_SIDE + 40) * k, top);
-                keySteps.draw(c);
-                c.restore();
-                below = Math.max(below, top + keySteps.getHeight());
-            }
-            below += 44 * k;
-            KeyPage page = keyPage;
-            if (page != null) {
-                c.drawText(Ui.tr("No camera? On a phone on the same network, open:"), x, below, notice);
-                c.drawText(page.url, x, below + 38 * k, keyUrl);
-                below += 90 * k;
-            }
-            StaticLayout status = keyStatus;
-            if (status != null) {
-                c.save();
-                c.translate(x, below - status.getLineBaseline(0));
-                status.draw(c);
-                c.restore();
-            }
-        }
-
-        // MARK: - My Photos (from a phone through PhotoPage's QR code, or a computer via tools/photos.py)
+        // MARK: - My Photos
 
         private static final int PH_NEW = 0, PH_REMOVE = 1;
 
@@ -1596,21 +1554,17 @@ public class SettingsActivity extends Activity {
             screen = MY_PHOTOS;
             pickScroll = 0;
             focus = 0;
-            photoStatus = null;
-            photoRowIds = new int[0];
+            refreshPhotoCount();
             String steps = "1. " + Ui.tr("Connect your phone to the same Wi-Fi network as the TV.")
                     + "\n2. " + Ui.tr("Scan this code with your phone to add or remove photos.");
-            int width = Math.round((LIST_R - LIST_X - 60 - QR_SIDE - 40) * k);
-            photoSteps = StaticLayout.Builder.obtain(steps, 0, steps.length(), notice, width).setLineSpacing(6 * k, 1).build();
             String purpose = Ui.tr("Show your own photos on the screensaver, and as the home screen's background in Clock mode.");
-            photoPurpose = StaticLayout.Builder.obtain(purpose, 0, purpose.length(), notice, Math.round((LIST_R - LIST_X - 60) * k))
-                    .setMaxLines(3).setEllipsize(TextUtils.TruncateAt.END).build();
-            photoHelp = purpose + " " + steps.replace('\n', ' ');
+            photoQrScreen.configure(Ui.tr("My Photos"), purpose, steps, notice, k);
             startPhotoPage();
         }
 
         private void closePhotosScreen() {
             stopPhotoPage();
+            refreshPhotoCount();
             screen = SAVER;
             pickScroll = 0;
             focus = SV_PHOTOS;
@@ -1624,8 +1578,8 @@ public class SettingsActivity extends Activity {
             } else {
                 try {
                     photoPage = new PhotoPage(getContext(), lan, photoListener);
-                    photoQr = qrBitmap(Qr.encode(photoPage.url));
-                    activity.getWindow().addFlags(WindowManager.LayoutParams.FLAG_KEEP_SCREEN_ON);
+                    photoQrScreen.setPage(photoPage.url);
+                    updateKeepScreenOn();
                     updatePhotoStatus(false);
                 } catch (IOException | RuntimeException e) {
                     stopPhotoPage();
@@ -1638,8 +1592,8 @@ public class SettingsActivity extends Activity {
         void stopPhotoPage() {
             if (photoPage != null) photoPage.close();
             photoPage = null;
-            photoQr = null;
-            if (keyPage == null) activity.getWindow().clearFlags(WindowManager.LayoutParams.FLAG_KEEP_SCREEN_ON);
+            photoQrScreen.clearPage();
+            updateKeepScreenOn();
         }
 
         private final PhotoPage.Listener photoListener = new PhotoPage.Listener() {
@@ -1652,11 +1606,12 @@ public class SettingsActivity extends Activity {
 
             @Override public void changed() {
                 handler.post(() -> {
+                    refreshPhotoCount();
                     if (screen == MY_PHOTOS) {
                         updatePhotoStatus(false);
                         photosRowsChanged();
                     } else {
-                        invalidate();
+                        wake();
                     }
                 });
             }
@@ -1672,7 +1627,7 @@ public class SettingsActivity extends Activity {
         };
 
         private void updatePhotoStatus(boolean receiving) {
-            int n = Photos.files(getContext()).size();
+            int n = cachedPhotoCount;
             String text = receiving
                     ? Ui.trf("Receiving photos… ({a} of {b})", "a", n, "b", Photos.MAX)
                     : Ui.trf("{a} of {b} photos on the TV.", "a", n, "b", Photos.MAX);
@@ -1680,139 +1635,89 @@ public class SettingsActivity extends Activity {
         }
 
         private void photosRowsChanged() {
-            int was = focus < photoRowIds.length ? photoRowIds[focus] : PH_REMOVE;
             int[] ids = new int[2];
             int n = 0;
             if (photoPage == null) ids[n++] = PH_NEW;
-            if (!Photos.files(getContext()).isEmpty()) ids[n++] = PH_REMOVE;
-            boolean added = n > 0 && ids[0] == PH_NEW && (photoRowIds.length == 0 || photoRowIds[0] != PH_NEW);
-            photoRowIds = java.util.Arrays.copyOf(ids, n);
+            if (cachedPhotoCount > 0) ids[n++] = PH_REMOVE;
+            int nextFocus = photoQrScreen.updateRows(ids, n, focus, PH_REMOVE, PH_NEW);
             if (screen != MY_PHOTOS) return;
-            focus = 0;
-            if (!added) for (int i = 0; i < n; i++) if (ids[i] == was) focus = i;
-            invalidate();
+            focus = nextFocus;
+            wake();
             spoken.focusMoved();
         }
 
         private void setPhotoStatus(String text, boolean error) {
-            int width = Math.round((LIST_R - LIST_X - 60) * k);
-            TextPaint paint = error ? new TextPaint(warn) : notice;
-            photoStatus = StaticLayout.Builder.obtain(text, 0, text.length(), paint, width)
-                    .setMaxLines(3).setEllipsize(TextUtils.TruncateAt.END).build();
+            photoQrScreen.setStatus(text, error, notice, warnText, k);
             if (screen == MY_PHOTOS && running) announceForAccessibility(text);
-            invalidate();
+            wake();
         }
 
         private void activatePhotos() {
-            if (focus >= photoRowIds.length) return;
-            if (photoRowIds[focus] == PH_NEW) startPhotoPage();
+            if (focus >= photoQrScreen.rowIds.length) return;
+            if (photoQrScreen.rowIds[focus] == PH_NEW) startPhotoPage();
             else askRemovePhotos();
         }
 
-        private void drawPhotos(Canvas c) {
-            float x = LIST_X * k + 30 * k, pitch = LIST_ROW_H + LIST_ROW_GAP;
-            c.drawText(Ui.tr("My Photos"), x, (LIST_TOP - 24) * k, keyHeading);
-            int rows = rowCount();
-            for (int i = 0; i < rows; i++) {
-                float y = (LIST_TOP + 20 + i * pitch) * k;
-                rowRect.set(LIST_X * k, y, LIST_R * k, y + LIST_ROW_H * k);
-                float f = drawRowBackground(c, i);
-                rowLabel.setColor(rowInk(0xF2, 0xFF, f));
-                c.drawText(photoLabel(photoRowIds[i]), rowRect.left + 30 * k, rowRect.centerY() + Ui.halfCap(rowLabel), rowLabel);
-            }
-            float top = (LIST_TOP + 20 + rows * pitch + 16) * k;
-            if (photoPurpose != null) {
-                c.save();
-                c.translate(x, top);
-                photoPurpose.draw(c);
-                c.restore();
-                top += photoPurpose.getHeight() + 26 * k;
-            }
-            Bitmap qr = photoQr;
-            if (qr != null) {
-                int n = qr.getWidth();
-                float side = Math.max(1, (int) (QR_SIDE * k / n)) * n;
-                tmp.set(x, top, x + side, top + side);
-                c.drawBitmap(qr, null, tmp, qrPaint);
-            } else {
-                tmp.set(x, top, x + QR_SIDE * k, top + QR_SIDE * k);
-                c.drawRoundRect(tmp, 12 * k, 12 * k, qrSlot);
-            }
-            float below = top + QR_SIDE * k;
-            if (photoSteps != null) {
-                c.save();
-                c.translate(x + (QR_SIDE + 40) * k, top);
-                photoSteps.draw(c);
-                c.restore();
-                below = Math.max(below, top + photoSteps.getHeight());
-            }
-            below += 44 * k;
-            PhotoPage page = photoPage;
-            if (page != null) {
-                c.drawText(Ui.tr("No camera? On a phone on the same network, open:"), x, below, notice);
-                c.drawText(page.url, x, below + 38 * k, keyUrl);
-                below += 90 * k;
-            }
-            StaticLayout status = photoStatus;
-            if (status != null) {
-                c.save();
-                c.translate(x, below - status.getLineBaseline(0));
-                status.draw(c);
-                c.restore();
-            }
-        }
-
-        /** OK on Remove (or My Photos): asks, then deletes them all. */
         private void askRemovePhotos() {
-            int n = Photos.files(getContext()).size();
+            int n = cachedPhotoCount;
             if (n == 0) return;
+            final Context appCtx = getContext().getApplicationContext();
             AlertDialog dialog = new AlertDialog.Builder(activity, android.R.style.Theme_DeviceDefault_Dialog_Alert)
                     .setTitle(Ui.plural("plural|one:Remove {n} photo?|other:Remove {n} photos?", n))
-                    .setPositiveButton(Ui.tr("Remove"), (d, which) -> {
-                        Photos.removeAll(getContext());
-                        if (screen == SAVER && focus >= rowCount()) focus = Math.max(0, rowCount() - 1);
-                        if (screen == MY_PHOTOS) {
-                            updatePhotoStatus(false);
-                            photosRowsChanged();
-                        } else {
-                            invalidate();
-                            spoken.focusMoved();
+                    .setPositiveButton(Ui.tr("Remove"), (d, which) -> new Thread(() -> {
+                        try {
+                            Photos.removeAll(appCtx);
+                        } catch (Throwable t) {
+                            AppLog.w("remove photos: " + t.getMessage());
                         }
-                    })
+                        handler.post(() -> {
+                            cachedPhotoCount = 0;
+                            if (screen == SAVER && focus >= rowCount()) focus = Math.max(0, rowCount() - 1);
+                            if (screen == MY_PHOTOS) {
+                                updatePhotoStatus(false);
+                                photosRowsChanged();
+                            } else {
+                                syncPopTargets(true);
+                                wake();
+                                spoken.focusMoved();
+                            }
+                        });
+                    }, "RemovePhotos").start())
                     .setNegativeButton(Ui.tr("Cancel"), null)
                     .show();
-            dialog.getButton(AlertDialog.BUTTON_NEGATIVE).requestFocus();   // one stray OK keeps them
+            dialog.getButton(AlertDialog.BUTTON_NEGATIVE).requestFocus();
         }
 
         private void searchCity(String name) {
             if (name.trim().isEmpty()) return;
             cityStatus = Ui.tr("Searching…");
-            invalidate();
+            wake();
             new Thread(() -> {
                 List<String[]> found;
                 String error;
                 try {
                     found = HomeData.findCity(name);
                     error = found.isEmpty() ? Ui.tr("No city with that name.") : "";
-                } catch (Exception e) {
+                } catch (Throwable e) {
                     found = new ArrayList<>();
                     error = Ui.trf("Couldn't search now: {error}", "error", e.getMessage());
                     AppLog.w("city search: " + e.getMessage());
                 }
-                List<String[]> result = found;
-                String message = error;
+                final List<String[]> result = found;
+                final String message = error;
                 handler.post(() -> {
                     cityStatus = message;
                     if (!result.isEmpty() && screen == WEATHER) {
                         cities.clear();
                         cities.addAll(result);
                         openPicker(PICK_CITY);
+                        syncPopTargets(true);
                         spoken.focusMoved();
                     }
-                    invalidate();
-                    if (!message.isEmpty()) handler.postDelayed(() -> { cityStatus = ""; invalidate(); }, 4000);
+                    wake();
+                    if (!message.isEmpty()) handler.postDelayed(() -> { cityStatus = ""; wake(); }, 4000);
                 });
-            }).start();
+            }, "CitySearch").start();
         }
 
         private boolean scrolling() {
@@ -1826,25 +1731,27 @@ public class SettingsActivity extends Activity {
 
         // MARK: - Continue Watching apps
 
-        /** How long the ADB grant gets before Android's permission dialog asks instead. */
         private static final long WATCH_GRANT_MS = 10_000;
 
         private final Runnable askWatch = this::askWatch;
         private boolean watchPickPending, watchGrantPending;
 
-        /** Stepping through the values only saves them: leaving the row with Continue Watching on asks for the permission. */
-        private void commitWatch() {
-            if (!watchPickPending) return;
-            watchPickPending = false;
-            handler.removeCallbacks(askWatch);
+        private void ensureWatchPermission() {
             if (Prefs.topContent().equals(Prefs.TOP_PICKS) && !WatchNext.allowed(getContext())) {
                 HomeMode.requestWatchGrant(getContext());
                 watchGrantPending = true;
+                handler.removeCallbacks(askWatch);
                 handler.postDelayed(askWatch, WATCH_GRANT_MS);
             }
         }
 
-        /** The ADB grant didn't come through (yet): Android's own permission dialog asks instead. */
+        private void commitWatch() {
+            if (!watchPickPending) return;
+            watchPickPending = false;
+            handler.removeCallbacks(askWatch);
+            ensureWatchPermission();
+        }
+
         private void askWatch() {
             if (!running) return;
             watchGrantPending = false;
@@ -1857,26 +1764,29 @@ public class SettingsActivity extends Activity {
             return !Prefs.topContent().equals(Prefs.TOP_PICKS);
         }
 
-        /** Looks for the apps that can feed Continue Watching, in the background (only here, never on the home screen). */
         private void scanWatchApps() {
             final int scan = ++watchScan;
             final Context c = getContext().getApplicationContext();
             new Thread(() -> {
-                final List<String[]> found = WatchNext.sources(c);
-                handler.post(() -> {
-                    if (scan != watchScan) return;
-                    watchApps = found;
-                    if (screen == WATCH_APPS) {
-                        pickScroll = 0;
-                        focus = 0;
-                        spoken.focusMoved();
-                    }
-                    invalidate();
-                });
+                try {
+                    final List<String[]> found = WatchNext.sources(c);
+                    handler.post(() -> {
+                        if (scan != watchScan) return;
+                        watchApps = found;
+                        if (screen == WATCH_APPS) {
+                            pickScroll = 0;
+                            focus = 0;
+                            syncPopTargets(true);
+                            spoken.focusMoved();
+                        }
+                        wake();
+                    });
+                } catch (Throwable t) {
+                    AppLog.w("watch-apps scan: " + t.getMessage());
+                }
             }, "watch-apps").start();
         }
 
-        /** "5 of 7": the apps on, of those found. */
         private String watchCount() {
             if (watchApps == null) return "…";
             Set<String> off = Prefs.watchOff();
@@ -1890,13 +1800,13 @@ public class SettingsActivity extends Activity {
         }
 
         private void openWatchApps() {
+            ensureWatchPermission();
             watchHiddenCount = Prefs.watchHidden().size();
             pickScroll = 0;
             focus = 0;
             screen = WATCH_APPS;
         }
 
-        /** OK: an app on or off, or the hidden items back. */
         private void toggleWatchApp() {
             int at = pickScroll + focus;
             if (watchApps == null || at >= listSize()) return;
@@ -1920,7 +1830,7 @@ public class SettingsActivity extends Activity {
         private void drawWatchApps(Canvas c) {
             c.drawText(Ui.tr("Continue Watching apps"),
                     LIST_X * k + 30 * k, (LIST_TOP - 24) * k, subHeading);
-            if (watchApps == null || watchApps.isEmpty() && watchHiddenCount == 0) {
+            if (watchApps == null || (watchApps.isEmpty() && watchHiddenCount == 0)) {
                 c.drawText(watchApps == null ? Ui.tr("Looking for the apps…")
                         : Ui.tr("No app on this TV shares what you watch."), LIST_X * k + 30 * k, (LIST_TOP + 56) * k, subHint);
                 return;
@@ -1938,7 +1848,9 @@ public class SettingsActivity extends Activity {
                 rowValue.setColor(rowInk(0xB3, 0xB3, f));
                 float base = rowRect.centerY() + Ui.halfCap(rowLabel);
                 String label = hiddenRow ? hiddenLabel() : watchApps.get(at)[1];
-                c.drawText(TextUtils.ellipsize(label, new TextPaint(rowLabel), 560 * k, TextUtils.TruncateAt.END).toString(), rowRect.left + 30 * k, base, rowLabel);
+                rowLabelFit.setColor(rowLabel.getColor());
+                c.drawText(TextUtils.ellipsize(label, rowLabelFit, 560 * k, TextUtils.TruncateAt.END).toString(),
+                        rowRect.left + 30 * k, base, rowLabel);
                 if (!hiddenRow) c.drawText(onOff(on), rowRect.right - 30 * k, base, rowValue);
             }
             float hy = (LIST_TOP + 20 + rows * (LIST_ROW_H + LIST_ROW_GAP) + 36) * k;
@@ -1951,23 +1863,45 @@ public class SettingsActivity extends Activity {
             editingTop = top;
             shelfOrder.clear();
             shelfFixed.clear();
-            if (top) {
-                shelfOrder.addAll(HomeApps.topEditableKeys());
-                shelfFixed.addAll(HomeApps.topFixed());
-                rebuildShelfRows(HomeApps.topCandidates());
-            } else {
-                // Only the apps the shelf shows: one that was uninstalled would hold a place (and count toward the
-                // limit) without a row to take it off.
-                PackageManager pm = getContext().getPackageManager();
-                for (String pkg : HomeApps.shelfPackages(getContext())) if (HomeApps.launchIntent(pm, pkg) != null) shelfOrder.add(pkg);
-                rebuildShelfRows(HomeApps.shelfCandidates(getContext()));
-            }
+            shelfRows.clear();
             pickScroll = 0;
             focus = 0;
             screen = SHELF_EDIT;
+            if (top) {
+                shelfLoading = false;
+                shelfOrder.addAll(HomeApps.topEditableKeys());
+                shelfFixed.addAll(HomeApps.topFixed());
+                rebuildShelfRows(HomeApps.topCandidates());
+                return;
+            }
+            shelfLoading = true;
+            final int gen = ++shelfLoadGen;
+            final Context c = getContext().getApplicationContext();
+            new Thread(() -> {
+                try {
+                    PackageManager pm = c.getPackageManager();
+                    final List<String> order = new ArrayList<>();
+                    for (String pkg : HomeApps.shelfPackages(c)) {
+                        if (HomeApps.launchIntent(pm, pkg) != null) order.add(pkg);
+                    }
+                    final List<String[]> candidates = HomeApps.shelfCandidates(c);
+                    handler.post(() -> {
+                        if (gen != shelfLoadGen || screen != SHELF_EDIT || editingTop) return;
+                        shelfLoading = false;
+                        shelfOrder.clear();
+                        shelfOrder.addAll(order);
+                        rebuildShelfRows(candidates);
+                        whyRows = null;
+                        syncPopTargets(true);
+                        spoken.focusMoved();
+                        wake();
+                    });
+                } catch (Throwable t) {
+                    AppLog.w("shelf candidates: " + t.getMessage());
+                }
+            }, "ShelfApps").start();
         }
 
-        /** Selected apps first, in shelf order, then the rest in the order they came. */
         private void rebuildShelfRows(List<String[]> candidates) {
             shelfRows.clear();
             for (String pkg : shelfOrder) {
@@ -1976,7 +1910,6 @@ public class SettingsActivity extends Activity {
             for (String[] cand : candidates) if (!shelfOrder.contains(cand[0])) shelfRows.add(cand);
         }
 
-        /** Same rows after a change: keeps the focus on the app that was focused. */
         private void refreshShelfRows(String focusedPkg) {
             List<String[]> all = new ArrayList<>(shelfRows);
             rebuildShelfRows(all);
@@ -1991,17 +1924,17 @@ public class SettingsActivity extends Activity {
             if (editingTop) Prefs.setTopButtons(shelfOrder); else Prefs.setShelf(shelfOrder);
         }
 
-        /** OK: puts the app on the shelf (at the end) or takes it off. */
         private void toggleShelfApp() {
+            if (shelfLoading || pickScroll + focus >= shelfRows.size()) return;
             String pkg = shelfRows.get(pickScroll + focus)[0];
             if (shelfOrder.contains(pkg)) shelfOrder.remove(pkg);
-            else if (editingTop || shelfOrder.size() < HomeApps.maxShelf(getContext())) shelfOrder.add(pkg);   // three buttons: no limit to reach
+            else if (editingTop || shelfOrder.size() < HomeApps.maxShelf(getContext())) shelfOrder.add(pkg);
             else return;
             refreshShelfRows(pkg);
         }
 
-        /** ← → : moves a shelf app one place earlier or later. */
         private void moveShelfApp(int dir) {
+            if (shelfLoading || pickScroll + focus >= shelfRows.size()) return;
             String pkg = shelfRows.get(pickScroll + focus)[0];
             int at = shelfOrder.indexOf(pkg), to = at + dir;
             if (at < 0 || to < 0 || to >= shelfOrder.size()) return;
@@ -2012,6 +1945,10 @@ public class SettingsActivity extends Activity {
 
         private void drawShelfEditor(Canvas c) {
             c.drawText(editingTop ? Ui.tr("Top Buttons") : Ui.tr("Shelf"), LIST_X * k + 30 * k, (LIST_TOP - 24) * k, subHeading);
+            if (shelfLoading) {
+                c.drawText(Ui.tr("Looking for the apps…"), LIST_X * k + 30 * k, (LIST_TOP + 56) * k, subHint);
+                return;
+            }
             int rows = rowCount();
             for (int i = 0; i < rows; i++) {
                 String[] app = shelfRows.get(pickScroll + i);
@@ -2024,10 +1961,11 @@ public class SettingsActivity extends Activity {
                         : place >= 0 ? rowInk(0xF2, 0xFF, f) : rowInk(0x80, 0x80, f));
                 rowValue.setColor(off ? rowInk(0x59, 0x59, f) : rowInk(0xB3, 0xB3, f));
                 float base = rowRect.centerY() + Ui.halfCap(rowLabel);
-                c.drawText(TextUtils.ellipsize(app[1], new TextPaint(rowLabel), 520 * k, TextUtils.TruncateAt.END).toString(), rowRect.left + 30 * k, base, rowLabel);
+                rowLabelFit.setColor(rowLabel.getColor());
+                c.drawText(TextUtils.ellipsize(app[1], rowLabelFit, 520 * k, TextUtils.TruncateAt.END).toString(),
+                        rowRect.left + 30 * k, base, rowLabel);
                 float right = rowRect.right - 30 * k;
                 if (place >= 0 && !off) {
-                    // On the shelf: a check, as in the pickers, after its place.
                     float cw = Symbols.width(getContext(), "check", 26 * k);
                     Symbols.draw(getContext(), c, "check", right - cw / 2, rowRect.centerY(), 26 * k, rowInk(0xFF, 0xFF, f));
                     right -= cw + 16 * k;
@@ -2090,7 +2028,6 @@ public class SettingsActivity extends Activity {
             screen = PICKER;
         }
 
-        /** A long list (the apps): nine rows at a time, the one in use checked. */
         private void drawPicker(Canvas c) {
             String title = pickFor == PICK_CITY ? Ui.tr("City")
                     : pickFor == PICK_LANGUAGE ? Ui.tr("Language")
@@ -2119,7 +2056,6 @@ public class SettingsActivity extends Activity {
                     LIST_X * k + 30 * k, hy, subHint);
         }
 
-        /** "Some" only when one of the services the TV has is off (a service it doesn't have, or a typo in hide_services, doesn't count). */
         private void countServicesOff() {
             someServicesOff = false;
             for (String[] service : Recs.installedServices(getContext())) someServicesOff |= Prefs.serviceOff(service[0]);
@@ -2132,7 +2068,6 @@ public class SettingsActivity extends Activity {
             Prefs.setServiceOff(key, !Prefs.serviceOff(key));
         }
 
-        /** Picks from: one row per streaming service on the TV, On or Off. */
         private void drawServices(Canvas c) {
             c.drawText(Ui.tr("Picks from"), LIST_X * k + 30 * k, (LIST_TOP - 24) * k, subHeading);
             int rows = Math.min(PICK_VISIBLE, services.size());
@@ -2143,7 +2078,7 @@ public class SettingsActivity extends Activity {
                 rowLabel.setColor(rowInk(0xF2, 0xFF, f));
                 rowValue.setColor(rowInk(0xB3, 0xB3, f));
                 float base = rowRect.centerY() + Ui.halfCap(rowLabel);
-                String[] service = services.get(pickScroll + i);   // the list scrolls past 9 services, like the pickers
+                String[] service = services.get(pickScroll + i);
                 c.drawText(service[1], rowRect.left + 30 * k, base, rowLabel);
                 c.drawText(onOff(!Prefs.serviceOff(service[0])), rowRect.right - 30 * k, base, rowValue);
             }
@@ -2209,7 +2144,6 @@ public class SettingsActivity extends Activity {
                     if (values[idx].equals("›")) values[idx] = "";
                 }
                 if (!values[idx].isEmpty()) {
-                    // A long value (an update that failed, a city) stops short of its label.
                     float room = right - rowRect.left - 70 * k - rowLabel.measureText(labels[idx]);
                     rowValueFit.setColor(rowValue.getColor());
                     c.drawText(TextUtils.ellipsize(values[idx], rowValueFit, room, TextUtils.TruncateAt.END).toString(),
@@ -2217,7 +2151,7 @@ public class SettingsActivity extends Activity {
                 }
             }
             float hy = (LIST_TOP + 20 + rows * pitch + 36) * k;
-            String hint = screen == SAVER && focus == SV_PHOTOS ? (Photos.files(getContext()).isEmpty()
+            String hint = screen == SAVER && focus == SV_PHOTOS ? (cachedPhotoCount == 0
                     ? Ui.tr("OK: add photos from your phone.")
                     : Ui.tr("OK: add or remove photos; the arrows turn them on or off."))
                     : screen == POWER && powerRow() != P_SHOW && unavailable(focus) == null ? Ui.tr("OK opens the list. ← → change the value.")
@@ -2235,7 +2169,6 @@ public class SettingsActivity extends Activity {
                         : RemoteKeys.HISENSE ? Ui.tr("Netflix: the TV itself controls that button.")
                         : RemoteKeys.supported() ? Ui.tr("Disney and Globoplay: the TV itself controls those buttons.")
                         : Ui.tr("TCL remote buttons: on this TV they work as always."), LIST_X * k + 30 * k, hy + 38 * k, subHint);
-                // No key service on this TV (RemoteKeys.FILTER_SAFE): inside other apps the buttons do nothing.
                 if (!RemoteKeys.FILTER_SAFE) c.drawText(Ui.tr("On this TV they work on Kafe TV's home screen only."),
                         LIST_X * k + 30 * k, hy + 76 * k, subHint);
             }
@@ -2264,39 +2197,42 @@ public class SettingsActivity extends Activity {
                 pickPower();
             } else if (screen == PICKER && pickFor == PICK_LANGUAGE) {
                 Prefs.setLanguage(languageChoices()[pickScroll + focus]);
-                SleepOverlay.update(c);   // the pill speaks it too
+                cachedKeyValues = null;
+                SleepOverlay.update(c);
                 focus = SYS_LANG;
                 pickScroll = 0;
                 screen = SYSTEM;
             } else if (screen == PICKER) {
                 int at = pickScroll + focus;
                 Prefs.setKeyApp(Prefs.KEYS[pickFor - 1], appPkgs.get(at));
+                refreshKeyValues();
                 HomeMode.ensureRemoteService(c, 3_000);
                 focus = pickFor - 1;
                 screen = REMOTE_KEYS;
             } else if (screen == SHELF_EDIT) {
                 toggleShelfApp();
-                invalidate();
+                wake();
                 return;
             } else if (screen == WATCH_APPS) {
                 toggleWatchApp();
-                invalidate();
+                wake();
                 return;
             } else if (screen == REMOTE_KEYS) {
+                if (appsLoading || appPkgs.isEmpty()) return;
                 openPicker(focus + 1);
             } else if (screen == TMDB_KEY) {
                 activateKey();
-                invalidate();
+                wake();
                 spoken.focusMoved();
                 return;
             } else if (screen == MY_PHOTOS) {
                 activatePhotos();
-                invalidate();
+                wake();
                 spoken.focusMoved();
                 return;
             } else if (screen == PICK_FROM) {
                 toggleService();
-                invalidate();
+                wake();
                 return;
             } else if (screen == POWER) {
                 activatePower();
@@ -2306,7 +2242,7 @@ public class SettingsActivity extends Activity {
                     openShelfEditor(focus == HS_TOP_BTNS);
                 } else {
                     adjust(1);
-                    invalidate();
+                    wake();
                     return;
                 }
             } else if (screen == PICKS) {
@@ -2323,7 +2259,7 @@ public class SettingsActivity extends Activity {
                     openKeyScreen();
                 } else {
                     adjust(1);
-                    invalidate();
+                    wake();
                     return;
                 }
             } else if (screen == SAVER) {
@@ -2337,7 +2273,7 @@ public class SettingsActivity extends Activity {
                     return;
                 } else {
                     adjust(1);
-                    invalidate();
+                    wake();
                     return;
                 }
             } else if (screen == WEATHER) {
@@ -2346,14 +2282,14 @@ public class SettingsActivity extends Activity {
                     return;
                 }
                 adjust(1);
-                invalidate();
+                wake();
                 return;
             } else if (screen == SYSTEM) {
                 if (focus == SYS_LANG) {
                     openPicker(PICK_LANGUAGE);
                 } else if (focus == SYS_REMOTE) {
-                    HomeMode.ensureRemoteService(c, 0);   // the buttons work from inside other apps through this service
-                    loadApps();
+                    HomeMode.ensureRemoteService(c, 0);
+                    loadAppsAsync();
                     screen = REMOTE_KEYS;
                     focus = 0;
                 } else if (focus == SYS_POWER) {
@@ -2362,7 +2298,7 @@ public class SettingsActivity extends Activity {
                     focus = 0;
                 } else {
                     adjust(1);
-                    invalidate();
+                    wake();
                     return;
                 }
             } else if (focus == 0) {
@@ -2381,6 +2317,7 @@ public class SettingsActivity extends Activity {
                 focus = 0;
                 pickScroll = 0;
             } else if (focus == 3) {
+                refreshPhotoCount();
                 screen = SAVER;
                 focus = 0;
                 pickScroll = 0;
@@ -2389,14 +2326,15 @@ public class SettingsActivity extends Activity {
                 focus = 0;
                 pickScroll = 0;
             } else if (focus == 5) {
+                refreshAirPlayName();
                 screen = SYSTEM;
                 focus = 0;
                 pickScroll = 0;
             } else {
                 activity.startActivity(new Intent(Settings.ACTION_SETTINGS).addFlags(Intent.FLAG_ACTIVITY_NEW_TASK));
             }
-            for (Spring s : pop) s.snap(0);
-            invalidate();
+            syncPopTargets(true);
+            wake();
             spoken.focusMoved();
         }
     }
