@@ -1,5 +1,6 @@
 #include <jni.h>
 #include <ctype.h>
+#include <pthread.h>
 #include <stdint.h>
 #include <stdio.h>
 #include <string.h>
@@ -11,6 +12,7 @@
 
 extern int curve25519_donna(uint8_t *mypublic, const uint8_t *secret, const uint8_t *basepoint);
 
+static pthread_mutex_t g_mdnsd_lock = PTHREAD_MUTEX_INITIALIZER;
 static mdnsd_t *g_mdnsd = NULL;
 
 static void sanitize_host(const char *name, char *dst, size_t dst_len) {
@@ -34,70 +36,84 @@ Java_io_kafetv_AirPlayCrypto_mdnsStart(JNIEnv *env, jclass cls,
         jstring nameStr, jstring hwHexStr, jstring deviceIdColonStr, jstring pkHexStr,
         jint raopPort, jint airplayPort) {
     (void)cls;
-    if (g_mdnsd) {
-        mdnsd_destroy(g_mdnsd);
-        g_mdnsd = NULL;
-    }
+    if (!nameStr || !hwHexStr || !deviceIdColonStr || !pkHexStr) return -1;
 
     const char *name = (*env)->GetStringUTFChars(env, nameStr, NULL);
     const char *hwHex = (*env)->GetStringUTFChars(env, hwHexStr, NULL);
     const char *deviceId = (*env)->GetStringUTFChars(env, deviceIdColonStr, NULL);
     const char *pkHex = (*env)->GetStringUTFChars(env, pkHexStr, NULL);
+    if (!name || !hwHex || !deviceId || !pkHex) {
+        if (name) (*env)->ReleaseStringUTFChars(env, nameStr, name);
+        if (hwHex) (*env)->ReleaseStringUTFChars(env, hwHexStr, hwHex);
+        if (deviceId) (*env)->ReleaseStringUTFChars(env, deviceIdColonStr, deviceId);
+        if (pkHex) (*env)->ReleaseStringUTFChars(env, pkHexStr, pkHex);
+        return -1;
+    }
+
+    pthread_mutex_lock(&g_mdnsd_lock);
+    if (g_mdnsd) {
+        mdnsd_t *old = g_mdnsd;
+        g_mdnsd = NULL;
+        mdnsd_destroy(old);
+    }
 
     char host[MDNSD_MAX_NAME];
     sanitize_host(name, host, sizeof(host));
-    g_mdnsd = mdnsd_init(host);
+    mdnsd_t *inst = mdnsd_init(host);
+    int ret = -1;
+    if (inst) {
+        mdnsd_service_t airplay;
+        memset(&airplay, 0, sizeof(airplay));
+        snprintf(airplay.type, sizeof(airplay.type), "_airplay._tcp.local");
+        snprintf(airplay.name, sizeof(airplay.name), "%s._airplay._tcp.local", name);
+        airplay.port = (unsigned short)airplayPort;
+        airplay.registered = 1;
+        mdnsd_txt_add(&airplay.txt, "deviceid", deviceId);
+        mdnsd_txt_add(&airplay.txt, "features", "0x5A7FFEE6,0x0");
+        mdnsd_txt_add(&airplay.txt, "pw", "false");
+        mdnsd_txt_add(&airplay.txt, "flags", "0x4");
+        mdnsd_txt_add(&airplay.txt, "model", "AppleTV3,2");
+        mdnsd_txt_add(&airplay.txt, "pk", pkHex);
+        mdnsd_txt_add(&airplay.txt, "pi", "2e388006-13ba-4041-9a67-25dd4a43d536");
+        mdnsd_txt_add(&airplay.txt, "srcvers", "220.68");
+        mdnsd_txt_add(&airplay.txt, "vv", "2");
 
-    mdnsd_service_t airplay;
-    memset(&airplay, 0, sizeof(airplay));
-    snprintf(airplay.type, sizeof(airplay.type), "_airplay._tcp.local");
-    snprintf(airplay.name, sizeof(airplay.name), "%s._airplay._tcp.local", name);
-    airplay.port = (unsigned short)airplayPort;
-    airplay.registered = 1;
-    mdnsd_txt_add(&airplay.txt, "deviceid", deviceId);
-    mdnsd_txt_add(&airplay.txt, "features", "0x5A7FFEE6,0x0");
-    mdnsd_txt_add(&airplay.txt, "pw", "false");
-    mdnsd_txt_add(&airplay.txt, "flags", "0x4");
-    mdnsd_txt_add(&airplay.txt, "model", "AppleTV3,2");
-    mdnsd_txt_add(&airplay.txt, "pk", pkHex);
-    mdnsd_txt_add(&airplay.txt, "pi", "2e388006-13ba-4041-9a67-25dd4a43d536");
-    mdnsd_txt_add(&airplay.txt, "srcvers", "220.68");
-    mdnsd_txt_add(&airplay.txt, "vv", "2");
+        mdnsd_service_t raop;
+        memset(&raop, 0, sizeof(raop));
+        snprintf(raop.type, sizeof(raop.type), "_raop._tcp.local");
+        snprintf(raop.name, sizeof(raop.name), "%s@%s._raop._tcp.local", hwHex, name);
+        raop.port = (unsigned short)raopPort;
+        raop.registered = 1;
+        mdnsd_txt_add(&raop.txt, "ch", "2");
+        mdnsd_txt_add(&raop.txt, "cn", "0,1,2,3");
+        mdnsd_txt_add(&raop.txt, "da", "true");
+        mdnsd_txt_add(&raop.txt, "et", "0,3,5");
+        mdnsd_txt_add(&raop.txt, "vv", "2");
+        mdnsd_txt_add(&raop.txt, "ft", "0x5A7FFEE6,0x0");
+        mdnsd_txt_add(&raop.txt, "am", "AppleTV3,2");
+        mdnsd_txt_add(&raop.txt, "md", "0,1,2");
+        mdnsd_txt_add(&raop.txt, "rhd", "5.6.0.0");
+        mdnsd_txt_add(&raop.txt, "pw", "false");
+        mdnsd_txt_add(&raop.txt, "sr", "44100");
+        mdnsd_txt_add(&raop.txt, "ss", "16");
+        mdnsd_txt_add(&raop.txt, "sv", "false");
+        mdnsd_txt_add(&raop.txt, "tp", "UDP");
+        mdnsd_txt_add(&raop.txt, "txtvers", "1");
+        mdnsd_txt_add(&raop.txt, "sf", "0x4");
+        mdnsd_txt_add(&raop.txt, "vs", "220.68");
+        mdnsd_txt_add(&raop.txt, "vn", "65537");
+        mdnsd_txt_add(&raop.txt, "pk", pkHex);
 
-    mdnsd_service_t raop;
-    memset(&raop, 0, sizeof(raop));
-    snprintf(raop.type, sizeof(raop.type), "_raop._tcp.local");
-    snprintf(raop.name, sizeof(raop.name), "%s@%s._raop._tcp.local", hwHex, name);
-    raop.port = (unsigned short)raopPort;
-    raop.registered = 1;
-    mdnsd_txt_add(&raop.txt, "ch", "2");
-    mdnsd_txt_add(&raop.txt, "cn", "0,1,2,3");
-    mdnsd_txt_add(&raop.txt, "da", "true");
-    mdnsd_txt_add(&raop.txt, "et", "0,3,5");
-    mdnsd_txt_add(&raop.txt, "vv", "2");
-    mdnsd_txt_add(&raop.txt, "ft", "0x5A7FFEE6,0x0");
-    mdnsd_txt_add(&raop.txt, "am", "AppleTV3,2");
-    mdnsd_txt_add(&raop.txt, "md", "0,1,2");
-    mdnsd_txt_add(&raop.txt, "rhd", "5.6.0.0");
-    mdnsd_txt_add(&raop.txt, "pw", "false");
-    mdnsd_txt_add(&raop.txt, "sr", "44100");
-    mdnsd_txt_add(&raop.txt, "ss", "16");
-    mdnsd_txt_add(&raop.txt, "sv", "false");
-    mdnsd_txt_add(&raop.txt, "tp", "UDP");
-    mdnsd_txt_add(&raop.txt, "txtvers", "1");
-    mdnsd_txt_add(&raop.txt, "sf", "0x4");
-    mdnsd_txt_add(&raop.txt, "vs", "220.68");
-    mdnsd_txt_add(&raop.txt, "vn", "65537");
-    mdnsd_txt_add(&raop.txt, "pk", pkHex);
-
-    mdnsd_set_services(g_mdnsd, &airplay, &raop);
-    int ret = mdnsd_start(g_mdnsd);
-    if (ret == 0) {
-        mdnsd_announce(g_mdnsd, MDNSD_TTL_SERVICE);
-    } else {
-        mdnsd_destroy(g_mdnsd);
-        g_mdnsd = NULL;
+        mdnsd_set_services(inst, &airplay, &raop);
+        ret = mdnsd_start(inst);
+        if (ret == 0) {
+            g_mdnsd = inst;
+            mdnsd_announce(inst, MDNSD_TTL_SERVICE);
+        } else {
+            mdnsd_destroy(inst);
+        }
     }
+    pthread_mutex_unlock(&g_mdnsd_lock);
 
     (*env)->ReleaseStringUTFChars(env, nameStr, name);
     (*env)->ReleaseStringUTFChars(env, hwHexStr, hwHex);
@@ -110,19 +126,25 @@ JNIEXPORT void JNICALL
 Java_io_kafetv_AirPlayCrypto_mdnsAnnounce(JNIEnv *env, jclass cls) {
     (void)env;
     (void)cls;
+    pthread_mutex_lock(&g_mdnsd_lock);
     if (g_mdnsd) {
         mdnsd_announce(g_mdnsd, MDNSD_TTL_SERVICE);
     }
+    pthread_mutex_unlock(&g_mdnsd_lock);
 }
 
 JNIEXPORT void JNICALL
 Java_io_kafetv_AirPlayCrypto_mdnsStop(JNIEnv *env, jclass cls) {
     (void)env;
     (void)cls;
-    if (g_mdnsd) {
-        mdnsd_destroy(g_mdnsd);
-        g_mdnsd = NULL;
+    pthread_mutex_lock(&g_mdnsd_lock);
+    mdnsd_t *old = g_mdnsd;
+    g_mdnsd = NULL;
+    if (old) {
+        mdnsd_announce(old, 0);
+        mdnsd_destroy(old);
     }
+    pthread_mutex_unlock(&g_mdnsd_lock);
 }
 
 JNIEXPORT jbyteArray JNICALL
@@ -178,18 +200,24 @@ Java_io_kafetv_AirPlayCrypto_fpDecrypt(JNIEnv *env, jclass cls, jbyteArray msg3A
 JNIEXPORT void JNICALL
 Java_io_kafetv_AirPlayCrypto_ed25519Keypair(JNIEnv *env, jclass cls, jbyteArray seedArr, jbyteArray pubArr, jbyteArray privArr) {
     (void)cls;
+    if (!seedArr || !pubArr || !privArr) return;
+    if ((*env)->GetArrayLength(env, seedArr) < 32 || (*env)->GetArrayLength(env, pubArr) < 32
+            || (*env)->GetArrayLength(env, privArr) < 64) return;
     uint8_t seed[32], pub[32], priv[64];
     (*env)->GetByteArrayRegion(env, seedArr, 0, 32, (jbyte *)seed);
     ed25519_create_keypair(pub, priv, seed);
     (*env)->SetByteArrayRegion(env, pubArr, 0, 32, (const jbyte *)pub);
-    (*env)->SetByteArrayRegion(env, privArr, 0, 64, (jbyte *)priv);
+    (*env)->SetByteArrayRegion(env, privArr, 0, 64, (const jbyte *)priv);
 }
 
 JNIEXPORT jbyteArray JNICALL
 Java_io_kafetv_AirPlayCrypto_ed25519Sign(JNIEnv *env, jclass cls, jbyteArray msgArr, jbyteArray pubArr, jbyteArray privArr) {
     (void)cls;
+    if (!msgArr || !pubArr || !privArr) return NULL;
+    if ((*env)->GetArrayLength(env, pubArr) < 32 || (*env)->GetArrayLength(env, privArr) < 64) return NULL;
     jsize msgLen = (*env)->GetArrayLength(env, msgArr);
     jbyte *msg = (*env)->GetByteArrayElements(env, msgArr, NULL);
+    if (!msg) return NULL;
     uint8_t pub[32], priv[64], sig[64];
     (*env)->GetByteArrayRegion(env, pubArr, 0, 32, (jbyte *)pub);
     (*env)->GetByteArrayRegion(env, privArr, 0, 64, (jbyte *)priv);
@@ -207,8 +235,11 @@ Java_io_kafetv_AirPlayCrypto_ed25519Sign(JNIEnv *env, jclass cls, jbyteArray msg
 JNIEXPORT jboolean JNICALL
 Java_io_kafetv_AirPlayCrypto_ed25519Verify(JNIEnv *env, jclass cls, jbyteArray sigArr, jbyteArray msgArr, jbyteArray pubArr) {
     (void)cls;
+    if (!sigArr || !msgArr || !pubArr) return JNI_FALSE;
+    if ((*env)->GetArrayLength(env, sigArr) < 64 || (*env)->GetArrayLength(env, pubArr) < 32) return JNI_FALSE;
     jsize msgLen = (*env)->GetArrayLength(env, msgArr);
     jbyte *msg = (*env)->GetByteArrayElements(env, msgArr, NULL);
+    if (!msg) return JNI_FALSE;
     uint8_t sig[64], pub[32];
     (*env)->GetByteArrayRegion(env, sigArr, 0, 64, (jbyte *)sig);
     (*env)->GetByteArrayRegion(env, pubArr, 0, 32, (jbyte *)pub);
@@ -221,6 +252,8 @@ Java_io_kafetv_AirPlayCrypto_ed25519Verify(JNIEnv *env, jclass cls, jbyteArray s
 JNIEXPORT jbyteArray JNICALL
 Java_io_kafetv_AirPlayCrypto_x25519(JNIEnv *env, jclass cls, jbyteArray secretArr, jbyteArray baseArr) {
     (void)cls;
+    if (!secretArr || (*env)->GetArrayLength(env, secretArr) < 32) return NULL;
+    if (baseArr && (*env)->GetArrayLength(env, baseArr) < 32) return NULL;
     uint8_t secret[32], base[32], outBuf[32];
     (*env)->GetByteArrayRegion(env, secretArr, 0, 32, (jbyte *)secret);
     if (baseArr) {

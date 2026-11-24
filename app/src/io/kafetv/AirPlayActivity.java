@@ -36,6 +36,7 @@ public final class AirPlayActivity extends Activity implements SurfaceHolder.Cal
     private Surface surface;
     private MediaCodec decoder;
     private final Object codecLock = new Object();
+    private final MediaCodec.BufferInfo bufferInfo = new MediaCodec.BufferInfo();
     private int videoW = 1920;
     private int videoH = 1080;
 
@@ -231,9 +232,8 @@ public final class AirPlayActivity extends Activity implements SurfaceHolder.Cal
                     decoder.queueInputBuffer(inIdx, 0, len, ptsUs, flags);
                 }
             }
-            MediaCodec.BufferInfo info = new MediaCodec.BufferInfo();
             int outIdx;
-            while ((outIdx = decoder.dequeueOutputBuffer(info, 0)) >= 0) {
+            while ((outIdx = decoder.dequeueOutputBuffer(bufferInfo, 0)) >= 0) {
                 decoder.releaseOutputBuffer(outIdx, true);
             }
             return true;

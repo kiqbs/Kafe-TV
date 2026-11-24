@@ -937,15 +937,18 @@ static THREAD_RETVAL mdns_thread(void *arg)
         }
 
         FD_ZERO(&rfds);
-        if (fd4 != -1) {
+        if (fd4 >= 0 && fd4 < FD_SETSIZE) {
             FD_SET(fd4, &rfds);
             max_fd = fd4;
         }
-        if (fd6 != -1) {
+        if (fd6 >= 0 && fd6 < FD_SETSIZE) {
             FD_SET(fd6, &rfds);
             if (fd6 > max_fd) {
                 max_fd = fd6;
             }
+        }
+        if (max_fd < 0) {
+            break;
         }
         tv.tv_sec = 0;
         tv.tv_usec = 250000;
@@ -1142,17 +1145,5 @@ void mdnsd_announce(mdnsd_t *mdnsd, uint32_t ttl)
 
     MUTEX_LOCK(mdnsd->mutex);
     mdns_announce_locked(mdnsd, ttl);
-    MUTEX_UNLOCK(mdnsd->mutex);
-}
-
-void mdnsd_goodbye(mdnsd_t *mdnsd, const mdnsd_service_t *service)
-{
-    if (!mdnsd || !service) {
-        return;
-    }
-
-    MUTEX_LOCK(mdnsd->mutex);
-    mdns_send_service_locked(mdnsd, service, 0, 0, MDNS_FAMILY_IPV4, NULL);
-    mdns_send_service_locked(mdnsd, service, 0, 0, MDNS_FAMILY_IPV6, NULL);
     MUTEX_UNLOCK(mdnsd->mutex);
 }
