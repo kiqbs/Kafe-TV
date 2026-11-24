@@ -168,10 +168,6 @@ final class Notifications {
 
     /** Relative time label for a notification timestamp. */
     static String ago(long at) {
-        long minutes = Math.max(0, (System.currentTimeMillis() - at) / 60_000);
-        if (minutes < 1) return Ui.tr("now");
-        if (minutes < 60) return Ui.trf("{n} min ago", "n", minutes);
-        if (minutes < 48 * 60) return Ui.trf("{n} h ago", "n", minutes / 60);
-        return Ui.plural("plural|one:{n} day ago|other:{n} days ago", minutes / 1440);
+        return Ui.ago(at);
     }
 }

@@ -11,36 +11,20 @@ import android.graphics.RuntimeShader;
 import android.graphics.Shader;
 
 /**
- * Background (aurora) and glass, using the shaders in Shaders. The aurora is drawn into a ¼-scale layer, scaled up,
- * and only redrawn when it moves (advance, up to ~30 times per second); in the frames between steps the GPU just
- * reuses the layer. The glass reads the frosted aurora computed in Frost or, with a recommendation's image as the
- * background, its blurred version (setFrost).
- * If AGSL fails (it shouldn't on Android 13+), it falls back to a gradient and plain translucent glass: the home screen
- * is never left blank.
- * Without AGSL (Android 8 to 12) the glass over a photo is still glass: the photo's blurred copy (the same `int[]` the
- * shaders would read, box-averaged into a small bitmap that bilinear filtering spreads into a blur) is drawn through
- * the rounded shape, mapped to the screen so it shows what is really behind it, then the tint, the rim and a sheen
- * along the top. The small bitmaps and their pixel buffers are made once and reused; nothing is allocated per frame.
+ * Frosted glass and Liquid Glass, using the AGSL shaders in Shaders on Android 13+ and reusable small soft-bitmap /
+ * flat-tint fallbacks on Android 8 to 12. The small bitmaps and their pixel buffers are made once and reused; nothing
+ * is allocated per frame.
  */
 final class Scene {
-    final Shaders.Palette palette = new Shaders.Palette();
-    private RuntimeShader aurora, glass, liquid;
-    private final Frost frost = new Frost();
-    private final Paint auroraPaint = new Paint();
+    private RuntimeShader glass, liquid;
     private final Paint glassPaint = new Paint();
     private final Paint liquidPaint = new Paint();
     private final Paint flatFill = new Paint(Paint.ANTI_ALIAS_FLAG);
     private final Paint flatRim = new Paint(Paint.ANTI_ALIAS_FLAG);
-    private final Paint fallback = new Paint();
-    private final Recording auroraNode = Recording.create("aurora");
-    // The layer is drawn at a quarter size and scaled up: filtered, its soft shapes stay soft instead of stepping.
-    private final Paint layerPaint = new Paint(Paint.FILTER_BITMAP_FLAG);
-    private int w = 1, h = 1, lw = 1, lh = 1;
-    private float speed = 1, baseDim, dim, time;
-    private boolean auroraDirty = true, imageFrost, imageGlass;
+    private int w = 1, h = 1;
+    private boolean imageFrost, imageGlass;
     private Bitmap frostImage, glassA, glassB;
-    private BitmapShader glassShaderA;
-    private final boolean withGlass;
+    private BitmapShader fallbackShader, glassShaderA;
 
     // --- Without AGSL: the glass drawn with bitmaps
     /** The photo's glass copy (480×270) box-averaged 8×, and its frost copy (192×108) 4×: 60×33 and 48×27. */
@@ -50,31 +34,29 @@ final class Scene {
     private final Paint sheenPaint = new Paint(Paint.ANTI_ALIAS_FLAG);
     private final Matrix softMatrix = new Matrix();
     private final RectF sheenRect = new RectF();
-    private int[] softPxA, softPxB, softPxFrost;         // reused pixel buffers
-    private Bitmap softA, softB, softFrost;               // reused small bitmaps
-    private BitmapShader softShaderA, softShaderB, softShaderFrost;   // remade after each setPixels (a shader keeps the pixels as they were)
+    private int[] softPxA, softPxB, softPxFrost;
+    private Bitmap softA, softB, softFrost;
+    private BitmapShader softShaderA, softShaderB, softShaderFrost;
     private float glassMix, offX, offY;
 
     Scene() {
-        this(true);
-    }
-
-    Scene(boolean withGlass) {
-        this.withGlass = withGlass;
         try {
-            aurora = new RuntimeShader(Shaders.AURORA);
             glass = new RuntimeShader(Shaders.GLASS);
             liquid = new RuntimeShader(Shaders.LIQUID);
-            auroraPaint.setShader(aurora);
             glassPaint.setShader(glass);
             liquidPaint.setShader(liquid);
+            Bitmap one = Bitmap.createBitmap(new int[] {0xFFEBEBF0}, 1, 1, Bitmap.Config.ARGB_8888);
+            fallbackShader = Frost.filter(new BitmapShader(one, Shader.TileMode.CLAMP, Shader.TileMode.CLAMP),
+                    BitmapShader.FILTER_MODE_LINEAR);
+            glass.setInputShader("frost", fallbackShader);
+            liquid.setInputShader("imageA", fallbackShader);
+            liquid.setInputShader("imageB", fallbackShader);
+            liquid.setFloatUniform("mixB", 0);
         } catch (RuntimeException | LinkageError e) {   // Android 8 to 12: no AGSL, flat look instead
-            AppLog.w("shader unavailable, using gradient: " + e.getMessage());
-            aurora = null;
+            AppLog.w("shader unavailable, using flat glass: " + e.getMessage());
             glass = null;
             liquid = null;
         }
-        auroraNode.setUseCompositingLayer(true, layerPaint);
         flatRim.setStyle(Paint.Style.STROKE);
         flatRim.setColor(0x33FFFFFF);
         flatRim.setStrokeWidth(1.5f);
@@ -87,62 +69,14 @@ final class Scene {
     void setSize(int width, int height) {
         w = Math.max(1, width);
         h = Math.max(1, height);
-        lw = Math.max(1, Math.round(w / 4f));
-        lh = Math.max(1, Math.round(h / 4f));
-        auroraNode.setPosition(0, 0, lw, lh);
         if (glass == null) {
-            // The sheen fades over a fixed height from each glass's top edge, drawn with a translate: a local matrix
-            // per glass would rebuild the native gradient on every draw on Android 8 to 12.
             sheenPaint.setShader(new android.graphics.LinearGradient(0, 0, 0, Math.max(1, h * 0.1f),
                     new int[] {0x66FFFFFF, 0x1AFFFFFF, 0x05FFFFFF}, new float[] {0, 0.45f, 1}, Shader.TileMode.CLAMP));
-        }
-        if (aurora != null) {
-            aurora.setFloatUniform("res", w, h);
-            aurora.setFloatUniform("layer", lw, lh);
+        } else {
             setFrostScale();
-            if (imageGlass) liquid.setFloatUniform("imageScale", (float) Backdrop.GW / w, (float) Backdrop.GH / h);
+            liquid.setFloatUniform("imageScale", imageGlass ? (float) Backdrop.GW / w : 1f / w,
+                    imageGlass ? (float) Backdrop.GH / h : 1f / h);
         }
-        push();
-    }
-
-    /** speed: 1 on the home screen, less on the screensaver; dim: how much to darken (0 to 1). */
-    void setMotion(float speed, float dim) {
-        this.speed = speed;
-        baseDim = dim;
-        push();
-    }
-
-    /** Call after changing `palette`. Bright palettes are dimmed a little so white text stays readable. */
-    void applyPalette() {
-        push();
-        if (aurora == null) fallback.setShader(Ui.gradient(h, palette.color(1), palette.color(0)));
-    }
-
-    private void push() {
-        dim = Math.min(0.6f, baseDim + Math.max(0, Math.min(0.22f, (palette.brightest() - 0.45f) * 0.5f)));
-        if (aurora == null) return;
-        aurora.setFloatUniform("speed", speed);
-        aurora.setFloatUniform("dim", dim);
-        palette.apply(aurora);
-        advance(time);
-    }
-
-    /** Moves the aurora to `seconds`: redraws the layer on the next draw, recomputes the glass's frosted aurora now. */
-    void advance(float seconds) {
-        time = seconds;
-        if (aurora == null) return;
-        aurora.setFloatUniform("t", seconds);
-        if (withGlass && (!imageFrost || !imageGlass)) {
-            BitmapShader s = frost.render(seconds, speed, dim, palette.c, (float) w / h);
-            if (!imageFrost) glass.setInputShader("frost", s);
-            if (!imageGlass) {
-                liquid.setInputShader("imageA", s);
-                liquid.setInputShader("imageB", s);
-                liquid.setFloatUniform("mixB", 0);
-                liquid.setFloatUniform("imageScale", (float) Frost.W / w, (float) Frost.H / h);
-            }
-        }
-        auroraDirty = true;
     }
 
     /** The liquid glass now shows this photo (Backdrop.GW × GH, slightly blurred). */
@@ -154,7 +88,7 @@ final class Scene {
     void setGlassImages(int[] from, int[] to) {
         imageGlass = true;
         glassMix = 0;
-        if (liquid == null) {           // no AGSL (Android 8 to 12): the bitmaps path reads small soft copies instead
+        if (liquid == null) {
             if (softPxA == null) softPxA = new int[SW * SH];
             if (softA == null) softA = Bitmap.createBitmap(SW, SH, Bitmap.Config.ARGB_8888);
             softShaderA = soften(from, Backdrop.GW, SOFT, SW, SH, softPxA, softA);
@@ -181,11 +115,16 @@ final class Scene {
         if (liquid != null) liquid.setFloatUniform("mixB", glassMix);
     }
 
-    /** The liquid glass goes back to the frosted aurora. */
+    /** The liquid glass drops its photo copy (flat fallback on Android 8 to 12). */
     void clearGlass() {
         if (!imageGlass) return;
         imageGlass = false;
-        advance(time);
+        if (liquid != null) {
+            liquid.setInputShader("imageA", fallbackShader);
+            liquid.setInputShader("imageB", fallbackShader);
+            liquid.setFloatUniform("mixB", 0);
+            liquid.setFloatUniform("imageScale", 1f / w, 1f / h);
+        }
     }
 
     private static Bitmap fill(Bitmap b, int[] pixels) {
@@ -195,17 +134,9 @@ final class Scene {
     }
 
     private static BitmapShader linear(Bitmap b) {
-        BitmapShader s = new BitmapShader(b, Shader.TileMode.CLAMP, Shader.TileMode.CLAMP);
-        s.setFilterMode(BitmapShader.FILTER_MODE_LINEAR);
-        return s;
+        return Frost.filter(new BitmapShader(b, Shader.TileMode.CLAMP, Shader.TileMode.CLAMP), BitmapShader.FILTER_MODE_LINEAR);
     }
 
-    /**
-     * Box-averages `src` (stride `srcW`) by `f` on each side into `px` (`w` × `h`) and `into`, and returns a shader
-     * over it (made again each time: a BitmapShader keeps the pixels as they were when it was created). Scaled up on
-     * screen with bilinear filtering, the small copy reads as a wide blur. ~20k to 130k pixel reads: well under a
-     * millisecond, so it can run on every step of a photo fade.
-     */
     private static BitmapShader soften(int[] src, int srcW, int f, int w, int h, int[] px, Bitmap into) {
         int n = f * f;
         for (int y = 0; y < h; y++) {
@@ -237,7 +168,6 @@ final class Scene {
         if (alpha <= 0.004f) return;
         if (liquid == null) {
             if (imageGlass && softShaderA != null) {
-                // Mapped by what the copy covers: 270 / 8 = 33.75 rows, of which the bitmap holds 33.
                 bitmapGlass(c, r, radius, softShaderA, Backdrop.GW / (float) SOFT, Backdrop.GH / (float) SOFT, softShaderB,
                         glassMix, tint, Math.max(0.5f, tintAlpha), lift, 1, specular, alpha);
             } else {
@@ -261,7 +191,7 @@ final class Scene {
     /** The glass now reads the blurred background image (Backdrop.FW × FH, ARGB). */
     void setFrost(int[] pixels) {
         imageFrost = true;
-        if (glass == null) {            // as above: a small soft copy for the bitmaps path (also mid-fade, every step)
+        if (glass == null) {
             if (softPxFrost == null) softPxFrost = new int[SFW * SFH];
             if (softFrost == null) softFrost = Bitmap.createBitmap(SFW, SFH, Bitmap.Config.ARGB_8888);
             softShaderFrost = soften(pixels, Backdrop.FW, SOFT_FROST, SFW, SFH, softPxFrost, softFrost);
@@ -269,28 +199,23 @@ final class Scene {
         }
         if (frostImage == null) frostImage = Bitmap.createBitmap(Backdrop.FW, Backdrop.FH, Bitmap.Config.ARGB_8888);
         frostImage.setPixels(pixels, 0, Backdrop.FW, 0, 0, Backdrop.FW, Backdrop.FH);
-        BitmapShader s = new BitmapShader(frostImage, Shader.TileMode.CLAMP, Shader.TileMode.CLAMP);
-        s.setFilterMode(BitmapShader.FILTER_MODE_LINEAR);
-        glass.setInputShader("frost", s);
+        glass.setInputShader("frost", linear(frostImage));
         setFrostScale();
     }
 
-    /** Back to the frosted aurora. */
+    /** Drops the frosted image copy. */
     void clearFrost() {
         if (!imageFrost) return;
         imageFrost = false;
-        setFrostScale();
-        advance(time);
+        if (glass != null) {
+            glass.setInputShader("frost", fallbackShader);
+            setFrostScale();
+        }
     }
 
     /** True where the glass is drawn by shaders (Android 13+); without them a plain color needs no image pass. */
     boolean shaded() {
         return glass != null;
-    }
-
-    /** The current blurred image (so the bottom drawer can blur the background), or null with the aurora. */
-    Bitmap frostImage() {
-        return imageFrost ? frostImage : null;
     }
 
     /** Offset (px) of the layer that will draw glass, if it was moved on screen without being redrawn. */
@@ -304,28 +229,7 @@ final class Scene {
     private void setFrostScale() {
         if (glass == null) return;
         if (imageFrost) glass.setFloatUniform("frostScale", (float) Backdrop.FW / w, (float) Backdrop.FH / h);
-        else glass.setFloatUniform("frostScale", (float) Frost.W / w, (float) Frost.H / h);
-    }
-
-    void drawBackground(Canvas c) {
-        if (aurora == null) {
-            if (fallback.getShader() == null) applyPalette();
-            c.drawRect(0, 0, w, h, fallback);
-            return;
-        }
-        if (auroraDirty) {
-            Canvas rc = auroraNode.beginRecording(lw, lh);
-            try {
-                rc.drawPaint(auroraPaint);
-            } finally {
-                auroraNode.endRecording();
-            }
-            auroraDirty = false;
-        }
-        c.save();
-        c.scale((float) w / lw, (float) h / lh);
-        auroraNode.draw(c);
-        c.restore();
+        else glass.setFloatUniform("frostScale", 1f / w, 1f / h);
     }
 
     /**
@@ -333,7 +237,7 @@ final class Scene {
      * body = 1: full glass; body = 0: just the light rim, on top of something already drawn.
      */
     void glass(Canvas c, RectF r, float radius, int tint, float tintAlpha, int glow, float glowAlpha, float lift, float body) {
-        glass(c, r, radius, tint, tintAlpha, glow, glowAlpha, lift, body, 1);
+        glass(c, r, radius, tint, Math.max(0, tintAlpha), glow, glowAlpha, lift, body, 1);
     }
 
     /** Same, with an opacity (0 to 1) for the whole glass. */
@@ -368,21 +272,13 @@ final class Scene {
         glassPaint.setAlpha(255);
     }
 
-    /**
-     * The glass without shaders: the soft copy `a` (`aw` × `ah`; blended with `b` by `mix` during a photo change)
-     * stretched to the screen and drawn through the rounded rectangle, minus the layer's offset, so the glass shows
-     * what is really behind it; then the same tint as the flat fill, a faint lift, the rim and a sheen on the top
-     * edge. The paints and matrices are reused: nothing is allocated here.
-     */
     private void bitmapGlass(Canvas c, RectF r, float radius, BitmapShader a, float aw, float ah, BitmapShader b, float mix,
                              int tint, float tintAlpha, float lift, float body, float specular, float alpha) {
         radius = Math.min(radius, Math.min(r.width(), r.height()) / 2);
         if (body > 0) {
             drawThrough(c, r, radius, a, aw, ah, alpha * body);
             if (b != null && mix > 0.004f) drawThrough(c, r, radius, b, aw, ah, alpha * body * mix);
-            // The tint and the lift in one pass (fill rate is what this GPU runs out of): the lift pulls the tint a
-            // little toward white instead of a second full-area fill.
-            int tinted = lift > 0.001f ? blend(tint | 0xFF000000, 0xFFFFFFFF, Math.min(0.25f, lift * 2)) : tint | 0xFF000000;
+            int tinted = lift > 0.001f ? Ui.blend(tint | 0xFF000000, 0xFFFFFFFF, Math.min(0.25f, lift * 2)) : tint | 0xFF000000;
             flatFill.setColor(Ui.alpha(tinted, tintAlpha * alpha * body));
             c.drawRoundRect(r, radius, radius, flatFill);
         }
@@ -399,14 +295,6 @@ final class Scene {
         }
     }
 
-    private static int blend(int a, int b, float t) {
-        int r = Math.round(Color.red(a) + (Color.red(b) - Color.red(a)) * t);
-        int g = Math.round(Color.green(a) + (Color.green(b) - Color.green(a)) * t);
-        int bl = Math.round(Color.blue(a) + (Color.blue(b) - Color.blue(a)) * t);
-        return 0xFF000000 | (r << 16) | (g << 8) | bl;
-    }
-
-    /** `shader` (covering `bw` × `bh` of its bitmap's scale) stretched over the screen, inside the rounded rectangle. */
     private void drawThrough(Canvas c, RectF r, float radius, BitmapShader shader, float bw, float bh, float alpha) {
         softMatrix.setScale(w / bw, h / bh);
         softMatrix.postTranslate(-offX, -offY);

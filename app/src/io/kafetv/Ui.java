@@ -5,6 +5,7 @@ import android.content.res.AssetManager;
 import android.graphics.Bitmap;
 import android.graphics.BitmapShader;
 import android.graphics.Canvas;
+import android.graphics.Color;
 import android.graphics.Paint;
 import android.graphics.Rect;
 import android.graphics.RectF;
@@ -16,15 +17,17 @@ import android.os.Build;
 import org.json.JSONObject;
 
 import java.io.BufferedReader;
+import java.io.ByteArrayOutputStream;
+import java.io.File;
+import java.io.FileOutputStream;
 import java.io.FileReader;
 import java.io.IOException;
-import java.io.ByteArrayOutputStream;
 import java.io.InputStream;
 import java.nio.charset.StandardCharsets;
 import java.text.SimpleDateFormat;
-import java.util.Date;
 import java.util.ArrayList;
 import java.util.Collections;
+import java.util.Date;
 import java.util.HashMap;
 import java.util.List;
 import java.util.Locale;
@@ -33,25 +36,25 @@ import java.util.concurrent.ConcurrentHashMap;
 import java.util.function.Supplier;
 
 /**
- * Fonts and text for the home screen, the screensaver and the settings. Font: Inter (variable, assets/fonts, SIL OFL),
- * with the "display" optical size for large text and the "text" size for small text; without it, the system font at a
- * similar weight.
+ * Fonts, translations and shared UI/IO helpers for the home screen, the screensaver and the settings. Font: Inter
+ * (variable, assets/fonts, SIL OFL), with the "display" optical size for large text and the "text" size for small text;
+ * without it, the system font at a similar weight.
  */
 final class Ui {
     private Ui() {}
 
+    /** Under 3 GB of RAM, read once from /proc: available before Ui.init runs. */
+    static final boolean SMALL_MEMORY = smallMemory();
+
     /**
      * Android 8 to 11, and Android 12 and 12L short on memory: their GPUs need the cheaper drawing paths (Shadows,
-     * rounded images) and can't afford the off-screen layers (a 2 GB TCL on Android 12 spent 156 MB of GPU memory on
-     * them, without the AGSL shaders that only arrive on 13). From 13 the layers also cache the shaders' glass, so
-     * they stay until a small-memory TV there is measured.
+     * rounded images) and can't afford the off-screen layers.
      */
-    static final boolean LEGACY = Build.VERSION.SDK_INT < 31 || (Build.VERSION.SDK_INT < 33 && smallMemory());
+    static final boolean LEGACY = Build.VERSION.SDK_INT < 31 || (Build.VERSION.SDK_INT < 33 && SMALL_MEMORY);
 
-    /** Under 3 GB of RAM, read from /proc: LEGACY is read before Ui.init, so there is no Context yet. */
     private static boolean smallMemory() {
         try (BufferedReader r = new BufferedReader(new FileReader("/proc/meminfo"))) {
-            String line = r.readLine();                         // "MemTotal:        1957140 kB"
+            String line = r.readLine();
             if (line != null && line.startsWith("MemTotal:")) {
                 return Long.parseLong(line.replaceAll("\\D+", "")) < 3L * 1024 * 1024;
             }
@@ -66,7 +69,7 @@ final class Ui {
     static volatile String language = "en";
     /** Bumped when the language changes: text cached by the screens is made again. */
     static volatile int generation;
-    static Typeface thin, light, displayMedium, displaySemibold, regular, medium, semibold;
+    static Typeface light, displayMedium, displaySemibold, regular, medium, semibold;
     private static boolean loaded;
     private static final Rect BOUNDS = new Rect();
     private static final RectF OVAL = new RectF();
@@ -75,18 +78,18 @@ final class Ui {
         if (loaded) return;
         loaded = true;
         AssetManager a = c.getAssets();
-        thin = font(a, 32, 200);
-        light = font(a, 32, 300);
-        displayMedium = font(a, 32, 500);
-        displaySemibold = font(a, 32, 600);
-        regular = font(a, 14, 400);
-        medium = font(a, 14, 500);
-        semibold = font(a, 14, 600);
+        boolean hasFont = has(a, FONT);
+        light = font(a, hasFont, 32, 300);
+        displayMedium = font(a, hasFont, 32, 500);
+        displaySemibold = font(a, hasFont, 32, 600);
+        regular = font(a, hasFont, 14, 400);
+        medium = font(a, hasFont, 14, 500);
+        semibold = font(a, hasFont, 14, 600);
     }
 
     /** Inter at an optical size (14 = text, 32 = display) and weight; the system font if the file is missing. */
-    private static Typeface font(AssetManager a, int opticalSize, int weight) {
-        if (has(a, FONT)) {
+    private static Typeface font(AssetManager a, boolean hasFont, int opticalSize, int weight) {
+        if (hasFont) {
             try {
                 Typeface t = new Typeface.Builder(a, FONT)
                         .setFontVariationSettings("'opsz' " + opticalSize + ", 'wght' " + weight).build();
@@ -94,7 +97,6 @@ final class Ui {
             } catch (RuntimeException ignored) {
             }
         }
-        // Typeface.create(family, weight, italic) is Android 9+; Android 8 only has regular and bold.
         if (Build.VERSION.SDK_INT >= 28) return Weighted.create(weight);
         return Typeface.create(Typeface.DEFAULT, weight >= 600 ? Typeface.BOLD : Typeface.NORMAL);
     }
@@ -110,19 +112,11 @@ final class Ui {
 
     // MARK: - Text in the viewer's language
 
-    /*
-     * Each language is a catalogue, assets/i18n/<lang>.json, keyed by the English text in the code: Ui.tr("Live TV").
-     * A key "context|Text" is "Text" where a language needs another word (falls back to the plain "Text", then to the
-     * English). Text built at runtime is a pattern with named placeholders: Ui.trf("{n} min ago", "n", 12).
-     * tools/translate.py keeps the catalogues in step with the code. The active catalogue is one HashMap, swapped
-     * whole when the language changes, so a lookup is a get() that allocates nothing.
-     */
     private static volatile Map<String, String> catalogue = Collections.emptyMap();
     private static volatile Locale locale = Locale.US;
     private static volatile PluralRules plurals = PluralRules.forLocale(Locale.US);
     private static volatile String[] languages;
     private static final Map<String, String> CONTEXT_FREE = new ConcurrentHashMap<>();
-    /** The usual country for each language's dates and numbers, when the TV itself is in another language. */
     private static final String[][] REGIONS = {
         {"pt", "BR"}, {"es", "ES"}, {"de", "DE"}, {"fr", "FR"}, {"it", "IT"}, {"nl", "NL"}, {"pl", "PL"}, {"sv", "SE"},
         {"da", "DK"}, {"nb", "NO"}, {"fi", "FI"}, {"cs", "CZ"}, {"ro", "RO"}, {"tr", "TR"}, {"ru", "RU"}, {"uk", "UA"},
@@ -171,10 +165,7 @@ final class Ui {
     }
 
     /**
-     * A count with its word in the right plural form: plural("plural|one:{n} season|other:{n} seasons", 3). Each
-     * catalogue gives one form per plural category its language uses (Unicode CLDR: zero, one, two, few, many, other),
-     * so Russian has "one:{n} сезон|few:{n} сезона|many:{n} сезонов" and Japanese just "other:{n}シーズン". The
-     * category for n comes from ICU's rules for the current locale; a missing one falls back to "other", then to the last.
+     * A count with its word in the right plural form: plural("plural|one:{n} season|other:{n} seasons", 3).
      */
     static String plural(String key, long n) {
         String forms = tr(key), category = plurals.select(n), chosen = null, other = null, last = forms;
@@ -222,7 +213,6 @@ final class Ui {
 
     /** The language's own name, capitalized: "Português", "Deutsch", "Français", "日本語". */
     static String languageName(String code) {
-        // Both Chinese catalogues are "中文" to Java: the script tells them apart.
         if (code.equalsIgnoreCase("zh-CN")) return "简体中文";
         if (code.equalsIgnoreCase("zh-TW")) return "繁體中文";
         Locale l = Locale.forLanguageTag(code);
@@ -256,7 +246,6 @@ final class Ui {
         generation++;
     }
 
-    /** The catalogue for a setting ("auto", "fr", "pt-BR"…), or for the TV's language with "auto"; else "en". */
     private static String resolve(String setting) {
         if (!setting.equals("auto")) {
             String code = match(setting.replace('_', '-'));
@@ -264,8 +253,6 @@ final class Ui {
         }
         Locale tv = Locale.getDefault();
         String lang = base(tv.getLanguage());
-        // Taiwan, Hong Kong and Macau write Traditional Chinese: never the Simplified catalogue there (unless the TV
-        // itself is set to Simplified, zh-Hans-HK).
         if (lang.equals("zh") && !"Hans".equals(tv.getScript()) && ("Hant".equals(tv.getScript()) || "TW".equals(tv.getCountry())
                 || "HK".equals(tv.getCountry()) || "MO".equals(tv.getCountry()))) {
             for (String code : languages()) if (code.equalsIgnoreCase("zh-TW")) return code;
@@ -287,7 +274,6 @@ final class Ui {
         return null;
     }
 
-    /** Java's old codes for Indonesian and Hebrew, and Norwegian, as the catalogues name them. */
     private static String base(String lang) {
         lang = lang.toLowerCase(Locale.ROOT);
         return lang.equals("in") ? "id" : lang.equals("iw") ? "he" : lang.equals("no") || lang.equals("nn") ? "nb" : lang;
@@ -298,7 +284,7 @@ final class Ui {
         if (lang.equals("pt")) return new Locale("pt", "BR");
         if (lang.indexOf('-') > 0) return Locale.forLanguageTag(lang);
         Locale tv = Locale.getDefault();
-        if (lang.equals(base(tv.getLanguage()))) return tv;   // the TV's own Spanish (es-MX, es-AR…), German (de-AT)…
+        if (lang.equals(base(tv.getLanguage()))) return tv;
         for (String[] r : REGIONS) if (r[0].equals(lang)) return new Locale(lang, r[1]);
         return new Locale(lang);
     }
@@ -307,11 +293,7 @@ final class Ui {
         Context c = Prefs.context();
         if (c == null) return null;
         try (InputStream in = c.getAssets().open("i18n/" + lang + ".json")) {
-            ByteArrayOutputStream out = new ByteArrayOutputStream();
-            byte[] buffer = new byte[8192];
-            int n;
-            while ((n = in.read(buffer)) > 0) out.write(buffer, 0, n);
-            JSONObject o = new JSONObject(out.toString(StandardCharsets.UTF_8.name()));
+            JSONObject o = new JSONObject(readUtf8(in));
             HashMap<String, String> map = new HashMap<>(o.length() * 2);
             for (java.util.Iterator<String> keys = o.keys(); keys.hasNext(); ) {
                 String key = keys.next();
@@ -340,7 +322,7 @@ final class Ui {
         return p;
     }
 
-    /** Fixed-width digits (the clock and the prices don't jitter when a digit changes). */
+    /** Fixed-width digits so clocks and numbers don't jitter when a digit changes. */
     static Paint numbers(Typeface face, float size, int color) {
         Paint p = text(face, size, color);
         p.setFontFeatureSettings("'tnum'");
@@ -378,14 +360,61 @@ final class Ui {
         return Math.max(0, Math.min(1, v));
     }
 
+    static float smoothstep(float e0, float e1, float x) {
+        float t = clamp((x - e0) / (e1 - e0));
+        return t * t * (3 - 2 * t);
+    }
+
+    static int blend(int a, int b, float t) {
+        int r = Math.round(Color.red(a) + (Color.red(b) - Color.red(a)) * t);
+        int g = Math.round(Color.green(a) + (Color.green(b) - Color.green(a)) * t);
+        int bl = Math.round(Color.blue(a) + (Color.blue(b) - Color.blue(a)) * t);
+        return 0xFF000000 | (r << 16) | (g << 8) | bl;
+    }
+
+    /** Relative time label ("now", "12 min ago", "3 h ago", "2 days ago"). */
+    static String ago(long at) {
+        long minutes = Math.max(0, (System.currentTimeMillis() - at) / 60_000);
+        if (minutes < 1) return tr("now");
+        if (minutes < 60) return trf("{n} min ago", "n", minutes);
+        if (minutes < 48 * 60) return trf("{n} h ago", "n", minutes / 60);
+        return plural("plural|one:{n} day ago|other:{n} days ago", minutes / 1440);
+    }
+
+    /** Reads an InputStream up to `maxBytes` (<= 0 for unlimited) into a byte[]. */
+    static byte[] readBytes(InputStream in, int maxBytes) throws IOException {
+        ByteArrayOutputStream out = new ByteArrayOutputStream();
+        byte[] buffer = new byte[8192];
+        int n;
+        while ((n = in.read(buffer)) > 0) {
+            out.write(buffer, 0, n);
+            if (maxBytes > 0 && out.size() > maxBytes) throw new IOException("stream too large");
+        }
+        return out.toByteArray();
+    }
+
+    static String readUtf8(InputStream in) throws IOException {
+        return new String(readBytes(in, 0), StandardCharsets.UTF_8);
+    }
+
+    /** Writes `target` atomically via a per-process `.tmp` sibling so readers never see a truncated file. */
+    static boolean writeAtomic(File target, byte[] data, boolean sync) {
+        File tmp = new File(target.getParentFile(), target.getName() + "." + android.os.Process.myPid() + ".tmp");
+        try (FileOutputStream out = new FileOutputStream(tmp)) {
+            out.write(data);
+            if (sync) out.getFD().sync();
+        } catch (IOException e) {
+            tmp.delete();
+            return false;
+        }
+        if (tmp.renameTo(target)) return true;
+        tmp.delete();
+        return false;
+    }
+
     /** Largest 2w×2h step `downscale` takes (about 10 MB). */
     private static final long SMOOTH_STEP_PIXELS = 2_600_000;
 
-    /**
-     * Filtered down to w × h without jagged edges: bilinear filtering reads only 2×2 pixels, so no step shrinks more
-     * than 2×. Halves while it can; when over 1.5× is left, goes up to 2w × 2h and halves exactly, else one last step.
-     * Never recycles src; may return it (when it already has the size).
-     */
     static Bitmap downscale(Bitmap src, int w, int h) {
         w = Math.max(1, w);
         h = Math.max(1, h);
@@ -428,13 +457,8 @@ final class Ui {
     }
 
     private static final Map<String, DatePattern> DATE_PATTERNS = new HashMap<>(), DATE_PATTERNS_24 = new HashMap<>();
-    /** English follows the TV's 12/24-hour setting (Settings → System → Date & time); other languages have their own. */
     private static final String[][] TWENTY_FOUR = {{"format|h:mm", "HH:mm"}, {"format|h:mm a", "HH:mm"}, {"format|h a", "HH:mm"}};
 
-    /**
-     * The catalogue's SimpleDateFormat pattern for a "format|..." key and its locale, checked once per language: a pattern
-     * SimpleDateFormat rejects falls back to the English one, so a bad catalogue can't crash the screens drawing the date.
-     */
     static synchronized DatePattern datePattern(String key) {
         boolean h24 = language.equals("en") && Prefs.clock24();
         Map<String, DatePattern> patterns = h24 ? DATE_PATTERNS_24 : DATE_PATTERNS;
@@ -470,22 +494,16 @@ final class Ui {
         }
     }
 
-    /** "21:47" (in 12-hour English, "9:47", like the iPhone in the US). */
     static String clock(long now) {
         return Ui.datePattern("format|h:mm").format(now);
     }
 
-    /** "5:21" (sunrise and sunset; in 12-hour English, "5:21 AM", in 24-hour English, "05:21"). */
     static String time(long at) {
         return once(Prefs.clock24() ? "time24" : "time", at, () -> Ui.datePattern("format|h:mm a").format(at));
     }
 
     private static final HashMap<String, String> FORMATTED = new HashMap<>();
 
-    /**
-     * A formatted value, made once per language: the bottom drawer is redrawn on every frame of its focus animation,
-     * and SimpleDateFormat and String.format there cost ~10 ms a frame on a Mi Box 3.
-     */
     static String once(String kind, double value, Supplier<String> format) {
         String key = kind + '|' + language + '|' + value;
         synchronized (FORMATTED) {
@@ -499,12 +517,10 @@ final class Ui {
         }
     }
 
-    /** "domingo, 18 de outubro" (lowercase, like the iPhone in Portuguese); "Sunday, October 18" in English; "Sonntag, 18. Oktober". */
     static String date(long now) {
         return Ui.datePattern("format|EEEE, MMMM d").format(now);
     }
 
-    /** Spinning arc (work in progress). */
     static void spinner(Canvas c, float cx, float cy, float r, float seconds, Paint stroke) {
         OVAL.set(cx - r, cy - r, cx + r, cy + r);
         c.drawArc(OVAL, (seconds * 360f) % 360f, 270f, false, stroke);
