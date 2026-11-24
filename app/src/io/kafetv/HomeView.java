@@ -95,7 +95,7 @@ final class HomeView extends ViewGroup implements Choreographer.FrameCallback, H
     private static final long TOAST_MS = 6000, FADE_MS = 800;
     /** Blur radii of the shadow and shadowDeep paints (Shadows needs them to draw the same blur on older TVs). */
     private static final float SHADOW_BLUR = 26, DEEP_BLUR = 30;
-    private static final int SKY = 0, HERO = 1, STATUS = 2, PLATTER = 3, TILES = 4, DRAWER = 5, SHEET = 6, TOAST = 7, MENU = 8;
+    private static final int SKY = 0, HERO = 1, STATUS = 2, PLATTER = 3, TILES = 4, DRAWER = 5, SHEET = 6, TOAST = 7, MENU = 8, NOTIF = 9;
     private static final int Z_STATUS = 0, Z_HERO = 1, Z_SHELF = 2, Z_DRAWER = 3;
     private static final ExecutorService LOADER = Executors.newSingleThreadExecutor();
     /** Dedicated thread for Continue Watching queries so they never wait behind HomeApps / PackageManager scans. */
@@ -135,7 +135,7 @@ final class HomeView extends ViewGroup implements Choreographer.FrameCallback, H
         @Override public void hold(int id) { if (sheetOpen) a11yHold(); else if (canReorder()) startReorder(); else showMenu(); }
     });
     private final RectF a11yRect = new RectF();
-    private final Layer sky, heroLayer, status, platter, tiles, drawerLayer, sheetLayer, toastLayer, menuLayer;
+    private final Layer sky, heroLayer, status, platter, tiles, drawerLayer, sheetLayer, toastLayer, menuLayer, notifLayer;
     private int zone = Z_SHELF;
 
     // Night look (like Apple's "Automatic" appearance): darker from sunset to sunrise, with a 2 s transition.
@@ -185,6 +185,22 @@ final class HomeView extends ViewGroup implements Choreographer.FrameCallback, H
     private String menuTitle = "", menuSub = "";
     private float menuOptionsTop;
     private Paint menuTitlePaint, menuSubPaint, menuOptionPaint;
+    // Notification center panel (docked on the right, drawn only while open).
+    private static final float NOTIF_W = 680, NOTIF_MARGIN = 48, NOTIF_PAD = 36, NOTIF_R = 32;
+    private static final float NOTIF_HEADER_H = 88, NOTIF_FOOTER_H = 48, NOTIF_ITEM_PAD = 20, NOTIF_ITEM_GAP = 14, NOTIF_ITEM_R = 20;
+    private final Spring notif = new Spring(0.26f, 0.86f, 0), notifScroll = new Spring(0.28f, 0.86f, 0);
+    private boolean notifOpen;
+    private int notifIndex;   // -1 = Clear all button, 0..notifEntries.size()-1 = notification cards
+    private int unreadNotifs;
+    private long notifOpenedReadAt;
+    private final RectF notifPanel = new RectF(), notifClearRect = new RectF(), notifClip = new RectF();
+    private final List<Notifications.Entry> notifEntries = new ArrayList<>();
+    private StaticLayout[] notifLayouts = new StaticLayout[0];
+    private String[] notifTimes = new String[0];
+    private float[] notifTops = new float[0], notifHeights = new float[0];
+    private float notifContentH;
+    private TextPaint notifTextPaint;
+    private Paint notifTimePaint, notifBtnPaint, notifHintPaint;
     private final RectF[] cardRects = new RectF[Recs.MAX_CARDS];
     private final List<HomeApps.Item> lightButtons = new ArrayList<>();
     private Paint lTitle, lHeaderClock, lTab, lTabOn, lCardTitle, lCardMeta, lQuote, lTip, lDate, lClock, lWeather, lWeatherTemp, lClockQuote;
@@ -375,6 +391,7 @@ final class HomeView extends ViewGroup implements Choreographer.FrameCallback, H
                 case DRAWER: drawDrawer(c); break;
                 case SHEET: drawSheet(c); break;
                 case MENU: drawMenu(c); break;
+                case NOTIF: drawNotif(c); break;
                 default: drawToast(c); break;
             }
             scene.setOffset(0, 0);
@@ -445,18 +462,21 @@ final class HomeView extends ViewGroup implements Choreographer.FrameCallback, H
         sheetLayer = new Layer(a, SHEET);
         toastLayer = new Layer(a, TOAST);
         menuLayer = new Layer(a, MENU);
+        notifLayer = new Layer(a, NOTIF);
         // Hardware layers on the GPU: only the one that changed is redrawn; moving, fading and scaling stay cheap.
         // Not on Android 8 to 11: on older GPUs (a Mi Box 3's Mali-450) redrawing and compositing a big layer on every
         // frame cost more than drawing straight to the screen (measured: focus on the picks 33 → 12 ms a frame, the
         // drawer 19 → 17 ms).
         for (View v : new View[] {heroLayer, status, platter, tiles, drawerLayer, sheetLayer}) v.setLayerType(Ui.LEGACY ? LAYER_TYPE_NONE : LAYER_TYPE_HARDWARE, null);
-        for (View v : new View[] {sky, heroLayer, status, platter, tiles, drawerLayer, sheetLayer, menuLayer, toastLayer}) {
+        for (View v : new View[] {sky, heroLayer, status, platter, tiles, drawerLayer, sheetLayer, menuLayer, notifLayer, toastLayer}) {
             v.setImportantForAccessibility(IMPORTANT_FOR_ACCESSIBILITY_NO);   // TalkBack reads the items (Spoken)
             addView(v);
         }
         setContentDescription("Kafe TV");
         drawerLayer.setVisibility(INVISIBLE);
         menuLayer.setVisibility(INVISIBLE);
+        notifLayer.setVisibility(INVISIBLE);
+        unreadNotifs = Notifications.unreadCount(ui);
         for (int i = 0; i < topFocus.length; i++) {
             topFocus[i] = new Spring(0.26f, 0.85f, 0);
             topRects[i] = new RectF();
@@ -546,6 +566,7 @@ final class HomeView extends ViewGroup implements Choreographer.FrameCallback, H
         handler.removeCallbacks(holdStart);
         okHeld = holdArmed = false;
         closeMenu(true);
+        closeNotif(true);
         Choreographer.getInstance().removeFrameCallback(this);
         handler.removeCallbacks(tick);
         handler.removeCallbacks(reloadSoon);
@@ -574,6 +595,7 @@ final class HomeView extends ViewGroup implements Choreographer.FrameCallback, H
         wake();
         cancelReorder(!animated);
         closeMenu(!animated);
+        closeNotif(!animated);
         zone = Z_SHELF;
         shelfIndex = 0;
         cardIndex = 0;
@@ -677,6 +699,7 @@ final class HomeView extends ViewGroup implements Choreographer.FrameCallback, H
         measure(drawerLayer, width, Math.round(600 * kk));
         measure(sheetLayer, width, height);
         measure(menuLayer, width, height);
+        measure(notifLayer, width, height);
         measure(toastLayer, width, Math.round(220 * kk));   // full width: a toast may sit right of a long title
         setMeasuredDimension(width, height);
     }
@@ -696,6 +719,7 @@ final class HomeView extends ViewGroup implements Choreographer.FrameCallback, H
         place(drawerLayer, 0, Math.round(470 * kk));
         sheetLayer.layout(0, 0, width, height);
         menuLayer.layout(0, 0, width, height);
+        notifLayer.layout(0, 0, width, height);
         sheetLayer.setPivotX(width / 2f);
         sheetLayer.setPivotY(height / 2f);
         place(toastLayer, 0, 0);
@@ -803,6 +827,12 @@ final class HomeView extends ViewGroup implements Choreographer.FrameCallback, H
         menuSubPaint = Ui.text(Ui.medium, 25 * k, L_DIM);
         menuOptionPaint = Ui.text(Ui.medium, 30 * k, L_INK);
         if (menuOpen) layoutMenu();
+        notifTextPaint = new TextPaint(Ui.text(Ui.medium, 25 * k, L_INK));
+        notifTimePaint = Ui.text(Ui.regular, 20 * k, L_DIM);
+        notifBtnPaint = Ui.text(Ui.semibold, 22 * k, L_INK);
+        notifBtnPaint.setTextAlign(Paint.Align.CENTER);
+        notifHintPaint = Ui.text(Ui.medium, 21 * k, L_DIM);
+        if (notifOpen) layoutNotif();
         shadow.setMaskFilter(new BlurMaskFilter(SHADOW_BLUR * k, BlurMaskFilter.Blur.NORMAL));
         shadowSoft.setMaskFilter(new BlurMaskFilter(12 * k, BlurMaskFilter.Blur.NORMAL));
         shadowDeep.setMaskFilter(new BlurMaskFilter(DEEP_BLUR * k, BlurMaskFilter.Blur.NORMAL));
@@ -841,6 +871,9 @@ final class HomeView extends ViewGroup implements Choreographer.FrameCallback, H
         boolean menuMoving = menu.step(dt) | menuPick.step(dt);
         if (menuMoving || nightMoving && menuOpen) menuLayer.invalidate();
         else if (!menuOpen && menuLayer.getVisibility() == VISIBLE) menuLayer.setVisibility(INVISIBLE);
+        boolean notifMoving = notif.step(dt) | notifScroll.step(dt);
+        if (notifMoving || nightMoving && notifOpen) notifLayer.invalidate();
+        else if (!notifOpen && notifLayer.getVisibility() == VISIBLE) notifLayer.setVisibility(INVISIBLE);
 
         if (drawerMoving || sheetMoving || motionDirty) updateMotion();
         // Opening and closing the drawer only moves the cached layers: redrawing the glass on every frame made the TV
@@ -865,7 +898,7 @@ final class HomeView extends ViewGroup implements Choreographer.FrameCallback, H
 
         // Busy: something is moving, or the sheet or the drawer is open.
         boolean busy = tilesMoving || statusMoving || heroMoving || drawerItemsMoving || gridMoving || drawerMoving
-                || menuMoving || sheetMoving || toastFading || heroFading || bgFading || nightMoving || sheetOpen
+                || menuMoving || notifMoving || sheetMoving || toastFading || heroFading || bgFading || nightMoving || sheetOpen
                 || sheet.value > 0.001f || drawerOpen || drawer.value > 0.001f || toast != null || !toasts.isEmpty();
         idle = !busy;
         if (busy) Choreographer.getInstance().postFrameCallback(this);
@@ -2144,9 +2177,30 @@ final class HomeView extends ViewGroup implements Choreographer.FrameCallback, H
     // MARK: - Toasts
 
     void showToast(String text) {
+        showToast(text, true);
+    }
+
+    private void showToast(String text, boolean record) {
+        if (record && Notifications.add(ui, text)) {
+            if (notifOpen) {
+                Notifications.markAllRead(ui);
+                rebuildNotifItems();
+            } else {
+                refreshUnread();
+            }
+        }
         toasts.add(text);
         announceForAccessibility(text);
         wake();
+    }
+
+    private void refreshUnread() {
+        int n = Notifications.unreadCount(ui);
+        if (n != unreadNotifs) {
+            unreadNotifs = n;
+            statusDirty = true;
+            status.invalidate();
+        }
     }
 
     /** Advances the toast queue; returns true while a toast fades in or out (animation). */
@@ -2203,21 +2257,19 @@ final class HomeView extends ViewGroup implements Choreographer.FrameCallback, H
     private void checkNotices() {
         final Context c = getContext().getApplicationContext();
         LOADER.execute(() -> {
-            JSONArray list = HomeMode.state(c).optJSONArray("notices");
-            if (list == null) return;
-            long seen = ui.getLong("seenNotice", 0), newest = seen;
-            long cutoff = System.currentTimeMillis() - 24 * 3600_000L;
-            final List<String> fresh = new ArrayList<>();
-            for (int i = list.length() - 1; i >= 0; i--) {   // the list comes newest first
-                JSONObject o = list.optJSONObject(i);
-                if (o == null) continue;
-                long at = o.optLong("at");
-                if (at <= seen || at < cutoff) continue;
-                fresh.add(o.optString("text"));
-                newest = Math.max(newest, at);
-            }
-            if (newest > seen) ui.edit().putLong("seenNotice", newest).apply();
-            if (!fresh.isEmpty()) handler.post(() -> { for (String t : fresh) showToast(t); });
+            final List<String> fresh = Notifications.syncNotices(c, ui);
+            final int unread = Notifications.unreadCount(ui);
+            handler.post(() -> {
+                if (notifOpen) {
+                    if (unread > 0) Notifications.markAllRead(ui);
+                    if (!fresh.isEmpty() || unread > 0) rebuildNotifItems();
+                } else if (unread != unreadNotifs) {
+                    unreadNotifs = unread;
+                    statusDirty = true;
+                    status.invalidate();
+                }
+                for (String t : fresh) showToast(t, false);
+            });
         });
     }
 
@@ -2292,6 +2344,7 @@ final class HomeView extends ViewGroup implements Choreographer.FrameCallback, H
     boolean onKey(KeyEvent e) {
         wake();
         if (menuOpen) return menuKey(e);
+        if (notifOpen) return notifKey(e);
         boolean down = e.getAction() == KeyEvent.ACTION_DOWN;
         if (reordering) return reorderKey(e, down);
         int code = e.getKeyCode();
@@ -2502,6 +2555,10 @@ final class HomeView extends ViewGroup implements Choreographer.FrameCallback, H
             pickMenu();
             return;
         }
+        if (notifOpen) {
+            pickNotif();
+            return;
+        }
         HomeApps.Item it;
         RectF r;
         if (!sheetOpen && zone == WIDGETS) return;   // a widget is only read
@@ -2548,6 +2605,10 @@ final class HomeView extends ViewGroup implements Choreographer.FrameCallback, H
         click.open();
         if (it.kind == HomeApps.ALL_APPS) {
             openSheet();
+            return;
+        }
+        if (it.kind == HomeApps.NOTIFICATIONS) {
+            openNotif();
             return;
         }
         if (it.kind == HomeApps.INPUTS) {
@@ -2663,7 +2724,7 @@ final class HomeView extends ViewGroup implements Choreographer.FrameCallback, H
         reorderAt = SystemClock.uptimeMillis();
         moveLift.target = 1;
         click.open();
-        showToast(Ui.tr("← → to move · OK to drop · Back to cancel"));
+        showToast(Ui.tr("← → to move · OK to drop · Back to cancel"), false);
         retarget(false);    // TalkBack reads "Moving <app>, position i of n"
     }
 
@@ -2818,7 +2879,7 @@ final class HomeView extends ViewGroup implements Choreographer.FrameCallback, H
     // MARK: - TalkBack: every reachable item as a virtual node (Spoken). Id = group * 1000 + index + 1.
 
     /** The drawer's weather (0) and quotes (1) cards: read by TalkBack, never focused by the remote. */
-    private static final int GRID = 9, WIDGETS = 8, MENU_ITEMS = 10;
+    private static final int GRID = 9, WIDGETS = 8, MENU_ITEMS = 10, NOTIF_ITEMS = 11;
 
     private static int a11yId(int group, int index) {
         return group * 1000 + index + 1;
@@ -2829,6 +2890,11 @@ final class HomeView extends ViewGroup implements Choreographer.FrameCallback, H
     }
 
     private void a11yItems(List<Integer> out) {
+        if (notifOpen) {
+            if (notifEntries.isEmpty()) out.add(a11yId(NOTIF_ITEMS, 0));
+            else for (int i = 0; i <= notifEntries.size(); i++) out.add(a11yId(NOTIF_ITEMS, i));
+            return;
+        }
         if (menuOpen) {
             for (int i = 0; i < menuCount; i++) out.add(a11yId(MENU_ITEMS, i));
             return;
@@ -2848,6 +2914,13 @@ final class HomeView extends ViewGroup implements Choreographer.FrameCallback, H
     private String a11yText(int id) {
         int group = (id - 1) / 1000, i = (id - 1) % 1000;
         switch (group) {
+            case NOTIF_ITEMS:
+                if (!notifOpen) return "";
+                if (notifEntries.isEmpty()) return i == 0 ? Ui.tr("No notifications") : "";
+                if (i == 0) return Ui.tr("Clear all");
+                return i - 1 < notifEntries.size()
+                        ? notifEntries.get(i - 1).text + ", " + notifTimes[i - 1]
+                        : "";
             case MENU_ITEMS:
                 if (!menuOpen || i >= menuCount) return "";
                 String heading = menuItem != null ? menuItem.title : menuApp != null ? menuApp.label : null;
@@ -2857,7 +2930,14 @@ final class HomeView extends ViewGroup implements Choreographer.FrameCallback, H
                 if (i >= others.size()) return "";
                 return label(others, i) + ", " + Ui.trf("{i} of {n}", "i", i + 1, "n", others.size());
             case Z_TOP:
-                if (i >= MAX_TABS) return label(lightButtons, i - MAX_TABS);
+                if (i >= MAX_TABS) {
+                    int bi = i - MAX_TABS;
+                    String base = label(lightButtons, bi);
+                    if (bi < lightButtons.size() && lightButtons.get(bi).kind == HomeApps.NOTIFICATIONS && unreadNotifs > 0) {
+                        return base + ", " + Ui.plural("plural|one:{n} unread|other:{n} unread", unreadNotifs);
+                    }
+                    return base;
+                }
                 return i < tabCount() ? Ui.trf("{name}, tab {i} of {n}", "name", tabLabel(i), "i", i + 1, "n", tabCount()) : "";
             case Z_CARDS: return i < cards.size() ? pickText(cards.get(i)) : "";
             case Z_SHELF:
@@ -2880,6 +2960,21 @@ final class HomeView extends ViewGroup implements Choreographer.FrameCallback, H
         int group = (id - 1) / 1000, i = (id - 1) % 1000;
         float dy;
         switch (group) {
+            case NOTIF_ITEMS:
+                if (!notifOpen) return false;
+                if (notifEntries.isEmpty()) {
+                    if (i != 0) return false;
+                    a11yRect.set(notifPanel);
+                } else if (i == 0) {
+                    a11yRect.set(notifClearRect);
+                } else if (i - 1 < notifTops.length) {
+                    float top = notifClip.top + notifTops[i - 1] - notifScroll.target;
+                    a11yRect.set(notifPanel.left + NOTIF_PAD * k, top, notifPanel.right - NOTIF_PAD * k, top + notifHeights[i - 1]);
+                } else {
+                    return false;
+                }
+                dy = 0;
+                break;
             case MENU_ITEMS:
                 if (!menuOpen || i >= menuCount) return false;
                 menuRow(i, a11yRect);
@@ -2942,6 +3037,7 @@ final class HomeView extends ViewGroup implements Choreographer.FrameCallback, H
     }
 
     private int a11yFocused() {
+        if (notifOpen) return a11yId(NOTIF_ITEMS, notifEntries.isEmpty() ? 0 : notifIndex + 1);
         if (menuOpen) return a11yId(MENU_ITEMS, menuIndex);
         if (sheetOpen) return others.isEmpty() ? -1 : a11yId(GRID, gridIndex);
         switch (zone) {
@@ -2973,6 +3069,18 @@ final class HomeView extends ViewGroup implements Choreographer.FrameCallback, H
     private void a11yFocus(int id) {
         wake();
         int group = (id - 1) / 1000, i = (id - 1) % 1000;
+        if (notifOpen) {
+            if (group == NOTIF_ITEMS && !notifEntries.isEmpty() && i <= notifEntries.size()) {
+                int target = i - 1;
+                if (target != notifIndex) {
+                    notifIndex = target;
+                    scrollNotifTo(notifIndex, false);
+                    notifLayer.invalidate();
+                    click.move();
+                }
+            }
+            return;
+        }
         if (menuOpen) {
             if (group == MENU_ITEMS && i < menuCount && i != menuIndex) moveMenu(i - menuIndex);
             return;
@@ -3552,6 +3660,277 @@ final class HomeView extends ViewGroup implements Choreographer.FrameCallback, H
         c.restore();
     }
 
+    // MARK: - Notification Center
+
+    private void openNotif() {
+        if (notifOpen || notifTextPaint == null) return;
+        notifOpenedReadAt = Notifications.readAt(ui);
+        Notifications.markAllRead(ui);
+        if (unreadNotifs != 0) {
+            unreadNotifs = 0;
+            statusDirty = true;
+            status.invalidate();
+        }
+        Symbols.warm(getContext(), "bell", 28 * k);
+        Symbols.warm(getContext(), "bell", 48 * k);
+        rebuildNotifItems();
+        notifOpen = true;
+        notifIndex = 0;
+        notifScroll.snap(0);
+        notif.target = 1;
+        notifLayer.setVisibility(VISIBLE);
+        notifLayer.invalidate();
+        wake();
+        click.open();
+        spoken.focusMoved();
+    }
+
+    private void rebuildNotifItems() {
+        notifEntries.clear();
+        notifEntries.addAll(Notifications.list(ui));
+        if (notifEntries.isEmpty()) notifIndex = 0;
+        else notifIndex = Math.max(-1, Math.min(notifEntries.size() - 1, notifIndex));
+        layoutNotif();
+        if (notifOpen) {
+            scrollNotifTo(notifIndex, true);
+            notifLayer.invalidate();
+        }
+    }
+
+    private void layoutNotif() {
+        if (notifTextPaint == null || w == 0 || h == 0) return;
+        notifPanel.set(w - (NOTIF_W + NOTIF_MARGIN) * k, NOTIF_MARGIN * k, w - NOTIF_MARGIN * k, h - NOTIF_MARGIN * k);
+        String clearLabel = Ui.tr("Clear all");
+        float bw = notifBtnPaint.measureText(clearLabel) + 36 * k, bh = 46 * k;
+        float cy = notifPanel.top + (NOTIF_PAD + 22) * k;
+        notifClearRect.set(notifPanel.right - NOTIF_PAD * k - bw, cy - bh / 2, notifPanel.right - NOTIF_PAD * k, cy + bh / 2);
+        notifClip.set(notifPanel.left + NOTIF_PAD * k - 6 * k, notifPanel.top + (NOTIF_PAD + NOTIF_HEADER_H) * k,
+                notifPanel.right - NOTIF_PAD * k + 6 * k, notifPanel.bottom - (NOTIF_PAD + NOTIF_FOOTER_H) * k);
+        int n = notifEntries.size();
+        notifLayouts = new StaticLayout[n];
+        notifTimes = new String[n];
+        notifTops = new float[n];
+        notifHeights = new float[n];
+        int textW = Math.max(1, Math.round((NOTIF_W - 2 * NOTIF_PAD - 2 * NOTIF_ITEM_PAD) * k));
+        float y = 0;
+        for (int i = 0; i < n; i++) {
+            Notifications.Entry e = notifEntries.get(i);
+            StaticLayout sl = StaticLayout.Builder.obtain(e.text, 0, e.text.length(), notifTextPaint, textW)
+                    .setMaxLines(3)
+                    .setEllipsize(TextUtils.TruncateAt.END)
+                    .build();
+            notifLayouts[i] = sl;
+            notifTimes[i] = Notifications.ago(e.at);
+            float ih = NOTIF_ITEM_PAD * k + sl.getHeight() + 12 * k + 22 * k + NOTIF_ITEM_PAD * k;
+            notifTops[i] = y;
+            notifHeights[i] = ih;
+            y += ih + NOTIF_ITEM_GAP * k;
+        }
+        notifContentH = n == 0 ? 0 : y - NOTIF_ITEM_GAP * k;
+    }
+
+    private void scrollNotifTo(int index, boolean snap) {
+        float maxScroll = Math.max(0, notifContentH - notifClip.height());
+        float target = notifScroll.target;
+        if (index < 0 || notifTops.length == 0) {
+            target = 0;
+        } else {
+            int i = Math.min(index, notifTops.length - 1);
+            float top = notifTops[i], bottom = top + notifHeights[i];
+            float pad = 12 * k;
+            if (top - pad < target) target = top - pad;
+            else if (bottom + pad > target + notifClip.height()) target = bottom + pad - notifClip.height();
+        }
+        target = Math.max(0, Math.min(maxScroll, target));
+        notifScroll.target = target;
+        if (snap) notifScroll.snap(target);
+    }
+
+    private void closeNotif(boolean snap) {
+        if (!notifOpen && !snap) return;
+        boolean was = notifOpen;
+        notifOpen = false;
+        notif.target = 0;
+        if (snap) {
+            notif.snap(0);
+            notifLayer.setVisibility(INVISIBLE);
+        }
+        notifLayer.invalidate();
+        wake();
+        if (was) spoken.focusMoved();
+    }
+
+    private void clearNotifs() {
+        Notifications.clear(ui);
+        unreadNotifs = 0;
+        statusDirty = true;
+        status.invalidate();
+        rebuildNotifItems();
+        click.move();
+        announceForAccessibility(Ui.tr("Notifications cleared"));
+        spoken.focusMoved();
+    }
+
+    private void pickNotif() {
+        if (notifEntries.isEmpty()) {
+            closeNotif(false);
+            click.move();
+        } else if (notifIndex == -1) {
+            clearNotifs();
+        }
+    }
+
+    private boolean notifKey(KeyEvent e) {
+        boolean down = e.getAction() == KeyEvent.ACTION_DOWN;
+        switch (e.getKeyCode()) {
+            case KeyEvent.KEYCODE_DPAD_UP:
+                if (down && !notifEntries.isEmpty() && notifIndex >= 0) {
+                    notifIndex--;
+                    scrollNotifTo(notifIndex, false);
+                    notifLayer.invalidate();
+                    wake();
+                    click.move();
+                    spoken.focusMoved();
+                }
+                return true;
+            case KeyEvent.KEYCODE_DPAD_DOWN:
+                if (down && !notifEntries.isEmpty() && notifIndex < notifEntries.size() - 1) {
+                    notifIndex++;
+                    scrollNotifTo(notifIndex, false);
+                    notifLayer.invalidate();
+                    wake();
+                    click.move();
+                    spoken.focusMoved();
+                }
+                return true;
+            case KeyEvent.KEYCODE_DPAD_LEFT:
+            case KeyEvent.KEYCODE_DPAD_RIGHT:
+                return true;
+            case KeyEvent.KEYCODE_DPAD_CENTER:
+            case KeyEvent.KEYCODE_ENTER:
+            case KeyEvent.KEYCODE_NUMPAD_ENTER:
+                if (down) {
+                    if (e.getRepeatCount() == 0) okDown = true;
+                } else {
+                    if (okDown && !e.isCanceled() && spoken.keyClick()) pickNotif();
+                    okDown = false;
+                }
+                return true;
+            case KeyEvent.KEYCODE_BACK:
+                if (down) {
+                    if (e.getRepeatCount() == 0) backDown = true;
+                } else {
+                    if (backDown && !e.isCanceled()) {
+                        closeNotif(false);
+                        click.move();
+                    }
+                    backDown = false;
+                }
+                return true;
+            default:
+                return false;
+        }
+    }
+
+    /** Right-docked Notification Center panel (drawn only while open; texts pre-wrapped in layoutNotif). */
+    private void drawNotif(Canvas c) {
+        float v = notif.value, a = Ui.clamp(v);
+        if (a <= 0.004f) return;
+        fill.setShader(null);
+        fill.setColor(Ui.alpha(tone(0x38000000, 0x80000000), a));
+        c.drawRect(screen, fill);
+        float r = NOTIF_R * k, slide = (1 - v) * 64 * k;
+        c.save();
+        c.translate(slide, 0);
+        tmp.set(notifPanel);
+        tmp.offset(0, 18 * k);
+        shadowDeep.setColor(Ui.alpha(0xFF000000, tone(0.22f, 0.5f) * a));
+        shadows.draw(c, tmp, r, DEEP_BLUR * k, shadowDeep);
+        fill.setColor(Ui.alpha(tone(0xFFFFFFFF, 0xFF2C2C2E), a));
+        c.drawRoundRect(notifPanel, r, r, fill);
+        border.setColor(Ui.alpha(tone(0x14000000, 0x1FFFFFFF), a));
+        c.drawRoundRect(notifPanel, r, r, border);
+
+        // Header: bell icon, title, and "Clear all" pill button when there are notifications.
+        float hx = notifPanel.left + NOTIF_PAD * k, hcy = notifPanel.top + (NOTIF_PAD + 22) * k;
+        float bw = Symbols.width(getContext(), "bell", 28 * k);
+        Symbols.draw(getContext(), c, "bell", hx + bw / 2, hcy, 28 * k, Ui.alpha(tone(L_INK, WHITE), a));
+        menuTitlePaint.setColor(Ui.alpha(tone(L_INK, WHITE), a));
+        c.drawText(Ui.tr("Notifications"), hx + bw + 14 * k, hcy + Ui.halfCap(menuTitlePaint), menuTitlePaint);
+        if (!notifEntries.isEmpty()) {
+            boolean clearFocused = notifIndex == -1;
+            float br = notifClearRect.height() / 2;
+            fill.setColor(Ui.alpha(clearFocused ? tone(0xFFD70015, 0xFFFF453A) : tone(0x12000000, 0x1AFFFFFF), a));
+            c.drawRoundRect(notifClearRect, br, br, fill);
+            notifBtnPaint.setColor(Ui.alpha(clearFocused ? 0xFFFFFFFF : tone(L_DIM, 0xFFD1D1D6), a));
+            c.drawText(Ui.tr("Clear all"), notifClearRect.centerX(),
+                    notifClearRect.centerY() + Ui.halfCap(notifBtnPaint), notifBtnPaint);
+        }
+
+        // Hairline divider below header.
+        float divY = notifClip.top - 16 * k;
+        fill.setColor(Ui.alpha(tone(0x14000000, 0x1FFFFFFF), a));
+        c.drawRect(notifPanel.left + NOTIF_PAD * k, divY, notifPanel.right - NOTIF_PAD * k, divY + Math.max(1, k), fill);
+
+        if (notifEntries.isEmpty()) {
+            float cy = notifClip.centerY();
+            Symbols.draw(getContext(), c, "bell", notifPanel.centerX(), cy - 28 * k, 48 * k,
+                    Ui.alpha(tone(0x40000000, 0x40FFFFFF), a));
+            menuSubPaint.setColor(Ui.alpha(tone(L_DIM, 0xFF98989D), a));
+            String empty = Ui.tr("No notifications");
+            c.drawText(empty, notifPanel.centerX() - menuSubPaint.measureText(empty) / 2, cy + 36 * k, menuSubPaint);
+        } else {
+            c.save();
+            c.clipRect(notifClip);
+            float scrollY = notifScroll.value;
+            int ink = tone(L_INK, WHITE), onFocus = tone(WHITE, L_INK);
+            int sub = tone(L_DIM, 0xFF98989D), onFocusSub = tone(0xB8FFFFFF, L_DIM);
+            for (int i = 0; i < notifEntries.size(); i++) {
+                float top = notifClip.top + notifTops[i] - scrollY;
+                float bottom = top + notifHeights[i];
+                if (bottom < notifClip.top || top > notifClip.bottom) continue;
+                tmp.set(notifPanel.left + NOTIF_PAD * k, top, notifPanel.right - NOTIF_PAD * k, bottom);
+                boolean focused = notifIndex == i;
+                fill.setColor(Ui.alpha(focused ? ink : tone(0x0B000000, 0x14FFFFFF), a));
+                c.drawRoundRect(tmp, NOTIF_ITEM_R * k, NOTIF_ITEM_R * k, fill);
+                notifTextPaint.setColor(Ui.alpha(focused ? onFocus : ink, a));
+                c.save();
+                c.translate(tmp.left + NOTIF_ITEM_PAD * k, tmp.top + NOTIF_ITEM_PAD * k);
+                notifLayouts[i].draw(c);
+                c.restore();
+                float tx = tmp.left + NOTIF_ITEM_PAD * k, ty = tmp.bottom - NOTIF_ITEM_PAD * k;
+                if (notifEntries.get(i).at > notifOpenedReadAt) {
+                    fill.setColor(Ui.alpha(0xFFFF3B30, a));
+                    c.drawCircle(tx + 4.5f * k, ty - 7 * k, 4.5f * k, fill);
+                    tx += 18 * k;
+                }
+                notifTimePaint.setColor(Ui.alpha(focused ? onFocusSub : sub, a));
+                c.drawText(notifTimes[i], tx, ty, notifTimePaint);
+            }
+            c.restore();
+
+            // Subtle scroll bar when the list exceeds the viewport.
+            if (notifContentH > notifClip.height()) {
+                float viewH = notifClip.height();
+                float barH = Math.max(40 * k, viewH * (viewH / notifContentH));
+                float frac = scrollY / Math.max(1, notifContentH - viewH);
+                float barY = notifClip.top + frac * (viewH - barH);
+                float barX = notifPanel.right - 14 * k;
+                tmp.set(barX, barY, barX + 4 * k, barY + barH);
+                fill.setColor(Ui.alpha(tone(0x33000000, 0x40FFFFFF), a));
+                c.drawRoundRect(tmp, 2 * k, 2 * k, fill);
+            }
+        }
+
+        // Footer hint.
+        notifHintPaint.setColor(Ui.alpha(tone(L_DIM, 0xFF98989D), a));
+        String hint = notifEntries.isEmpty() ? Ui.tr("Press Back to close")
+                : notifIndex == -1 ? Ui.tr("OK to clear all · Back to close")
+                : Ui.tr("↑ Clear all · Back to close");
+        c.drawText(hint, hx, notifPanel.bottom - NOTIF_PAD * k, notifHintPaint);
+        c.restore();
+    }
+
     private void selectTab(int index) {
         if (index == tab) return;
         tab = index;
@@ -3890,6 +4269,15 @@ final class HomeView extends ViewGroup implements Choreographer.FrameCallback, H
             }
             Symbols.draw(getContext(), c, it.symbol, cell.centerX(), cell.centerY(), 27 * k * s,
                     blend(tone(L_INK, 0xEBFFFFFF), L_INK, f));
+            if (it.kind == HomeApps.NOTIFICATIONS && unreadNotifs > 0) {
+                float dotR = 7f * k * s;
+                float dx = cell.centerX() + rad * 0.56f, dy = cell.centerY() - rad * 0.56f;
+                fill.setShader(null);
+                fill.setColor(0xFFFF3B30);
+                c.drawCircle(dx, dy, dotR, fill);
+                border.setColor(blend(tone(0xFFFFFFFF, 0xFF1C1C1E), 0xFFFFFFFF, f));
+                c.drawCircle(dx, dy, dotR, border);
+            }
             if (f > 0.01f) {
                 String label = it.label;
                 float half = lTip.measureText(label) / 2;

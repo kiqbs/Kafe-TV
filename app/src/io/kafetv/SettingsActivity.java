@@ -173,6 +173,7 @@ public class SettingsActivity extends Activity {
         // The shelf editor (also the top buttons' one, with editingTop): what it can hold (selected ones first, in
         // order) and the selection.
         private final List<String[]> shelfRows = new ArrayList<>();
+        private final List<String[]> shelfFixed = new ArrayList<>();
         private boolean someServicesOff;   // is a streaming service on the TV switched off in Picks from (counted when the screen opens)
         private final List<String[]> services = new ArrayList<>();   // {key, name} of the streaming services on the TV (Picks from)
         private final List<String> shelfOrder = new ArrayList<>();
@@ -1949,8 +1950,10 @@ public class SettingsActivity extends Activity {
         private void openShelfEditor(boolean top) {
             editingTop = top;
             shelfOrder.clear();
+            shelfFixed.clear();
             if (top) {
-                shelfOrder.addAll(HomeApps.topButtonKeys());
+                shelfOrder.addAll(HomeApps.topEditableKeys());
+                shelfFixed.addAll(HomeApps.topFixed());
                 rebuildShelfRows(HomeApps.topCandidates());
             } else {
                 // Only the apps the shelf shows: one that was uninstalled would hold a place (and count toward the
@@ -2039,6 +2042,23 @@ public class SettingsActivity extends Activity {
                     : HomeApps.maxShelf(getContext()) == Integer.MAX_VALUE ? Ui.tr("OK adds or removes an app. ← → change the order.")
                     : Ui.trf("OK adds or removes (up to {n}). ← → change the order.", "n", HomeApps.maxShelf(getContext())),
                     LIST_X * k + 30 * k, hy, subHint);
+            if (editingTop) {
+                float fy = hy + 68 * k;
+                c.drawText(Ui.tr("FIXED ON THE RIGHT"), LIST_X * k + 30 * k, fy, header);
+                for (int i = 0; i < shelfFixed.size(); i++) {
+                    float y = fy + (24 + i * (LIST_ROW_H + LIST_ROW_GAP)) * k;
+                    rowRect.set(LIST_X * k, y, LIST_R * k, y + LIST_ROW_H * k);
+                    rowLabel.setColor(rowInk(0x80, 0x80, 0));
+                    rowValue.setColor(rowInk(0x59, 0x59, 0));
+                    float base = rowRect.centerY() + Ui.halfCap(rowLabel);
+                    c.drawText(shelfFixed.get(i)[1], rowRect.left + 30 * k, base, rowLabel);
+                    float right = rowRect.right - 30 * k;
+                    float cw = Symbols.width(getContext(), "check", 26 * k);
+                    Symbols.draw(getContext(), c, "check", right - cw / 2, rowRect.centerY(), 26 * k, rowInk(0x59, 0x59, 0));
+                    right -= cw + 16 * k;
+                    c.drawText("#" + (shelfOrder.size() + i + 1), right, base, rowValue);
+                }
+            }
         }
 
         private void openPicker(int which) {

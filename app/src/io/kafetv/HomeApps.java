@@ -58,6 +58,8 @@ final class HomeApps {
     static final int APP = 0, LIVE_TV = 1, INPUT = 2, ALL_APPS = 3, SETTINGS = 4, ANDROID_SETTINGS = 5, DEVICE = 6;
     /** The "HDMI Inputs" button: opens the bottom drawer on the inputs (the home screen handles it). */
     static final int INPUTS = 7;
+    /** The "Notifications" button: opens the notification center overlay on the home screen. */
+    static final int NOTIFICATIONS = 8;
     /** Image size of each card (16:9; on screen it shows up to ~330 px wide). */
     static final int TILE_W = 384, TILE_H = 216;
 
@@ -247,26 +249,36 @@ final class HomeApps {
     // MARK: - Top buttons (the round ones at the top right)
 
     static final String TOP_LIVE = "live", TOP_INPUTS = "inputs", TOP_SETTINGS = "settings",
-            TOP_APPS = "apps", TOP_TV_SETTINGS = "tv-settings";
-    static final List<String> TOP_DEFAULT = Collections.unmodifiableList(java.util.Arrays.asList(TOP_LIVE, TOP_INPUTS, TOP_SETTINGS));
-    static final List<String> TOP_ALL = Collections.unmodifiableList(java.util.Arrays.asList(
-            TOP_LIVE, TOP_INPUTS, TOP_SETTINGS, TOP_APPS, TOP_TV_SETTINGS));
-    static final int MAX_TOP = TOP_ALL.size();
+            TOP_NOTIFICATIONS = "notifications";
+    static final List<String> TOP_DEFAULT = Collections.unmodifiableList(java.util.Arrays.asList(TOP_LIVE, TOP_INPUTS));
+    static final List<String> TOP_EDITABLE = Collections.unmodifiableList(java.util.Arrays.asList(
+            TOP_LIVE, TOP_INPUTS));
+    /** Always shown at the far right, in order: Notifications to the left of Settings. */
+    static final List<String> TOP_FIXED = Collections.unmodifiableList(java.util.Arrays.asList(
+            TOP_NOTIFICATIONS, TOP_SETTINGS));
+    static final int MAX_TOP = TOP_EDITABLE.size() + TOP_FIXED.size();
 
-    /** The keys of the top buttons, in order (Settings > Top Buttons; by default Live TV, HDMI Inputs, Settings). */
+    /** The keys of the editable top buttons, in order (Settings > Top Buttons; by default Live TV and HDMI Inputs). */
     static boolean hasInputs(Context c) {
         return !inputs(c, true).isEmpty();
     }
 
-    static List<String> topButtonKeys() {
+    static List<String> topEditableKeys() {
         List<String> saved = Prefs.topButtons();
         if (saved == null) return TOP_DEFAULT;
         List<String> keys = new ArrayList<>();
-        for (String key : saved) if (TOP_ALL.contains(key) && !keys.contains(key)) keys.add(key);
+        for (String key : saved) if (TOP_EDITABLE.contains(key) && !keys.contains(key)) keys.add(key);
         return keys;
     }
 
-    /** The top buttons, ready to draw (0 to 3 of them). */
+    /** All top button keys, in order: user-picked buttons first, then Notifications and Settings fixed on the right. */
+    static List<String> topButtonKeys() {
+        List<String> keys = new ArrayList<>(topEditableKeys());
+        keys.addAll(TOP_FIXED);
+        return keys;
+    }
+
+    /** The top buttons, ready to draw (editable ones + fixed Notifications and Settings on the right). */
     static List<Item> topButtons() {
         List<Item> items = new ArrayList<>();
         for (String key : topButtonKeys()) items.add(topButton(key));
@@ -277,16 +289,22 @@ final class HomeApps {
         switch (key) {
             case TOP_LIVE: return action(LIVE_TV, TOP_LIVE, Ui.tr("light|Live TV"), "live_tv");
             case TOP_INPUTS: return action(INPUTS, TOP_INPUTS, Ui.tr("HDMI Inputs"), "hdmi");
-            case TOP_APPS: return action(ALL_APPS, TOP_APPS, Ui.tr("All Apps"), "apps");
-            case TOP_TV_SETTINGS: return action(ANDROID_SETTINGS, TOP_TV_SETTINGS, Ui.tr("TV Settings"), "tv_settings");
+            case TOP_NOTIFICATIONS: return action(NOTIFICATIONS, TOP_NOTIFICATIONS, Ui.tr("Notifications"), "bell");
             default: return action(SETTINGS, TOP_SETTINGS, Ui.tr("light|Settings"), "settings");
         }
     }
 
-    /** What can go in the top buttons, as {key, name}. */
+    /** Editable top buttons, as {key, name}. Fixed buttons stay outside the editable list. */
     static List<String[]> topCandidates() {
         List<String[]> out = new ArrayList<>();
-        for (String key : TOP_ALL) out.add(new String[] {key, topButton(key).label});
+        for (String key : TOP_EDITABLE) out.add(new String[] {key, topButton(key).label});
+        return out;
+    }
+
+    /** Fixed top buttons always shown on the right, as {key, name}. */
+    static List<String[]> topFixed() {
+        List<String[]> out = new ArrayList<>();
+        for (String key : TOP_FIXED) out.add(new String[] {key, topButton(key).label});
         return out;
     }
 
@@ -330,7 +348,6 @@ final class HomeApps {
         List<Item> items = new ArrayList<>();
         items.add(shortcut(ALL_APPS, "all", Ui.tr("All Apps"), "apps"));
         items.add(shortcut(SETTINGS, "settings", Ui.tr("Home Settings"), "settings"));
-        items.add(shortcut(ANDROID_SETTINGS, "tv-settings", Ui.tr("TV Settings"), "tv_settings"));
         // HY300 projectors (Hotack, Allwinner H713): keystone and focus live in the maker's settings app, and the
         // stock home screen was the only way to its Miracast receiver. Each shows only where the TV has it.
         // The Amlogic ones (txhd2) carry the HTC app too, but its keystone crashes there (SurfaceFlinger refuses code

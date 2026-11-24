@@ -317,8 +317,8 @@ final class Prefs {
     // MARK: - Top buttons
 
     /**
-     * The round buttons at the top right, in order: "live", "inputs" and/or "settings". null until the user edits
-     * them (then HomeApps.TOP_DEFAULT applies); empty when they took all three off.
+     * The optional round buttons at the top right, in order ("live", "inputs"). null until the
+     * user edits them (then HomeApps.TOP_DEFAULT applies); Notifications and Settings are always appended on the right.
      */
     static List<String> topButtons() {
         String v = sp().getString("topButtons", null);
