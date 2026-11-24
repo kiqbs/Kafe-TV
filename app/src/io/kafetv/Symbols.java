@@ -13,23 +13,14 @@ import java.util.HashMap;
 import java.util.Map;
 
 /**
- * Material Symbols Rounded icons (Apache 2.0), rendered by tools/make_symbols.py as white PNGs in assets/symbols. Drawn
- * like text: `pointSize` is the size of the font next to the icon, and the icon is centered on that font's cap height.
- * The sizes the layout uses are scaled down ahead of time (warm, in steps of at most 2×) and drawn pixel for pixel at a
- * whole-pixel position: a GPU shrinking a ~150 px PNG to 40 px in one bilinear step skips pixels, and the edges come
- * out jagged. Drawing never makes a bitmap: a size in between (a focus animation) is the closest larger copy, filtered.
+ * Material Symbols Rounded icons (Apache 2.0), rendered by tools/make_symbols.py as white PNGs in assets/symbols.
+ * Scaled copies are warmed ahead of time in steps of at most 2× and drawn pixel for pixel without allocating in onDraw.
  */
 final class Symbols {
     private Symbols() {}
 
-    /**
-     * PNG pixels per em of `pointSize` (a 96 pt × 1.5 px/pt reference scale). tools/make_symbols.py renders a 172 px
-     * em, so an icon's em is drawn at ~1.2 × `pointSize`.
-     */
     private static final float PX_PER_POINT = 96 * 1.5f;
     private static final Map<String, Bitmap> CACHE = new HashMap<>();
-    /** Scaled copies per symbol, newest first; only touched holding PAINT. A few: the layout's sizes change with the
-     *  screen and the language, never per frame, and the oldest one goes. */
     private static final int SIZES = 6;
     private static final Map<String, Bitmap[]> SIZED = new HashMap<>();
     private static final Paint PAINT = new Paint(Paint.ANTI_ALIAS_FLAG | Paint.FILTER_BITMAP_FLAG);
@@ -40,10 +31,11 @@ final class Symbols {
             if (CACHE.containsKey(name)) return CACHE.get(name);
             Bitmap b = null;
             try (InputStream in = c.getAssets().open("symbols/" + name + ".png")) {
-                b = BitmapFactory.decodeStream(in);
-                if (b != null) {
-                    b = b.extractAlpha();
-                    b.setHasMipMap(true);
+                Bitmap decoded = BitmapFactory.decodeStream(in);
+                if (decoded != null) {
+                    b = decoded.extractAlpha();
+                    decoded.recycle();
+                    if (b != null) b.setHasMipMap(true);
                 }
             } catch (IOException ignored) {
             }
@@ -57,29 +49,45 @@ final class Symbols {
         return b == null ? 0 : b.getWidth() * pointSize / PX_PER_POINT;
     }
 
-    /** Draws centered at (cx, cy) in the given color (lighter, translucent parts of the symbol stay lighter). */
     static void draw(Context c, Canvas canvas, String name, float cx, float cy, float pointSize, int color) {
         Bitmap b = get(c, name);
         if (b == null) return;
-        synchronized (PAINT) {   // card loading (another thread) also draws symbols
+        synchronized (PAINT) {
             drawLocked(canvas, name, b, cx, cy, pointSize, color);
         }
     }
 
-    /** Scales `pointSize` ahead of time (the layout step, or a background thread), so drawing it is pixel for pixel. */
+    /** Scales `pointSize` ahead of time outside the PAINT lock so background warming never stalls onDraw. */
     static void warm(Context c, String name, float pointSize) {
-        Bitmap b = pointSize > 0 ? get(c, name) : null;   // 0 before the first layout
+        Bitmap b = pointSize > 0 ? get(c, name) : null;
         if (b == null) return;
         int w = px(b.getWidth(), pointSize), h = px(b.getHeight(), pointSize);
-        if (w >= b.getWidth() || h >= b.getHeight()) return;   // full size or larger: the PNG itself
+        if (w >= b.getWidth() || h >= b.getHeight()) return;
+        synchronized (PAINT) {
+            Bitmap[] sizes = SIZED.get(name);
+            if (sizes != null) {
+                for (Bitmap s : sizes) if (s != null && s.getWidth() == w && s.getHeight() == h) return;
+            }
+        }
+        Bitmap s = b;
+        while (s.getWidth() / 2 >= w && s.getHeight() / 2 >= h) {
+            Bitmap half = Bitmap.createScaledBitmap(s, s.getWidth() / 2, s.getHeight() / 2, true);
+            if (s != b) s.recycle();
+            s = half;
+        }
+        Bitmap scaled = s.getWidth() == w && s.getHeight() == h ? s : Bitmap.createScaledBitmap(s, w, h, true);
+        if (s != b && s != scaled) s.recycle();
         synchronized (PAINT) {
             Bitmap[] sizes = SIZED.get(name);
             if (sizes == null) SIZED.put(name, sizes = new Bitmap[SIZES]);
-            for (Bitmap s : sizes) if (s != null && s.getWidth() == w && s.getHeight() == h) return;
-            Bitmap s = b;
-            while (s.getWidth() / 2 >= w && s.getHeight() / 2 >= h) s = Bitmap.createScaledBitmap(s, s.getWidth() / 2, s.getHeight() / 2, true);
+            for (Bitmap existing : sizes) {
+                if (existing != null && existing.getWidth() == w && existing.getHeight() == h) {
+                    if (scaled != b) scaled.recycle();
+                    return;
+                }
+            }
             System.arraycopy(sizes, 0, sizes, 1, SIZES - 1);
-            sizes[0] = Bitmap.createScaledBitmap(s, w, h, true);
+            sizes[0] = scaled;
         }
     }
 
@@ -90,7 +98,6 @@ final class Symbols {
     private static void drawLocked(Canvas canvas, String name, Bitmap b, float cx, float cy, float pointSize, int color) {
         PAINT.setColor(color);
         int w = px(b.getWidth(), pointSize), h = px(b.getHeight(), pointSize);
-        // The smallest copy at least this size (the PNG when there's none).
         Bitmap s = b;
         Bitmap[] sizes = SIZED.get(name);
         if (sizes != null) {
@@ -107,7 +114,6 @@ final class Symbols {
         canvas.drawBitmap(s, null, RECT, PAINT);
     }
 
-    /** Every symbol weather() returns, warmed at `pointSize` (the card shows whichever the forecast brings). */
     static void warmWeather(Context c, float pointSize) {
         for (String name : new String[] {"sunny", "clear_night", "partly_cloudy_day", "partly_cloudy_night", "cloud",
                 "foggy", "rainy", "snowflake", "thunderstorm"}) {
@@ -115,7 +121,6 @@ final class Symbols {
         }
     }
 
-    /** Weather symbol for an Open-Meteo WMO weather code. */
     static String weather(int code, boolean day) {
         if (code <= 1) return day ? "sunny" : "clear_night";
         if (code == 2) return day ? "partly_cloudy_day" : "partly_cloudy_night";
