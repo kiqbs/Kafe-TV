@@ -9,7 +9,7 @@ The photos go, in the order given (a folder's in name order), to the app's own f
 out of it (Android 11, Fire OS 8), they go through the app itself (`content write` to its PhotoInbox, which only adb
 may use). The next time the home screen, the screensaver or Kafe TV's settings open, the app imports each one
 (upright, cropped to 16:9, at the screensaver's size, without its GPS and other tags) and deletes what was sent. Up to
-100 photos in all; remove them on the TV: Home Settings > My Photos > OK. JPEG, PNG and WebP; HEIC on Android 9 and
+100 photos in all; remove them on the TV: Screensaver > My Photos. JPEG, PNG and WebP; HEIC on Android 9 and
 newer.
 """
 import os

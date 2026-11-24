@@ -161,12 +161,12 @@
         </li>
         <li class="step" data-reveal>
           <h4>Your key from your phone</h4>
-          <p><em>Home Settings</em> → <em>TMDB key</em> shows a QR code: scan it, paste your free key, and the picks light up. On LG and Samsung, type it with the remote.</p>
+          <p><em>Picks</em> → <em>TMDB key</em> shows a QR code: scan it, paste your free key, and the picks light up. On LG and Samsung, type it in <em>Home Settings</em> → <em>TMDB key</em>.</p>
           <span class="where">Every TV</span>
         </li>
         <li class="step" data-reveal>
-          <h4>Updates on their own</h4>
-          <p>The ready APK looks for a new release every week, and <em>Home Settings</em> → <em>Updates</em> installs it once you say OK.</p>
+          <h4>AirPlay built in</h4>
+          <p>Mirror screen and audio from your iPhone or iPad straight to the TV over Wi-Fi, with no extra app or subscription. Toggle it in <em>System</em> → <em>AirPlay</em>.</p>
           <span class="where">Google TV and Android TV</span>
         </li>
         <li class="step" data-reveal>
@@ -277,7 +277,7 @@
               <div class="code"><code>adb shell &quot;appops set io.kafetv AUTO_START allow || appops set io.kafetv APP_AUTO_START allow&quot;</code><button class="copy-btn" type="button" aria-label="Copy command">Copy</button></div>
             </li>
             <li><b>On the TV:</b> open <em>Kafe TV</em> → <em>Home Screen</em> → <em>Kafe TV</em>, and when the TV asks <em>Allow USB debugging?</em>, tick <em>Always allow</em> and accept.</li>
-            <li><b>The picks:</b> <em>Home Settings</em> → <em>TMDB key</em> shows a QR code: scan it with your phone and paste your <a href="https://www.themoviedb.org/settings/api" rel="noopener">free TMDB key</a>. Your city comes from the TV's time zone, and new versions install from <em>Home Settings</em> → <em>Updates</em>.</li>
+            <li><b>The picks:</b> <em>Picks</em> → <em>TMDB key</em> shows a QR code: scan it with your phone and paste your <a href="https://www.themoviedb.org/settings/api" rel="noopener">free TMDB key</a>. Your city comes from the TV's time zone.</li>
           </ol>
         </div>
 
@@ -362,8 +362,8 @@
         <details><summary>Does it work on Samsung TVs?</summary><p>Yes, on Samsung TVs from 2015 on. It installs through Samsung's own Developer Mode with TizenBrew Installer, the community's installer (2017 and newer), or as your own build, with nothing rooted or changed on the TV. Same home screen, weather and prices, with your city from the TV's time zone. For the trending picks, type your free TMDB key in its Home Settings.</p></details>
         <details><summary>Can I make it mine?</summary><p>That's the idea. Open the folder in Claude Code and just ask: "add Crunchyroll to the shelf", "show prices in euros", "set it up for my Sony". It changes the code, rebuilds the app and puts it on your TV.</p></details>
         <details><summary>Does it speak my language?</summary><p>English, Spanish, Portuguese, Russian, German, French, Italian, Japanese and 18 more, following the TV's language, or the one you pick in its settings. Want another one? Ask Claude to add it.</p></details>
-        <details><summary>Does it update itself?</summary><p>On Google TV and Android TV, the ready APK looks for a new release once a week and installs it when you say OK, in <em>Home Settings</em> → <em>Updates</em>. On LG, the Homebrew Channel brings the new version; on Samsung, TizenBrew Installer installs the latest release over the one you have.</p></details>
-        <details><summary>Does it collect any data?</summary><p>No accounts, no analytics, no tracking. It only talks to TMDB (picks), Open-Meteo (weather, for your city) and Binance (prices), and Watchmode (links to titles) and your own Plex server only if you set them up. On Google TV and Android TV, the ready APK also asks GitHub once a week for a new version, and while <em>Home Settings</em> → <em>TMDB key</em> shows its QR code, the TV answers your phone on your home network (one key, 5 minutes at most).</p></details>
+        <details><summary>How do I update it?</summary><p>On Google TV and Android TV, install the latest <em>KafeTV.apk</em> over the one you have with <code>adb install -r KafeTV.apk</code> (all your settings stay). On LG, the Homebrew Channel brings the new version; on Samsung, TizenBrew Installer installs the latest release over the one you have.</p></details>
+        <details><summary>Does it collect any data?</summary><p>No accounts, no analytics, no tracking. It only talks to TMDB (picks) and Open-Meteo (weather, for your city), plus Binance (prices on LG/Samsung) and Watchmode (links to titles) or your own Plex server only if you set them up. On Google TV and Android TV, while <em>Picks</em> → <em>TMDB key</em> or <em>Screensaver</em> → <em>My Photos</em> shows its QR code, the TV answers your phone on your home network (5 minutes at most).</p></details>
         <details><summary>Is it free?</summary><p>Yes. MIT license, and the TMDB key is free too.</p></details>
       </div>
     </section>

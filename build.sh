@@ -132,7 +132,7 @@ EOF
     ;;
 esac
 # On Windows javac separates paths with ";", and d8, apksigner and NDK clang are .bat/.cmd files.
-CPSEP=:; BAT=; CMD=; case "$(uname -s 2>/dev/null)" in MINGW*|MSYS*|CYGWIN*) CPSEP=";"; BAT=.bat; CMD=.cmd ;; esac
+CPSEP=:; BAT=; CMD=; case "$(uname -s 2>/dev/null)" in MINGW*|MSYS*|CYGWIN*) CPSEP=";"; BAT=.bat; CMD=.cmd; AJ="$(cygpath -m "$AJ")"; BT="$(cygpath -m "$BT")" ;; esac
 if [ -d "$SDK/ndk" ] && [ -d app/jni ]; then
   NDK_VER="$(ls "$SDK/ndk" | sort -V | tail -1)"
   NDK_BIN="$(ls -d "$SDK/ndk/$NDK_VER"/toolchains/llvm/prebuilt/*/bin 2>/dev/null | head -1 || true)"
