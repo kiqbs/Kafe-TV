@@ -477,4 +477,40 @@ final class Prefs {
     static void setAirplayEnabled(boolean on) {
         put("airplay", on);
     }
+
+    private static final int MAX_SEARCH_HISTORY = 5;
+
+    static List<String> searchHistory() {
+        List<String> out = new ArrayList<>();
+        String raw = sp().getString("search_history", "");
+        if (raw.isEmpty()) return out;
+        try {
+            org.json.JSONArray arr = new org.json.JSONArray(raw);
+            for (int i = 0; i < arr.length() && out.size() < MAX_SEARCH_HISTORY; i++) {
+                String term = arr.optString(i, "").trim();
+                if (!term.isEmpty()) out.add(term);
+            }
+        } catch (org.json.JSONException ignored) {
+        }
+        return out;
+    }
+
+    static void addSearchHistory(String query) {
+        String term = query == null ? "" : query.trim();
+        if (term.isEmpty()) return;
+        List<String> list = searchHistory();
+        for (int i = list.size() - 1; i >= 0; i--) {
+            if (list.get(i).equalsIgnoreCase(term)) list.remove(i);
+        }
+        list.add(0, term);
+        while (list.size() > MAX_SEARCH_HISTORY) list.remove(list.size() - 1);
+        org.json.JSONArray arr = new org.json.JSONArray();
+        for (String item : list) arr.put(item);
+        put("search_history", arr.toString());
+    }
+
+    static void clearSearchHistory() {
+        sp().edit().remove("search_history").apply();
+        version++;
+    }
 }

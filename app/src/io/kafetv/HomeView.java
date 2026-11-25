@@ -77,7 +77,7 @@ final class HomeView extends ViewGroup implements Choreographer.FrameCallback, H
     private static final float L_TALL_W = 320, L_CARD_GAP = 40, L_BUTTON = 68, L_BUTTON_GAP = 20, L_BUTTON_CY = 103;
     private static final float L_PLATTER_TOP = 814, L_TILE_H = 126;
     private static final float L_DATE_BASE = 310, L_CLOCK_TOP = 344, L_WEATHER_BASE = 564, L_QUOTES_BASE = 628;
-    private static final int MAX_TABS = 4;
+    private static final int MAX_TABS = 4, TOP_SEARCH = MAX_TABS + HomeApps.MAX_TOP;
     private static String[] tabs;
     private static int tabsGeneration = -1;
     private static final String[] TAB_KIND = {null, "movie", "tv"};
@@ -127,8 +127,8 @@ final class HomeView extends ViewGroup implements Choreographer.FrameCallback, H
     private int tab, topIndex, cardIndex;
     private int widgetIndex;
     private List<Recs.Pick> cards = new ArrayList<>();
-    private final Spring[] topFocus = new Spring[MAX_TABS + HomeApps.MAX_TOP];
-    private final RectF[] topRects = new RectF[MAX_TABS + HomeApps.MAX_TOP];
+    private final Spring[] topFocus = new Spring[TOP_SEARCH + 1];
+    private final RectF[] topRects = new RectF[TOP_SEARCH + 1];
     private final Spring[] cardFocus = new Spring[Recs.MAX_CARDS];
     private final Spring[] cardOpen = new Spring[Recs.MAX_CARDS];
     private int cardSlots = 3;
@@ -452,6 +452,7 @@ final class HomeView extends ViewGroup implements Choreographer.FrameCallback, H
     }
 
     void destroy() {
+        TmdbSearchDialog.dismissOpen();
         pause();
         try {
             if (launcherApps != null) launcherApps.unregisterCallback(packages);
@@ -490,6 +491,7 @@ final class HomeView extends ViewGroup implements Choreographer.FrameCallback, H
     }
 
     void reset(boolean animated) {
+        TmdbSearchDialog.dismissOpen();
         wake();
         cancelReorder(!animated);
         menuPanel.close(!animated);
@@ -523,7 +525,7 @@ final class HomeView extends ViewGroup implements Choreographer.FrameCallback, H
     private void setLightButtons(List<HomeApps.Item> list) {
         lightButtons.clear();
         lightButtons.addAll(list);
-        if (zone == Z_TOP && topIndex >= MAX_TABS + lightButtons.size()) {
+        if (zone == Z_TOP && topIndex != TOP_SEARCH && topIndex >= MAX_TABS + lightButtons.size()) {
             if (!lightButtons.isEmpty()) {
                 topIndex = MAX_TABS + lightButtons.size() - 1;
             } else if (picksMode()) {
@@ -1729,6 +1731,11 @@ final class HomeView extends ViewGroup implements Choreographer.FrameCallback, H
             it = drawer.items.get(drawer.index);
             r = drawer.rects[drawer.index];
         } else if (zone == Z_TOP) {
+            if (topIndex == TOP_SEARCH) {
+                click.open();
+                TmdbSearchDialog.show(activity, recs, dark() >= 0.5f);
+                return;
+            }
             if (topIndex < tabCount()) {
                 selectTab(topIndex);
                 return;
@@ -2104,7 +2111,10 @@ final class HomeView extends ViewGroup implements Choreographer.FrameCallback, H
             sheet.a11yItems(GRID, out);
             return;
         }
-        if (picksMode()) for (int i = 0; i < tabCount(); i++) out.add(a11yId(Z_TOP, i));
+        if (picksMode()) {
+            out.add(a11yId(Z_TOP, TOP_SEARCH));
+            for (int i = 0; i < tabCount(); i++) out.add(a11yId(Z_TOP, i));
+        }
         for (int i = MAX_TABS; i < MAX_TABS + lightButtons.size(); i++) out.add(a11yId(Z_TOP, i));
         for (int i = 0; i < Math.min(Recs.MAX_CARDS, cards.size()); i++) out.add(a11yId(Z_CARDS, i));
         for (int i = shelfFirst; i < Math.min(shelf.size(), shelfFirst + shelfVisible); i++) out.add(a11yId(Z_SHELF, i));
@@ -2119,6 +2129,7 @@ final class HomeView extends ViewGroup implements Choreographer.FrameCallback, H
             case MENU_ITEMS: return menuPanel.a11yText(i);
             case GRID: return sheet.a11yText(i);
             case Z_TOP:
+                if (i == TOP_SEARCH) return Ui.tr("Search");
                 if (i >= MAX_TABS) {
                     int bi = i - MAX_TABS;
                     String base = label(lightButtons, bi);
@@ -2158,6 +2169,12 @@ final class HomeView extends ViewGroup implements Choreographer.FrameCallback, H
                 dy = 0;
                 break;
             case Z_TOP:
+                if (i == TOP_SEARCH) {
+                    if (!picksMode()) return false;
+                    a11yRect.set(topRects[i]);
+                    dy = heroLayer.getTranslationY();
+                    break;
+                }
                 if (i >= MAX_TABS + lightButtons.size() || (i < MAX_TABS && (!picksMode() || i >= tabCount()))) return false;
                 a11yRect.set(topRects[i]);
                 dy = (i < MAX_TABS ? heroLayer : status).getTranslationY();
@@ -2250,6 +2267,12 @@ final class HomeView extends ViewGroup implements Choreographer.FrameCallback, H
                 widgetIndex = i;
                 break;
             case Z_TOP:
+                if (i == TOP_SEARCH) {
+                    if (!picksMode()) return;
+                    if (drawer.open) closeDrawer();
+                    topIndex = i;
+                    break;
+                }
                 if (i >= MAX_TABS + lightButtons.size() || (i < MAX_TABS && (!picksMode() || i >= tabCount()))) return;
                 if (drawer.open) closeDrawer();
                 topIndex = i;
@@ -2292,6 +2315,15 @@ final class HomeView extends ViewGroup implements Choreographer.FrameCallback, H
         if (lTab == null) return;
         float pad = 26 * k, tabTop = L_TABBAR_TOP * k, tabBottom = (L_TABBAR_TOP + L_TABBAR_H) * k;
         float x = MARGIN * k - pad;
+        if (picksMode()) {
+            float sb = tabBottom - tabTop;
+            topRects[TOP_SEARCH].set(MARGIN * k, tabTop, MARGIN * k + sb, tabBottom);
+            snap(topRects[TOP_SEARCH]);
+            x = topRects[TOP_SEARCH].right + 4 * k;
+            Symbols.warm(getContext(), "search", 28 * k);
+        } else {
+            topRects[TOP_SEARCH].setEmpty();
+        }
         int n = tabCount();
         for (int i = 0; i < n; i++) {
             String label = tabLabel(i);
@@ -2414,7 +2446,7 @@ final class HomeView extends ViewGroup implements Choreographer.FrameCallback, H
             }
             layoutLight();
         }
-        boolean lost = !picksMode() && (zone == Z_CARDS || (zone == Z_TOP && topIndex < MAX_TABS));
+        boolean lost = !picksMode() && (zone == Z_CARDS || (zone == Z_TOP && (topIndex < MAX_TABS || topIndex == TOP_SEARCH)));
         if (modeChanged || lost) zone = Z_SHELF;
         updateCards();
         if (modeChanged) {
@@ -2499,7 +2531,7 @@ final class HomeView extends ViewGroup implements Choreographer.FrameCallback, H
             cardIndex = 0;
             aim(cardOpen, 0, true);
             cardScroll.snap(0);
-            if (zone == Z_TOP && topIndex < MAX_TABS) topIndex = 0;
+            if (zone == Z_TOP && (topIndex < MAX_TABS || topIndex == TOP_SEARCH)) topIndex = 0;
             layoutLight();
         }
         updateCards();
@@ -2591,6 +2623,21 @@ final class HomeView extends ViewGroup implements Choreographer.FrameCallback, H
                 titleRight = wxX + sw + 10 * k + lHeaderClock.measureText(deg);
             }
         }
+        RectF sr = topRects[TOP_SEARCH];
+        float sf = Ui.clamp(topFocus[TOP_SEARCH].value);
+        if (sf > 0.01f) {
+            float s = 1 + 0.08f * sf, rad = sr.width() / 2 * s;
+            cell.set(sr.centerX() - rad, sr.centerY() - rad, sr.centerX() + rad, sr.centerY() + rad);
+            tmp.set(cell);
+            tmp.offset(0, 8 * k * sf);
+            shadow.setColor(Ui.alpha(0xFF000000, tone(0.22f, 0.4f) * sf));
+            shadows.draw(c, tmp, rad, SHADOW_BLUR * k, shadow);
+            fill.setShader(null);
+            fill.setColor(Ui.alpha(0xFFFFFFFF, sf));
+            c.drawCircle(cell.centerX(), cell.centerY(), rad, fill);
+        }
+        Symbols.draw(getContext(), c, "search", sr.centerX(), sr.centerY(), 28 * k * (1 + 0.08f * sf),
+                Ui.blend(tone(L_DIM, 0xCCFFFFFF), L_INK, sf));
         float focus = Ui.clamp(topFocus[tab].value);
         int nTabs = tabCount();
         for (int i = 0; i < nTabs; i++) {
@@ -2917,13 +2964,15 @@ final class HomeView extends ViewGroup implements Choreographer.FrameCallback, H
                     int next = topIndex;
                     int nTabs = tabCount();
                     if (dx > 0) {
-                        if (picksMode() && topIndex < nTabs - 1) next = topIndex + 1;
+                        if (picksMode() && topIndex == TOP_SEARCH) next = 0;
+                        else if (picksMode() && topIndex < nTabs - 1) next = topIndex + 1;
                         else if (topIndex < MAX_TABS && !lightButtons.isEmpty()) next = MAX_TABS;
                         else if (topIndex >= MAX_TABS && topIndex < MAX_TABS + lightButtons.size() - 1) next = topIndex + 1;
                     } else {
-                        if (topIndex > MAX_TABS) next = topIndex - 1;
+                        if (topIndex > MAX_TABS && topIndex < TOP_SEARCH) next = topIndex - 1;
                         else if (topIndex == MAX_TABS && picksMode()) next = nTabs - 1;
                         else if (picksMode() && topIndex > 0 && topIndex < nTabs) next = topIndex - 1;
+                        else if (picksMode() && topIndex == 0) next = TOP_SEARCH;
                     }
                     if (next == topIndex) return true;
                     topIndex = next;
@@ -2935,7 +2984,7 @@ final class HomeView extends ViewGroup implements Choreographer.FrameCallback, H
                         zone = Z_CARDS;
                         cardIndex = nearest(cardRects, cards.size(), topRects[topIndex].centerX());
                     }
-                } else if (topIndex < MAX_TABS && !lightButtons.isEmpty()) {
+                } else if ((topIndex < MAX_TABS || topIndex == TOP_SEARCH) && !lightButtons.isEmpty()) {
                     topIndex = MAX_TABS;
                 } else {
                     return true;

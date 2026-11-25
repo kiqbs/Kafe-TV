@@ -18,7 +18,7 @@ MAP = {
     "check": ("check", 0), "play": ("play_arrow", 1), "tv_settings": ("display_settings", 1),
     "sunrise": ("wb_twilight", 1), "sunset": ("wb_twilight", 1),
     "live_tv": ("live_tv", 1),
-    "keystone": ("settings_overscan", 1), "cast": ("cast", 1),
+    "keystone": ("settings_overscan", 1), "cast": ("cast", 1), "search": ("search", 0),
 }
 
 
