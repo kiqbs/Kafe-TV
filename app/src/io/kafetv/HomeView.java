@@ -61,7 +61,7 @@ import java.util.concurrent.Executors;
  */
 final class HomeView extends ViewGroup implements Choreographer.FrameCallback, HomeData.Listener, Recs.Listener {
     private static final float MARGIN = 80, CONTENT_R = 1840;
-    private static final float SHELF_PAD = 40, TILE_GAP = 48, TILE_RADIUS = 22, FOCUS_GROW = 0.2f;
+    private static final float SHELF_PAD = 40, TILE_GAP = 48, TILE_RADIUS = 22, PLATTER_RADIUS = 36, FOCUS_GROW = 0.2f;
     private static final float SHIFT = 560;
     static final int SMOKE = 0xFF111113, INK = 0xFF1C1C1E, WHITE = 0xFFF5F5F7;
     static final int L_INK = 0xFF1D1D1F, L_DIM = 0xFF6E6E73, L_FAINT = 0xFF8E8E93;
@@ -76,7 +76,7 @@ final class HomeView extends ViewGroup implements Choreographer.FrameCallback, H
     private static final float L_TITLE_BASE = 130, L_TABBAR_TOP = 158, L_TABBAR_H = 68, L_CARDS_TOP = 262, L_CARD_H = 442;
     private static final float L_TALL_W = 320, L_CARD_GAP = 40, L_BUTTON = 68, L_BUTTON_GAP = 20, L_BUTTON_CY = 103;
     private static final float L_PLATTER_TOP = 814, L_TILE_H = 126;
-    private static final float L_DATE_BASE = 310, L_CLOCK_TOP = 344, L_WEATHER_BASE = 564, L_QUOTES_BASE = 628;
+    private static final float L_DATE_BASE = 96, L_CLOCK_TOP = 130, L_WEATHER_BASE = 350, L_QUOTES_BASE = 414;
     private static final int MAX_TABS = 4, TOP_SEARCH = MAX_TABS + HomeApps.MAX_TOP;
     private static String[] tabs;
     private static int tabsGeneration = -1;
@@ -1093,7 +1093,7 @@ final class HomeView extends ViewGroup implements Choreographer.FrameCallback, H
 
     private void drawPlatter(Canvas c) {
         if (shelf.isEmpty()) return;
-        float radius = (TILE_RADIUS + SHELF_PAD) * k;
+        float radius = PLATTER_RADIUS * k;
         tmp.set(platterRect);
         tmp.offset(0, 18 * k);
         shadow.setColor(tone(0x1F000000, 0x52000000));
