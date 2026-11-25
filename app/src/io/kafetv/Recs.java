@@ -78,6 +78,25 @@ final class Recs {
 
     interface Listener { void onRecs(); }
 
+    static final class SearchResult {
+        final Pick pick;
+        final String date;
+        final String year;
+        final String overview;
+        final double voteAverage;
+        String unavailable;
+
+        SearchResult(Pick pick, String date, String overview, double voteAverage) {
+            this.pick = pick;
+            this.date = date == null ? "" : date;
+            this.year = this.date.length() >= 4 ? this.date.substring(0, 4) : "";
+            this.overview = overview == null ? "" : overview.trim();
+            this.voteAverage = voteAverage;
+        }
+    }
+
+    private static final int MAX_SEARCH_RESULTS = 20;
+
     private static final String API = "https://api.tmdb.org/3";
     static final int MAX_CARDS = 6;
     private static final String IMAGES = "https://image.tmdb.org/t/p/" + (Backdrop.W <= 1280 ? "w1280" : "original");
@@ -1075,6 +1094,98 @@ final class Recs {
         String key = key();
         if (key.isEmpty()) throw new IOException("no TMDB key");
         return request(path, key);
+    }
+
+    List<SearchResult> search(String query) throws IOException, org.json.JSONException {
+        String q = query == null ? "" : query.trim();
+        if (q.isEmpty()) return new ArrayList<>();
+        JSONObject root = tmdbGet("/search/multi?query=" + URLEncoder.encode(q, "UTF-8")
+                + "&language=" + lang() + "&include_adult=false");
+        JSONArray results = root.optJSONArray("results");
+        List<SearchResult> out = new ArrayList<>();
+        if (results == null) return out;
+        for (int i = 0; i < results.length() && out.size() < MAX_SEARCH_RESULTS; i++) {
+            JSONObject o = results.optJSONObject(i);
+            if (o == null) continue;
+            String kind = o.optString("media_type", "");
+            if (!"movie".equals(kind) && !"tv".equals(kind)) continue;
+            int id = o.optInt("id", 0);
+            String title = o.optString("movie".equals(kind) ? "title" : "name", "").trim();
+            if (id <= 0 || title.isEmpty()) continue;
+            Pick p = new Pick();
+            p.id = id;
+            p.kind = kind;
+            p.title = title;
+            String poster = o.optString("poster_path", "");
+            if (!poster.isEmpty() && !"null".equals(poster)) p.poster = poster;
+            String date = o.optString("movie".equals(kind) ? "release_date" : "first_air_date", "");
+            String overview = o.optString("overview", "").trim();
+            double voteAverage = o.optDouble("vote_average", 0);
+            out.add(new SearchResult(p, date, overview, voteAverage));
+        }
+        return out;
+    }
+
+    void resolveSearch(SearchResult r) {
+        Pick p = r.pick;
+        try {
+            String nuvio = nuvioPkg(context);
+            String append = nuvio != null ? "external_ids" : "external_ids,watch/providers";
+            JSONObject o = tmdbGet("/" + p.kind + "/" + p.id
+                    + "?language=" + lang() + "&append_to_response=" + append);
+            p.title = localizedTitle(p, o);
+            JSONObject ext = o.optJSONObject("external_ids");
+            String imdb = ext != null ? ext.optString("imdb_id", "") : o.optString("imdb_id", "");
+            if (imdb.startsWith("tt")) p.imdb = imdb;
+
+            if (nuvio != null) {
+                p.app = "nuvio";
+                p.pkg = nuvio;
+                p.link = null;
+                return;
+            }
+
+            JSONObject wp = o.optJSONObject("watch/providers");
+            JSONObject results = wp == null ? null : wp.optJSONObject("results");
+            JSONObject region = results == null ? null : results.optJSONObject(REGION);
+            if (region != null) {
+                android.content.pm.PackageManager pm = context.getPackageManager();
+                List<String> availableNames = new ArrayList<>();
+                for (String bucket : new String[] {"flatrate", "free", "ads", "rent"}) {
+                    JSONArray arr = region.optJSONArray(bucket);
+                    if (arr == null) continue;
+                    for (int i = 0; i < arr.length(); i++) {
+                        JSONObject prov = arr.optJSONObject(i);
+                        if (prov == null) continue;
+                        String pName = prov.optString("provider_name", "").trim();
+                        int pId = prov.optInt("provider_id", 0);
+                        String[] s = service(pName, pId);
+                        if (s != null && HomeApps.launchIntent(pm, s[2]) != null) {
+                            p.app = s[1];
+                            p.pkg = s[2];
+                            p.link = null;
+                            return;
+                        }
+                        String display = s != null && SERVICE_NAME.containsKey(s[1]) ? SERVICE_NAME.get(s[1]) : pName;
+                        if (!display.isEmpty() && !availableNames.contains(display) && availableNames.size() < 2) {
+                            availableNames.add(display);
+                        }
+                    }
+                }
+                if (!availableNames.isEmpty()) r.unavailable = String.join(", ", availableNames);
+            }
+        } catch (Exception e) {
+            AppLog.w("search resolve: " + e.getMessage());
+        }
+    }
+
+    static String searchStatus(Context c, SearchResult r) {
+        if (r == null) return "";
+        if (r.pick.pkg != null) return Ui.trf("Open in {app}", "app", targetName(c, r.pick));
+        if (r.unavailable != null && !r.unavailable.isEmpty()) {
+            return Ui.trf("Available on {app} · app not installed", "app", r.unavailable);
+        }
+        return Ui.tr("No compatible app available");
     }
 
     private static final String REJECTED = "TMDB rejected the key";
