@@ -1,6 +1,5 @@
 package io.kafetv;
 
-import android.app.job.JobScheduler;
 import android.content.BroadcastReceiver;
 import android.content.Context;
 import android.content.Intent;
@@ -13,20 +12,13 @@ public class HomeReceiver extends BroadcastReceiver {
         String action = intent.getAction();
         if (Intent.ACTION_BOOT_COMPLETED.equals(action)) {
             HomeMode.bootCheck(context);
-            cancelLegacyUpdateJob(context);
         } else if (Intent.ACTION_MY_PACKAGE_REPLACED.equals(action)) {
             HomeMode.verify(context);   // app updated: complete Kafe TV mode if something is missing
             HomeMode.ensureRemoteService(context, 3_000);
-            cancelLegacyUpdateJob(context);
         } else if (SleepTimer.ACTION.equals(action)) {
             long setAt = intent.getLongExtra("setAt", 0);
             later(() -> SleepTimer.fire(context, setAt));   // ADB is network
         }
-    }
-
-    private static void cancelLegacyUpdateJob(Context c) {
-        JobScheduler js = c.getSystemService(JobScheduler.class);
-        if (js != null) js.cancel(2900);
     }
 
     /** Off the main thread, with the notice held open until it's done. */

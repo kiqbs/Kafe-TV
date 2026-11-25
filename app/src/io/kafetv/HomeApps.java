@@ -17,8 +17,6 @@ import android.graphics.Canvas;
 import android.graphics.LinearGradient;
 import android.graphics.Matrix;
 import android.graphics.Paint;
-import android.graphics.RadialGradient;
-import android.graphics.RectF;
 import android.graphics.Shader;
 import android.graphics.drawable.AdaptiveIconDrawable;
 import android.graphics.drawable.Drawable;
@@ -72,7 +70,8 @@ final class HomeApps {
         Bitmap tile;        // 16:9 card (apps and specials): set with setTile
         BitmapShader tileShader;   // the card's, for its rounded corners (made with the card, never while drawing)
         Bitmap logo;        // colored logo with no background (shelf); null = use the card
-        Bitmap logoDark;    // version for a light background (YouTube's white icon), if any
+        Bitmap logoRest, logoFocused; // cached downscaled logos for the current shelf tile width
+        int logoTileW;
         float logoInk;      // fraction of the logo with ink (thin logos are drawn larger, with the same "weight")
         float logoScale = 1; // size tweak by eye (compact logos need more)
         boolean connected = true;
@@ -84,44 +83,44 @@ final class HomeApps {
     }
 
     /**
-     * Apps on the home shelf, in this order, when installed (the first FEW_APPS): key, name, package, brand color (for
-     * its logo on glass) and how to lift the logo from the app's TV art: "tint" = a white logo takes the art's
-     * background color (Prime Video, Globoplay); "play" = the white triangle inside the red button stays white
-     * (YouTube); "white" = only the white of the art, for a white logo over a busy gradient (Kinopoisk); empty = the
-     * art's colors as they are. Last, a visual size tweak for the logo. Edit freely.
+     * Apps on the home shelf, in this order, when installed (the first FEW_APPS): key, name, package, how to lift the
+     * logo from the app's TV art ("tint" = a white logo takes the art's background color; "play" = the white triangle
+     * inside the red button stays white; "white" = only the white of the art, over a busy gradient; empty = the art's
+     * colors as they are), and a visual size tweak for the logo. Edit freely.
      */
     private static final String[][] SHELF = {
-        {"netflix", "Netflix", "com.netflix.ninja", "E50914", "", "1"},
-        {"youtube", "YouTube", "com.google.android.youtube.tv", "FF0033", "play", "1"},
-        {"youtube", "YouTube", "com.amazon.firetv.youtube", "FF0033", "play", "1"},
-        {"smarttube", "SmartTube", "org.smarttube.stable", "FF0033", "play", "1"},
-        {"smarttube", "SmartTube", "com.liskovsoft.smarttubetv.beta", "FF0033", "play", "1"},
-        {"prime", "Prime Video", "com.amazon.amazonvideo.livingroom", "1A98FF", "tint", "0.96"},
-        {"prime", "Prime Video", "com.amazon.firebat", "1A98FF", "tint", "0.96"},
-        {"prime", "Prime Video", "com.amazon.avod", "1A98FF", "tint", "0.96"},
-        {"disney", "Disney+", "com.disney.disneyplus", "1838C8", "", "1"},
-        {"max", "Max", "com.wbd.stream", "6C3BE0", "", "1.32"},
-        {"max", "HBO Max", "com.hbo.hbonow", "6C3BE0", "", "1.32"},
-        {"appletv", "Apple TV", "com.apple.atve.androidtv.appletv", "B8BCC6", "", "1.1"},
-        {"appletv", "Apple TV", "com.apple.atve.sony.appletv", "B8BCC6", "", "1.1"},   // Sony's own build
-        {"appletv", "Apple TV", "com.apple.atve.amazon.appletv", "B8BCC6", "", "1.1"},
-        {"hulu", "Hulu", "com.hulu.livingroomplus", "1CE783", "", "1"},
-        {"hulu", "Hulu", "com.hulu.plus", "1CE783", "", "1"},
-        {"paramount", "Paramount+", "com.cbs.ott", "0064FF", "", "1"},
-        {"paramount", "Paramount+", "com.cbs.ca", "0064FF", "", "1"},          // Paramount+ outside the US (a Sony in the UK; Canada)
-        {"now", "NOW", "com.bskyb.nowtv.beta", "1B9C8E", "", "1"},              // UK: Sky's NOW
-        {"peacock", "Peacock", "com.peacocktv.peacockandroid", "6E55DC", "", "1"},
-        {"peacock", "Peacock", "com.peacock.peacockfiretv", "6E55DC", "", "1"},
-        {"globoplay", "Globoplay", "com.globo.globotv", "FF5A1F", "tint", "1"},
-        {"kinopoisk", "Кинопоиск", "ru.kinopoisk.tv", "FF5500", "white", "1"},
-        {"okko", "Okko", "ru.more.play", "6D43FF", "", "1"},
-        {"premier", "Premier", "gpm.tnt_premier", "FF2D55", "", "1"},
-        {"amediateka", "Амедиатека", "ru.amediateka", "E31E24", "", "1"},
-        {"wink", "Wink", "ru.rt.video.app.tv", "FF5A1F", "", "1"},
-        {"spotify", "Spotify", "com.spotify.tv.android", "1DB954", "", "1"},
-        {"crunchyroll", "Crunchyroll", "com.crunchyroll.crunchyroid", "F47521", "", "1"},
-        {"nuvio", "Nuvio", "com.nuvio.tv", "6C3BE0", "", "1"},
-        {"localsend", "LocalSend", "org.localsend.localsend_app", "008080", "", "1"},
+        {"netflix", "Netflix", "com.netflix.ninja", "", "1"},
+        {"youtube", "YouTube", "com.google.android.youtube.tv", "play", "1"},
+        {"youtube", "YouTube", "com.amazon.firetv.youtube", "play", "1"},
+        {"smarttube", "SmartTube", "org.smarttube.stable", "play", "1"},
+        {"smarttube", "SmartTube", "com.liskovsoft.smarttubetv.beta", "play", "1"},
+        {"prime", "Prime Video", "com.amazon.amazonvideo.livingroom", "tint", "0.96"},
+        {"prime", "Prime Video", "com.amazon.firebat", "tint", "0.96"},
+        {"prime", "Prime Video", "com.amazon.avod", "tint", "0.96"},
+        {"disney", "Disney+", "com.disney.disneyplus", "", "1"},
+        {"max", "Max", "com.wbd.stream", "", "1.32"},
+        {"max", "HBO Max", "com.hbo.hbonow", "", "1.32"},
+        {"appletv", "Apple TV", "com.apple.atve.androidtv.appletv", "", "1.1"},
+        {"appletv", "Apple TV", "com.apple.atve.sony.appletv", "", "1.1"},   // Sony's own build
+        {"appletv", "Apple TV", "com.apple.atve.amazon.appletv", "", "1.1"},
+        {"hulu", "Hulu", "com.hulu.livingroomplus", "", "1"},
+        {"hulu", "Hulu", "com.hulu.plus", "", "1"},
+        {"paramount", "Paramount+", "com.cbs.ott", "", "1"},
+        {"paramount", "Paramount+", "com.cbs.ca", "", "1"},          // Paramount+ outside the US (a Sony in the UK; Canada)
+        {"now", "NOW", "com.bskyb.nowtv.beta", "", "1"},              // UK: Sky's NOW
+        {"peacock", "Peacock", "com.peacocktv.peacockandroid", "", "1"},
+        {"peacock", "Peacock", "com.peacock.peacockfiretv", "", "1"},
+        {"globoplay", "Globoplay", "com.globo.globotv", "tint", "1"},
+        {"kinopoisk", "Кинопоиск", "ru.kinopoisk.tv", "white", "1"},
+        {"okko", "Okko", "ru.more.play", "", "1"},
+        {"premier", "Premier", "gpm.tnt_premier", "", "1"},
+        {"amediateka", "Амедиатека", "ru.amediateka", "", "1"},
+        {"wink", "Wink", "ru.rt.video.app.tv", "", "1"},
+        {"spotify", "Spotify", "com.spotify.tv.android", "", "1"},
+        {"crunchyroll", "Crunchyroll", "com.crunchyroll.crunchyroid", "", "1"},
+        {"nuvio", "Nuvio", "com.nuvio.tv", "", "1"},
+        {"nuvio", "Nuvio", "com.nuvio.app", "", "1"},
+        {"localsend", "LocalSend", "org.localsend.localsend_app", "", "1"},
     };
     /**
      * Apps the shelf shows at once (it scrolls for the rest): 8, today's smallest tiles (178 wide in HomeView's 1760 of
@@ -170,8 +169,16 @@ final class HomeApps {
     private static final Set<String> SYSTEM_SHOWN = new HashSet<>(java.util.Arrays.asList(
             "com.amazon.venezia"));                 // Amazon Appstore
 
-    private static final Map<String, Bitmap> TILES = new HashMap<>();   // key → ready card
-    private static final Map<String, Bitmap> LOGOS = new HashMap<>();   // key → colored logo with no background
+    private static final Map<String, Bitmap> TILES = new HashMap<>();       // key → ready card
+    private static final Map<String, Bitmap> LOGOS = new HashMap<>();       // key → colored logo with no background
+    private static final Map<String, Float> LOGO_INKS = new HashMap<>();    // key → sampled ink fraction
+
+    static void trim(Set<String> keepKeys) {
+        synchronized (TILES) {
+            if (keepKeys == null || keepKeys.isEmpty()) TILES.clear();
+            else TILES.keySet().retainAll(keepKeys);
+        }
+    }
 
     /**
      * Home screen apps. `extract`: also lifts the logos that are not on disk yet (slow: background only); without it,
@@ -194,15 +201,14 @@ final class HomeApps {
                 // An app picked in Settings > Shelf that isn't in SHELF: its own name and TV art.
                 it.key = pkg;
                 it.label = ri != null ? String.valueOf(ri.loadLabel(pm)) : pkg;
-                it.setTile(appTile(c, null, pkg, 0));
+                it.setTile(appTile(c, null, pkg));
             } else {
                 it.key = d[0];
                 it.label = d[1];
-                it.logo = shelfLogo(c, d[0], d[2], d[4], extract);
-                if (it.logo == null) it.setTile(appTile(c, d[0], d[2], 0xFF000000 | Integer.parseInt(d[3], 16)));
-                if (it.logo != null) it.logoInk = ink(it.logo);
-                it.logoDark = ownLogoCached(c, d[0] + "-dark");
-                it.logoScale = Float.parseFloat(d[5]);
+                it.logo = shelfLogo(c, d[0], d[2], d[3], extract);
+                if (it.logo == null) it.setTile(appTile(c, d[0], d[2]));
+                if (it.logo != null) it.logoInk = logoInk(d[0], it.logo);
+                it.logoScale = Float.parseFloat(d[4]);
             }
             items.add(it);
         }
@@ -258,11 +264,11 @@ final class HomeApps {
             TOP_NOTIFICATIONS, TOP_SETTINGS));
     static final int MAX_TOP = TOP_EDITABLE.size() + TOP_FIXED.size();
 
-    /** The keys of the editable top buttons, in order (Settings > Top Buttons; by default Live TV and HDMI Inputs). */
     static boolean hasInputs(Context c) {
         return !inputs(c, true).isEmpty();
     }
 
+    /** The keys of the editable top buttons, in order (Settings > Top Buttons; by default Live TV and HDMI Inputs). */
     static List<String> topEditableKeys() {
         List<String> saved = Prefs.topButtons();
         if (saved == null) return TOP_DEFAULT;
@@ -308,17 +314,6 @@ final class HomeApps {
         return out;
     }
 
-    /** Live TV, the HDMI inputs with a device sending a signal, and All Apps. */
-    static List<Item> shortcuts(Context c) {
-        List<Item> items = new ArrayList<>();
-        if (liveTv(c) != null) {
-            items.add(shortcut(LIVE_TV, "live", Ui.tr("Live TV"), "tv"));
-        }
-        items.addAll(inputs(c));
-        items.add(shortcut(ALL_APPS, "all", Ui.tr("All Apps"), "apps"));
-        return items;
-    }
-
     private static Item shortcut(int kind, String key, String label, String symbol) {
         Item it = new Item();
         it.kind = kind;
@@ -333,14 +328,9 @@ final class HomeApps {
         return shortcut(kind, key, label, symbol);
     }
 
-    /** Kafe TV settings, in the corner of the home screen. */
     /** The TV's own settings (android.settings.SETTINGS). */
     static Item tvSettings() {
         return shortcut(ANDROID_SETTINGS, "tv-settings", Ui.tr("TV Settings"), "tv_settings");
-    }
-
-    static Item settings() {
-        return shortcut(SETTINGS, "settings", Ui.tr("Settings"), "settings");
     }
 
     /** Shortcuts in the bottom drawer. */
@@ -390,10 +380,6 @@ final class HomeApps {
         if (liveTv(c) != null) items.add(shortcut(LIVE_TV, "live", Ui.tr("Live TV"), "tv"));
         items.addAll(inputs(c, true));
         return items;
-    }
-
-    private static List<Item> inputs(Context c) {
-        return inputs(c, false);
     }
 
     /**
@@ -550,15 +536,15 @@ final class HomeApps {
             it.pkg = pkg;
             it.key = pkg;
             it.label = app[1];
-            it.setTile(appTile(c, null, pkg, 0));
+            it.setTile(appTile(c, null, pkg));
             items.add(it);
         }
         Collections.sort(items, (a, b) -> a.label.toLowerCase(Locale.ROOT).compareTo(b.label.toLowerCase(Locale.ROOT)));
-        synchronized (HomeApps.class) {
+        synchronized (TILES) {
             TILES.keySet().removeIf(k -> k.contains(".") && !seen.contains(k));
         }
         Item own = shortcut(SETTINGS, "kafetv-settings", "Kafe TV", null);
-        own.setTile(appTile(c, "kafetv-settings", c.getPackageName(), 0));
+        own.setTile(appTile(c, "kafetv-settings", c.getPackageName()));
         items.add(own);
         return items;
     }
@@ -759,24 +745,32 @@ final class HomeApps {
         PackageManager pm = c.getPackageManager();
         List<String[]> out = new ArrayList<>();
         Set<String> seen = new HashSet<>();
-        Intent tv = new Intent(Intent.ACTION_MAIN).addCategory(Intent.CATEGORY_LEANBACK_LAUNCHER);
-        for (ResolveInfo ri : pm.queryIntentActivities(tv, 0)) {
-            String pkg = ri.activityInfo.packageName;
-            if (seen.add(pkg)) out.add(new String[] {pkg, String.valueOf(ri.loadLabel(pm))});
-        }
-        Intent phone = new Intent(Intent.ACTION_MAIN).addCategory(Intent.CATEGORY_LAUNCHER);
-        for (ResolveInfo ri : pm.queryIntentActivities(phone, 0)) {
-            String pkg = ri.activityInfo.packageName;
-            boolean system = (ri.activityInfo.applicationInfo.flags & ApplicationInfo.FLAG_SYSTEM) != 0;
-            if ((system && !SYSTEM_SHOWN.contains(pkg)) || !seen.add(pkg)) continue;
-            out.add(new String[] {pkg, String.valueOf(ri.loadLabel(pm))});
+        try {
+            Intent tv = new Intent(Intent.ACTION_MAIN).addCategory(Intent.CATEGORY_LEANBACK_LAUNCHER);
+            for (ResolveInfo ri : pm.queryIntentActivities(tv, 0)) {
+                String pkg = ri.activityInfo.packageName;
+                if (seen.add(pkg)) out.add(new String[] {pkg, String.valueOf(ri.loadLabel(pm))});
+            }
+            Intent phone = new Intent(Intent.ACTION_MAIN).addCategory(Intent.CATEGORY_LAUNCHER);
+            for (ResolveInfo ri : pm.queryIntentActivities(phone, 0)) {
+                String pkg = ri.activityInfo.packageName;
+                boolean system = (ri.activityInfo.applicationInfo.flags & ApplicationInfo.FLAG_SYSTEM) != 0;
+                if ((system && !SYSTEM_SHOWN.contains(pkg)) || !seen.add(pkg)) continue;
+                out.add(new String[] {pkg, String.valueOf(ri.loadLabel(pm))});
+            }
+        } catch (RuntimeException e) {
+            AppLog.w("launchable apps: " + e.getMessage());
         }
         return out;
     }
 
     static Intent launchIntent(PackageManager pm, String pkg) {
-        Intent intent = pm.getLeanbackLaunchIntentForPackage(pkg);
-        return intent != null ? intent : pm.getLaunchIntentForPackage(pkg);
+        try {
+            Intent intent = pm.getLeanbackLaunchIntentForPackage(pkg);
+            return intent != null ? intent : pm.getLaunchIntentForPackage(pkg);
+        } catch (RuntimeException e) {
+            return null;
+        }
     }
 
     // MARK: - Colored logos (shelf)
@@ -837,12 +831,27 @@ final class HomeApps {
         }
     }
 
-    /** Fraction (0 to 1) of the logo's pixels that have ink, by sampling. */
+    /** Cached fraction (0 to 1) of the logo's pixels that have ink, computed once per logo key. */
+    private static float logoInk(String key, Bitmap logo) {
+        synchronized (LOGO_INKS) {
+            Float cached = LOGO_INKS.get(key);
+            if (cached != null) return cached;
+        }
+        float v = ink(logo);
+        synchronized (LOGO_INKS) {
+            LOGO_INKS.put(key, v);
+        }
+        return v;
+    }
+
     private static float ink(Bitmap logo) {
         int w = logo.getWidth(), h = logo.getHeight(), hits = 0, total = 0;
-        for (int y = 0; y < h; y += Math.max(1, h / 48)) {
-            for (int x = 0; x < w; x += Math.max(1, w / 96)) {
-                if ((logo.getPixel(x, y) >>> 24) > 128) hits++;
+        int stepY = Math.max(1, h / 48), stepX = Math.max(1, w / 96);
+        int[] row = new int[w];
+        for (int y = 0; y < h; y += stepY) {
+            logo.getPixels(row, 0, w, 0, y, w, 1);
+            for (int x = 0; x < w; x += stepX) {
+                if ((row[x] >>> 24) > 128) hits++;
                 total++;
             }
         }
@@ -917,18 +926,18 @@ final class HomeApps {
                 float a;
                 if (white) {
                     // Only what is white is ink: on a busy gradient the distance from the background says nothing.
-                    a = smoothstep(0.55f, 0.85f, lum(col)) * (1 - smoothstep(0.12f, 0.3f, sat(col)));
+                    a = Ui.smoothstep(0.55f, 0.85f, lum(col)) * (1 - Ui.smoothstep(0.12f, 0.3f, sat(col)));
                     if (a <= 0.004f) continue;
                     col[0] = col[1] = col[2] = 1f;
                 } else {
                     // Is there ink here (the old thresholds, on the nearby ink), and how much of this pixel it covers
                     // (its distance against that ink's): solid parts stay opaque, edges keep their anti-aliasing.
-                    float gate = smoothstep(0.07f, 0.22f, near[idx]);
+                    float gate = Ui.smoothstep(0.07f, 0.22f, near[idx]);
                     if (gate <= 0.004f) continue;
-                    a = gate * clamp((dist[idx] - 0.04f) / (0.85f * (near[idx] - 0.04f)));
+                    a = gate * Ui.clamp((dist[idx] - 0.04f) / (0.85f * (near[idx] - 0.04f)));
                     if (a <= 0.004f) continue;
                     background(bg, x, y, w, h, top, bottom, left, right);
-                    for (int i = 0; i < 3; i++) col[i] = clamp((col[i] - (1 - a) * bg[i]) / a);   // no background halo
+                    for (int i = 0; i < 3; i++) col[i] = Ui.clamp((col[i] - (1 - a) * bg[i]) / a);   // no background halo
                     float l = lum(col), s = sat(col);
                     if (bgLum > 0.6f && l < 0.42f && s < 0.3f) {
                         col[0] = col[1] = col[2] = 1f;                  // black text on a light background → white
@@ -1054,9 +1063,11 @@ final class HomeApps {
 
     private static Bitmap trimLogo(Bitmap b) {
         Bitmap t = trim(b);
+        if (t != b) b.recycle();
         int pad = Math.max(2, Math.round(Math.max(t.getWidth(), t.getHeight()) * 0.02f));
         Bitmap out = Bitmap.createBitmap(t.getWidth() + 2 * pad, t.getHeight() + 2 * pad, Bitmap.Config.ARGB_8888);
         new Canvas(out).drawBitmap(t, pad, pad, null);
+        t.recycle();
         return out;
     }
 
@@ -1103,25 +1114,25 @@ final class HomeApps {
         out[2] = (c & 255) / 255f;
     }
 
-    private static float smoothstep(float e0, float e1, float x) {
-        float t = clamp((x - e0) / (e1 - e0));
-        return t * t * (3 - 2 * t);
-    }
-
-    private static float clamp(float v) {
-        return Math.max(0, Math.min(1, v));
-    }
-
     // MARK: - Cards
 
-    private static synchronized Bitmap appTile(Context c, String key, String pkg, int brand) {
+    private static Bitmap appTile(Context c, String key, String pkg) {
         String cacheKey = key != null ? key : pkg;
-        if (TILES.containsKey(cacheKey)) return TILES.get(cacheKey);
-        Bitmap logo = key == null ? null : ownLogo(c, key);
-        Bitmap tile = logo != null ? logoTile(logo, brand) : bannerTile(c, pkg);
+        synchronized (TILES) {
+            Bitmap cached = TILES.get(cacheKey);
+            if (cached != null) return cached;
+        }
+        Bitmap tile = bannerTile(c, pkg);
         if (tile == null) tile = iconTile(c, pkg);
         tile.setHasMipMap(true);
-        TILES.put(cacheKey, tile);
+        synchronized (TILES) {
+            Bitmap existing = TILES.get(cacheKey);
+            if (existing != null) {
+                tile.recycle();
+                return existing;
+            }
+            TILES.put(cacheKey, tile);
+        }
         return tile;
     }
 
@@ -1163,7 +1174,7 @@ final class HomeApps {
                 }
             }
             if (icon == null) icon = pm.getApplicationIcon(ai);
-        } catch (PackageManager.NameNotFoundException ignored) {
+        } catch (PackageManager.NameNotFoundException | RuntimeException ignored) {
         }
         if (icon == null) return darkTile(TILE_W, TILE_H);
         boolean adaptive = icon instanceof AdaptiveIconDrawable;
@@ -1195,6 +1206,8 @@ final class HomeApps {
             Paint p = new Paint(Paint.ANTI_ALIAS_FLAG);
             p.setShader(shader);
             canvas.drawRoundRect(x, y, x + size, y + size, size * 0.2237f, size * 0.2237f, p);
+            p.setShader(null);
+            layers.recycle();
         } else {
             // Legacy icon (a free-form drawing with transparency): smaller, no frame.
             int s = Math.round(th * 0.46f);
@@ -1221,24 +1234,6 @@ final class HomeApps {
         return out;
     }
 
-    /** The official logo (no background) on dark glass with a faint brand tint coming from below. */
-    private static Bitmap logoTile(Bitmap logo, int brand) {
-        Bitmap b = darkTile(TILE_W, TILE_H);
-        Canvas canvas = new Canvas(b);
-        Paint glow = new Paint();
-        glow.setShader(new RadialGradient(TILE_W / 2f, TILE_H * 1.15f, TILE_W * 0.75f, Ui.alpha(brand, 0.38f), 0x00000000, Shader.TileMode.CLAMP));
-        canvas.drawRect(0, 0, TILE_W, TILE_H, glow);
-        boolean wide = logo.getWidth() > logo.getHeight() * 1.35f;
-        float maxW = TILE_W * (wide ? 0.62f : 0.4f), maxH = TILE_H * (wide ? 0.42f : 0.56f);
-        float scale = Math.min(maxW / logo.getWidth(), maxH / logo.getHeight());
-        // Filtered down to the exact size first, then drawn pixel for pixel.
-        Bitmap small = Ui.downscale(logo, Math.round(logo.getWidth() * scale), Math.round(logo.getHeight() * scale));
-        canvas.drawBitmap(small, Math.round((TILE_W - small.getWidth()) / 2f), Math.round((TILE_H - small.getHeight()) / 2f),
-                new Paint(Paint.FILTER_BITMAP_FLAG));
-        if (small != logo) small.recycle();
-        return b;
-    }
-
     private static Bitmap darkTile(int w, int h) {
         Bitmap b = Bitmap.createBitmap(w, h, Bitmap.Config.ARGB_8888);
         Paint bg = new Paint();
@@ -1248,18 +1243,6 @@ final class HomeApps {
     }
 
     /** Official logo (tools/logos.py): trims the transparent margins and scales it down to at most 512 px. */
-    /** The bundled logo, read once per process: reading it again on every load made a new image and filled caches. */
-    private static Bitmap ownLogoCached(Context c, String key) {
-        synchronized (LOGOS) {
-            if (LOGOS.containsKey("own:" + key)) return LOGOS.get("own:" + key);
-        }
-        Bitmap b = ownLogo(c, key);
-        synchronized (LOGOS) {
-            LOGOS.put("own:" + key, b);
-        }
-        return b;
-    }
-
     private static Bitmap ownLogo(Context c, String key) {
         try {
             BitmapFactory.Options bounds = new BitmapFactory.Options();
@@ -1276,9 +1259,16 @@ final class HomeApps {
                 b = BitmapFactory.decodeStream(in, null, opts);
             }
             if (b == null) return null;
-            b = trim(b);
+            Bitmap trimmed = trim(b);
+            if (trimmed != b) b.recycle();
+            b = trimmed;
             float scale = Math.min(1f, 512f / Math.max(b.getWidth(), b.getHeight()));
-            if (scale < 1f) b = Bitmap.createScaledBitmap(b, Math.max(1, Math.round(b.getWidth() * scale)), Math.max(1, Math.round(b.getHeight() * scale)), true);
+            if (scale < 1f) {
+                Bitmap scaled = Bitmap.createScaledBitmap(b, Math.max(1, Math.round(b.getWidth() * scale)),
+                        Math.max(1, Math.round(b.getHeight() * scale)), true);
+                if (scaled != b) b.recycle();
+                b = scaled;
+            }
             return b;
         } catch (IOException e) {
             return null;

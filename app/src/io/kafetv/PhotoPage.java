@@ -6,7 +6,6 @@ import org.json.JSONArray;
 import org.json.JSONException;
 import org.json.JSONObject;
 
-import java.io.ByteArrayOutputStream;
 import java.io.File;
 import java.io.FileInputStream;
 import java.io.FileOutputStream;
@@ -14,125 +13,59 @@ import java.io.IOException;
 import java.io.InputStream;
 import java.io.OutputStream;
 import java.net.InetAddress;
-import java.net.ServerSocket;
-import java.net.Socket;
-import java.net.SocketTimeoutException;
-import java.net.URLDecoder;
 import java.nio.charset.StandardCharsets;
-import java.security.SecureRandom;
-import java.util.Base64;
 import java.util.List;
 import java.util.Locale;
-import java.util.concurrent.atomic.AtomicInteger;
 import java.util.concurrent.atomic.AtomicLong;
 
 /**
- * The page a phone opens from the QR code in Home Settings > Screensaver > My Photos, to add or remove photos on the
- * TV over the local network: http://<TV LAN IP>:<ephemeral port>/<random token>. Stays open while the screen shows
+ * The page a phone opens from the QR code in Settings > Screensaver > My Photos, to add or remove photos on the TV
+ * over the local network: http://<TV LAN IP>:<ephemeral port>/<random token>. Stays open while the screen shows
  * (closing after 10 minutes of inactivity or when the screen is left). Uploads stream straight to disk in 16 KB chunks
  * so low-RAM TVs never buffer full photos in memory.
  */
 final class PhotoPage {
     /** Called on the page's own threads, never the UI's. */
     interface Listener {
-        /** A phone is uploading a photo right now. */
         void receiving();
-        /** Photos were added or removed on the TV. */
         void changed();
-        /** The page stopped (expired or closed). Called once. */
         void closed(PhotoPage page, boolean expired);
     }
 
     static final long OPEN_FOR = 10 * 60_000L;
-    private static final int MAX_HEAD = 8192, MAX_REQUESTS = 4000, MAX_ANSWERING = 6, BUF_SIZE = 16384;
+    private static final int MAX_REQUESTS = 4000, MAX_ANSWERING = 6, BUF_SIZE = 16384;
     private static final long MAX_UPLOAD = 25L * 1024L * 1024L;
     private static final long HEAD_DEADLINE_NS = 15_000_000_000L, UPLOAD_DEADLINE_NS = 60_000_000_000L;
 
     final String url;
     private final Context app;
-    private final ServerSocket server;
     private final String path;
     private final Listener listener;
-    private final AtomicInteger answering = new AtomicInteger();
+    private final LanServer server;
     private final AtomicLong uploadSeq = new AtomicLong();
-    private final AtomicLong untilNs = new AtomicLong();
-    private volatile boolean closed;
 
     PhotoPage(Context context, InetAddress lan, Listener listener) throws IOException {
         this.app = context.getApplicationContext();
         this.listener = listener;
-        byte[] random = new byte[12];
-        new SecureRandom().nextBytes(random);
-        path = "/" + Base64.getUrlEncoder().withoutPadding().encodeToString(random);
-        server = new ServerSocket(0, 8, lan);
-        url = "http://" + lan.getHostAddress() + ":" + server.getLocalPort() + path;
-        touch();
-        Thread t = new Thread(this::serve, "PhotoPage");
-        t.setDaemon(true);
-        t.start();
-    }
-
-    private void touch() {
-        untilNs.set(System.nanoTime() + OPEN_FOR * 1_000_000L);
-    }
-
-    /** Stops listening (leaving the screen); a request under way still finishes. */
-    void close() {
-        closed = true;
-        try {
-            server.close();
-        } catch (IOException ignored) {
-        }
-    }
-
-    private void serve() {
-        boolean expired = false;
-        int requests = 0;
-        try {
-            while (!closed) {
-                long left = (untilNs.get() - System.nanoTime()) / 1_000_000L;
-                if (left <= 0 || requests >= MAX_REQUESTS) {
-                    expired = true;
-                    break;
-                }
-                server.setSoTimeout((int) Math.min(left, 30_000));
-                Socket socket;
-                try {
-                    socket = server.accept();
-                } catch (SocketTimeoutException e) {
-                    continue;
-                }
-                requests++;
-                if (answering.incrementAndGet() > MAX_ANSWERING) {
-                    answering.decrementAndGet();
-                    socket.close();
-                    continue;
-                }
-                Thread t = new Thread(() -> answer(socket), "PhotoPage answer");
-                t.setDaemon(true);
-                t.start();
+        server = new LanServer("PhotoPage", lan, 8, OPEN_FOR, MAX_REQUESTS, MAX_ANSWERING, 15_000, new LanServer.Handler() {
+            @Override public boolean handle(InputStream in, OutputStream out) throws IOException {
+                PhotoPage.this.handle(in, out);
+                return false;
             }
-        } catch (IOException | RuntimeException e) {
-            if (!closed) AppLog.w("photo page: " + e.getMessage());
-        } finally {
-            close();
-            listener.closed(this, expired);
-        }
+            @Override public void closed(boolean expired) {
+                listener.closed(PhotoPage.this, expired);
+            }
+        });
+        path = server.path;
+        url = server.url;
     }
 
-    private void answer(Socket socket) {
-        try (Socket s = socket) {
-            s.setSoTimeout(15_000);
-            handle(s.getInputStream(), s.getOutputStream());
-        } catch (IOException | RuntimeException | OutOfMemoryError e) {
-            // A phone that went away midway: nothing may escape this thread (:home's watchdog counts it as a crash).
-        } finally {
-            answering.decrementAndGet();
-        }
+    void close() {
+        server.close();
     }
 
     private void handle(InputStream in, OutputStream out) throws IOException {
-        String head = readHead(in, System.nanoTime() + HEAD_DEADLINE_NS);
+        String head = LanServer.readHead(in, System.nanoTime() + HEAD_DEADLINE_NS);
         if (head == null) return;
         int crlf = head.indexOf("\r\n");
         String[] line = head.substring(0, Math.max(0, crlf)).split(" ");
@@ -144,59 +77,59 @@ final class PhotoPage {
             query = rawTarget.substring(q + 1);
         }
         if (!target.equals(path) && !target.startsWith(path + "/")) {
-            respond(out, "404 Not Found", "text/plain; charset=utf-8", "Not found".getBytes(StandardCharsets.UTF_8));
+            LanServer.respond(out, "404 Not Found", "text/plain; charset=utf-8", "Not found".getBytes(StandardCharsets.UTF_8));
             return;
         }
-        touch();
+        server.touch();
         String sub = target.substring(path.length());
         if (sub.isEmpty() || sub.equals("/")) {
             if (method.equals("GET") || method.equals("HEAD")) {
-                respond(out, "200 OK", "text/html; charset=utf-8", method.equals("HEAD") ? new byte[0] : page());
+                LanServer.respond(out, "200 OK", "text/html; charset=utf-8", method.equals("HEAD") ? new byte[0] : page());
             } else {
-                respond(out, "405 Method Not Allowed", "text/plain; charset=utf-8", new byte[0]);
+                LanServer.respond(out, "405 Method Not Allowed", "text/plain; charset=utf-8", new byte[0]);
             }
             return;
         }
         if (sub.equals("/list") && method.equals("GET")) {
-            respondJson(out, "200 OK", listJson());
+            LanServer.respondJson(out, "200 OK", listJson());
             return;
         }
         if (sub.startsWith("/img/") && (method.equals("GET") || method.equals("HEAD"))) {
-            serveImage(out, decodeParam(sub.substring(5)), method.equals("HEAD"));
+            serveImage(out, LanServer.decodeParam(sub.substring(5)), method.equals("HEAD"));
             return;
         }
         if (sub.equals("/upload") && method.equals("POST")) {
-            handleUpload(in, out, head, queryParam(query, "name"));
+            handleUpload(in, out, head, LanServer.queryParam(query, "name"));
             return;
         }
         if (sub.equals("/delete") && method.equals("POST")) {
-            if (closed) {
-                respondJson(out, "409 Conflict", errorJson(Ui.tr("This code has expired.")));
+            if (server.isClosed()) {
+                LanServer.respondJson(out, "409 Conflict", errorJson(Ui.tr("This code has expired.")));
                 return;
             }
-            String name = queryParam(query, "name");
+            String name = LanServer.queryParam(query, "name");
             boolean ok = Photos.removeOne(app, name);
             if (ok) listener.changed();
-            respondJson(out, "200 OK", statusJson(ok, null, ok ? null : Ui.tr("Photo not found.")));
+            LanServer.respondJson(out, "200 OK", statusJson(ok, null, ok ? null : Ui.tr("Photo not found.")));
             return;
         }
         if (sub.equals("/clear") && method.equals("POST")) {
-            if (closed) {
-                respondJson(out, "409 Conflict", errorJson(Ui.tr("This code has expired.")));
+            if (server.isClosed()) {
+                LanServer.respondJson(out, "409 Conflict", errorJson(Ui.tr("This code has expired.")));
                 return;
             }
             Photos.removeAll(app);
             listener.changed();
-            respondJson(out, "200 OK", statusJson(true, null, null));
+            LanServer.respondJson(out, "200 OK", statusJson(true, null, null));
             return;
         }
-        respond(out, "404 Not Found", "text/plain; charset=utf-8", "Not found".getBytes(StandardCharsets.UTF_8));
+        LanServer.respond(out, "404 Not Found", "text/plain; charset=utf-8", "Not found".getBytes(StandardCharsets.UTF_8));
     }
 
     private void serveImage(OutputStream out, String name, boolean headOnly) throws IOException {
         File f = Photos.file(app, name);
         if (f == null) {
-            respond(out, "404 Not Found", "text/plain; charset=utf-8", new byte[0]);
+            LanServer.respond(out, "404 Not Found", "text/plain; charset=utf-8", new byte[0]);
             return;
         }
         long len = f.length();
@@ -215,27 +148,27 @@ final class PhotoPage {
     }
 
     private void handleUpload(InputStream in, OutputStream out, String head, String rawName) throws IOException {
-        if (closed) {
-            respondJson(out, "409 Conflict", errorJson(Ui.tr("This code has expired.")));
+        if (server.isClosed()) {
+            LanServer.respondJson(out, "409 Conflict", errorJson(Ui.tr("This code has expired.")));
             return;
         }
-        long length = contentLength(head);
+        long length = LanServer.contentLength(head);
         if (length <= 0) {
-            respondJson(out, "400 Bad Request", errorJson(Ui.tr("Empty file.")));
+            LanServer.respondJson(out, "400 Bad Request", errorJson(Ui.tr("Empty file.")));
             return;
         }
         if (length > MAX_UPLOAD) {
-            respondJson(out, "413 Payload Too Large", errorJson(Ui.tr("Photo is too large (max 25 MB).")));
+            LanServer.respondJson(out, "413 Payload Too Large", errorJson(Ui.tr("Photo is too large (max 25 MB).")));
             return;
         }
         String name = sanitizeName(rawName);
         if (!Photos.isSupported(name.toLowerCase(Locale.ROOT))) {
-            respondJson(out, "400 Bad Request", errorJson(Ui.tr("Unsupported image format.")));
+            LanServer.respondJson(out, "400 Bad Request", errorJson(Ui.tr("Unsupported image format.")));
             return;
         }
         File inbox = Photos.privateInbox(app);
         if (!inbox.isDirectory() && !inbox.mkdirs()) {
-            respondJson(out, "500 Internal Server Error", errorJson(Ui.tr("Could not save the photo on the TV.")));
+            LanServer.respondJson(out, "500 Internal Server Error", errorJson(Ui.tr("Could not save the photo on the TV.")));
             return;
         }
         listener.receiving();
@@ -245,7 +178,7 @@ final class PhotoPage {
         long left = length;
         try (FileOutputStream fos = new FileOutputStream(part)) {
             while (left > 0) {
-                if (closed || System.nanoTime() > deadline) throw new IOException("cut short");
+                if (server.isClosed() || System.nanoTime() > deadline) throw new IOException("cut short");
                 int want = (int) Math.min(buf.length, left);
                 int got = in.read(buf, 0, want);
                 if (got < 0) throw new IOException("eof");
@@ -256,14 +189,13 @@ final class PhotoPage {
             part.delete();
             throw e;
         }
-        touch();
+        server.touch();
         Photos.UploadResult res = Photos.importUploaded(app, part, name);
         if (res.name != null) {
             listener.changed();
-            respondJson(out, "200 OK", statusJson(true, res.name, null));
+            LanServer.respondJson(out, "200 OK", statusJson(true, res.name, null));
         } else {
-            listener.changed();
-            respondJson(out, "200 OK", statusJson(false, null, res.error));
+            LanServer.respondJson(out, "200 OK", statusJson(false, null, res.error));
         }
     }
 
@@ -308,69 +240,13 @@ final class PhotoPage {
         return s.length() > 80 ? s.substring(s.length() - 80) : s;
     }
 
-    private static String queryParam(String query, String key) {
-        if (query == null || query.isEmpty()) return "";
-        for (String pair : query.split("&")) {
-            int eq = pair.indexOf('=');
-            if (eq > 0 && pair.substring(0, eq).equals(key)) return decodeParam(pair.substring(eq + 1));
-        }
-        return "";
-    }
-
-    private static String decodeParam(String value) {
-        try {
-            return URLDecoder.decode(value, "UTF-8");
-        } catch (IllegalArgumentException | java.io.UnsupportedEncodingException e) {
-            return "";
-        }
-    }
-
-    private static String readHead(InputStream in, long deadline) throws IOException {
-        ByteArrayOutputStream head = new ByteArrayOutputStream();
-        int matched = 0, b;
-        while (matched < 4 && (b = in.read()) >= 0) {
-            if (head.size() >= MAX_HEAD || System.nanoTime() > deadline) return null;
-            head.write(b);
-            matched = (b == '\r' && (matched == 0 || matched == 2)) || (b == '\n' && (matched == 1 || matched == 3)) ? matched + 1
-                    : b == '\r' ? 1 : 0;
-        }
-        return matched == 4 ? head.toString(StandardCharsets.ISO_8859_1.name()) : null;
-    }
-
-    private static long contentLength(String head) {
-        for (String h : head.split("\r\n")) {
-            int colon = h.indexOf(':');
-            if (colon > 0 && h.substring(0, colon).trim().equalsIgnoreCase("Content-Length")) {
-                try {
-                    return Long.parseLong(h.substring(colon + 1).trim());
-                } catch (NumberFormatException e) {
-                    return -1;
-                }
-            }
-        }
-        return -1;
-    }
-
-    private static void respondJson(OutputStream out, String status, String json) throws IOException {
-        respond(out, status, "application/json; charset=utf-8", json.getBytes(StandardCharsets.UTF_8));
-    }
-
-    private static void respond(OutputStream out, String status, String type, byte[] body) throws IOException {
-        String head = "HTTP/1.1 " + status + "\r\nContent-Type: " + type + "\r\nContent-Length: " + body.length
-                + "\r\nCache-Control: no-store\r\nReferrer-Policy: no-referrer\r\nX-Content-Type-Options: nosniff"
-                + "\r\nConnection: close\r\n\r\n";
-        out.write(head.getBytes(StandardCharsets.ISO_8859_1));
-        out.write(body);
-        out.flush();
-    }
-
     // MARK: - The phone page (in the TV's language)
 
     private byte[] page() {
         StringBuilder b = new StringBuilder(6144);
-        b.append("<!doctype html><html lang=\"").append(esc(Ui.language))
+        b.append("<!doctype html><html lang=\"").append(LanServer.esc(Ui.language))
                 .append("\"><meta charset=utf-8><meta name=viewport content=\"width=device-width,initial-scale=1\">")
-                .append("<title>").append(esc(Ui.tr("My Photos"))).append(" · Kafe TV</title><style>")
+                .append("<title>").append(LanServer.esc(Ui.tr("My Photos"))).append(" · Kafe TV</title><style>")
                 .append("*{box-sizing:border-box}body{margin:0 auto;max-width:42em;padding:20px;font:16px/1.45 system-ui,-apple-system,sans-serif;")
                 .append("background:#1c1c1e;color:#f5f5f7}")
                 .append(".top{display:flex;align-items:baseline;justify-content:space-between;gap:12px;margin-bottom:6px}")
@@ -390,15 +266,15 @@ final class PhotoPage {
                 .append(".empty{color:#98989d;text-align:center;padding:28px 10px;background:#2c2c2e;border-radius:12px;margin-top:14px}")
                 .append(".clear{margin-top:20px;background:#3a3a3c;color:#ff8a80;display:none}")
                 .append("</style>");
-        b.append("<div class=top><h1>").append(esc(Ui.tr("My Photos"))).append("</h1><span id=cnt class=cnt></span></div>");
-        b.append("<p class=sub>").append(esc(Ui.tr("Photos stay on your TV. Cropped to 16:9 automatically."))).append("</p>");
-        b.append("<label class=pick for=f>").append(esc(Ui.tr("Add photos"))).append("</label>");
+        b.append("<div class=top><h1>").append(LanServer.esc(Ui.tr("My Photos"))).append("</h1><span id=cnt class=cnt></span></div>");
+        b.append("<p class=sub>").append(LanServer.esc(Ui.tr("Photos stay on your TV. Cropped to 16:9 automatically."))).append("</p>");
+        b.append("<label class=pick for=f>").append(LanServer.esc(Ui.tr("Add photos"))).append("</label>");
         b.append("<input id=f type=file accept=\"image/*\" multiple>");
         b.append("<div id=bar class=bar><i id=fill></i></div>");
         b.append("<div id=msg class=msg></div>");
         b.append("<div id=grid class=grid></div>");
-        b.append("<div id=empty class=empty style=display:none>").append(esc(Ui.tr("No photos on the TV yet."))).append("</div>");
-        b.append("<button id=clr class=clear>").append(esc(Ui.tr("Remove all photos"))).append("</button>");
+        b.append("<div id=empty class=empty style=display:none>").append(LanServer.esc(Ui.tr("No photos on the TV yet."))).append("</div>");
+        b.append("<button id=clr class=clear>").append(LanServer.esc(Ui.tr("Remove all photos"))).append("</button>");
         b.append("<script>");
         b.append("var BASE=").append(jsStr(path)).append(";");
         b.append("var T={of:").append(jsStr(Ui.tr("{a} of {b}")))
@@ -442,20 +318,6 @@ final class PhotoPage {
                 .append(".catch(function(e){bad++;lastErr=(e&&e.message)||T.err;next(i+1);});}next(0);};")
                 .append("load();</script></html>");
         return b.toString().getBytes(StandardCharsets.UTF_8);
-    }
-
-    private static String esc(String s) {
-        if (s == null) return "";
-        StringBuilder out = new StringBuilder(s.length());
-        for (int i = 0; i < s.length(); i++) {
-            char c = s.charAt(i);
-            if (c == '&') out.append("&amp;");
-            else if (c == '<') out.append("&lt;");
-            else if (c == '>') out.append("&gt;");
-            else if (c == '"') out.append("&quot;");
-            else out.append(c);
-        }
-        return out.toString();
     }
 
     private static String jsStr(String s) {

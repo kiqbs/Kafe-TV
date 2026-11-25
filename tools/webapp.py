@@ -80,14 +80,6 @@ COIN_PATHS = [
 
 def coins():
     """The coins' logos as SVG paths (BTC, ETH, SOL, USDT)."""
-    out = []
-    for name in ('btc', 'eth', 'sol', 'usdt'):
-        xml_path = os.path.join(ROOT, 'app', 'res', 'drawable', 'coin_%s.xml' % name)
-        if os.path.isfile(xml_path):
-            with open(xml_path, encoding='utf-8') as f:
-                out.append(re.findall(r'android:pathData="([^"]+)"', f.read()))
-    if len(out) == 4:
-        return out
     return COIN_PATHS
 
 

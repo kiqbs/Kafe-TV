@@ -10,6 +10,7 @@ import android.media.ExifInterface;
 import android.os.Build;
 import android.os.Handler;
 import android.os.Looper;
+import android.os.SystemClock;
 
 import java.io.File;
 import java.io.FileInputStream;
@@ -25,45 +26,31 @@ import java.util.concurrent.ExecutorService;
 import java.util.concurrent.Executors;
 
 /**
- * Your own photos. A computer puts them in the app's external files folder (tools/photos.py: adb push to
- * Android/data/io.kafetv/files/photos, no permission needed) or, where adb can't reach it, through PhotoInbox; the
- * next time the home screen, the screensaver or the settings open, each one is imported once into the app's private
- * folder, turned upright (EXIF), cropped to 16:9 and re-encoded at the screensaver's size (which also drops its GPS and
- * other tags), and the original is deleted. While they are on (Home Settings > My Photos), the screensaver shows them
- * instead of the picks' photos, in the order they came, and without picks (no TMDB key) one of them is the home
- * screen's background, a new one every hour.
+ * Your own photos, uploaded from a phone (Settings > Screensaver > My Photos) or pushed from a computer
+ * (tools/photos.py). Imported once into the app's private folder, turned upright (EXIF), cropped to 16:9 and
+ * re-encoded at the screensaver's size (which also drops GPS and other tags). While on, the screensaver shows them
+ * instead of the picks' photos, and in clock mode one of them is the home screen's background, a new one every hour.
  */
 final class Photos {
     private Photos() {}
 
-    /** The screensaver's photo size (DreamView loads them 10% larger than the screen, for the slow zoom). */
+    /** The screensaver's reference photo size (10% larger than 1080p for the slow zoom). */
     static final int W = 2112, H = 1188;
-    /** At most this many (about 300 KB each); later ones wait in the folder until some are removed. */
     static final int MAX = 100;
-    /** Smaller ones are icons and thumbnails, not photos. */
     private static final int MIN_SIDE = 640;
 
     private static File dir(Context c) {
         return new File(c.getFilesDir(), "photos");
     }
 
-    /** Where tools/photos.py puts them (the app's own external folder: adb can write there, and no permission). */
     private static File inbox(Context c) {
         return c.getExternalFilesDir("photos");
     }
 
-    /**
-     * Where PhotoInbox puts what adb writes when it can't reach the external folder: Android 11 keeps adb out of other
-     * apps' Android/data folders (on Fire OS 8 too).
-     */
     static File privateInbox(Context c) {
         return new File(c.getFilesDir(), "inbox");
     }
 
-    /**
-     * What's waiting in both inboxes, in name order: claims (another process importing) included, other hidden names
-     * (a photo PhotoInbox is still writing) left out.
-     */
     private static File[] sent(Context c) {
         List<File> out = new ArrayList<>();
         for (File in : new File[] {inbox(c), privateInbox(c)}) {
@@ -80,7 +67,6 @@ final class Photos {
     private static long listedStamp = -1;
     private static List<File> listed = new ArrayList<>();
 
-    /** The imported photos, in the order they came (one stat of the folder while nothing changed). */
     static synchronized List<File> files(Context c) {
         File d = dir(c);
         long stamp = d.exists() ? d.lastModified() : 0;
@@ -95,7 +81,6 @@ final class Photos {
         return listed;
     }
 
-    /** An imported photo by exact filename, or null (not found or invalid name). */
     static File file(Context c, String name) {
         if (name == null || name.isEmpty() || name.startsWith(".") || name.contains("/") || name.contains("\\")
                 || name.contains("..") || !name.endsWith(".jpg")) {
@@ -105,7 +90,6 @@ final class Photos {
         return f.isFile() ? f : null;
     }
 
-    /** Deletes one imported photo by filename. Returns true if it was removed. */
     static synchronized boolean removeOne(Context c, String name) {
         File f = file(c, name);
         if (f == null || !f.delete()) return false;
@@ -115,12 +99,10 @@ final class Photos {
         return true;
     }
 
-    /** On in Home Settings and something imported. */
     static boolean on(Context c) {
         return Prefs.photos() && !files(c).isEmpty();
     }
 
-    /** For the screensaver: the photos as picks (no title, no caption). */
     static List<Recs.Pick> picks(Context c) {
         List<Recs.Pick> out = new ArrayList<>();
         if (!on(c)) return out;
@@ -139,7 +121,9 @@ final class Photos {
 
     static final String DEFAULT_WALLPAPER = "wallpaper.jpg";
 
-    private static final ExecutorService worker = Executors.newSingleThreadExecutor();
+    /** Dedicated fast executor for clock backgrounds so slow inbox imports can never stall cold-start wallpapers. */
+    private static final ExecutorService bgWorker = Executors.newSingleThreadExecutor();
+    private static final ExecutorService importWorker = Executors.newSingleThreadExecutor();
     private static final Handler main = new Handler(Looper.getMainLooper());
     private static File built, building;
     private static Backdrop backdrop;
@@ -147,22 +131,35 @@ final class Photos {
     private static boolean buildingDefault;
     private static Runnable defaultReady, photoReady;
 
-    /** Pre-warms the clock mode wallpaper in the background as soon as the process starts. */
     static void warmClock(Context c) {
         clockBackdrop(c, null);
     }
 
+    /** Releases cached clock wallpapers when switching away from clock mode or under memory pressure. */
+    static synchronized void trim(boolean keepActive) {
+        if (!keepActive) {
+            backdrop = null;
+            built = null;
+            defaultBg = null;
+        } else if (backdrop != null) {
+            defaultBg = null;
+        }
+    }
+
     /**
-     * Same as {@link #clockBackdrop(Context, Runnable)}, but waits for the initial build when no wallpaper is in
-     * memory yet, so the home screen's very first frame in clock mode already draws the wallpaper instead of gray.
+     * Same as {@link #clockBackdrop(Context, Runnable)}, waiting up to 1.2 s on cold start so the first frame in clock
+     * mode draws the wallpaper instead of gray, without ever blocking past the deadline.
      */
     static Backdrop clockBackdropNow(Context c, Runnable ready) {
         Backdrop b = clockBackdrop(c, ready);
         if (b != null) return b;
+        long deadline = SystemClock.uptimeMillis() + 1200;
         synchronized (Photos.class) {
             while (buildingDefault || (on(c) && backdrop == null && building != null)) {
+                long left = deadline - SystemClock.uptimeMillis();
+                if (left <= 0) break;
                 try {
-                    Photos.class.wait(1500);
+                    Photos.class.wait(left);
                 } catch (InterruptedException e) {
                     Thread.currentThread().interrupt();
                     break;
@@ -172,23 +169,22 @@ final class Photos {
         }
     }
 
-    /**
-     * Full-bleed background for the home screen's clock mode: this hour's photo when My Photos is on, otherwise the
-     * bundled default wallpaper ({@link #DEFAULT_WALLPAPER}). Built once off the main thread; `ready` runs when done.
-     */
     static synchronized Backdrop clockBackdrop(Context c, Runnable ready) {
-        if (on(c)) return backdrop(c, ready);
+        if (on(c)) {
+            defaultBg = null;
+            return backdrop(c, ready);
+        }
         backdrop = null;
         built = null;
         if (ready != null) defaultReady = ready;
         if (defaultBg == null && !buildingDefault) {
             buildingDefault = true;
             Context app = c.getApplicationContext();
-            worker.execute(() -> {
+            bgWorker.execute(() -> {
                 Backdrop b = null;
                 try {
                     b = Backdrop.clockAsset(app, DEFAULT_WALLPAPER);
-                } catch (IOException | RuntimeException | OutOfMemoryError e) {
+                } catch (Throwable e) {
                     AppLog.w("photos: default wallpaper: " + e.getMessage());
                 }
                 Runnable tell;
@@ -205,10 +201,6 @@ final class Photos {
         return defaultBg;
     }
 
-    /**
-     * This hour's photo, ready to draw as the home screen's background, or null (off, or the first one still being
-     * built). When the hour changes, the previous one stays until the new one is ready; then `ready` runs.
-     */
     static synchronized Backdrop backdrop(Context c, Runnable ready) {
         if (!on(c)) {
             backdrop = null;
@@ -220,14 +212,20 @@ final class Photos {
         File want = list.get((int) ((System.currentTimeMillis() / 3_600_000L) % list.size()));
         if (!want.equals(built) && !want.equals(building)) {
             building = want;
-            worker.execute(() -> {
+            bgWorker.execute(() -> {
                 Backdrop b = null;
                 try {
+                    int tw = Backdrop.clockTargetWidth();
+                    BitmapFactory.Options bounds = new BitmapFactory.Options();
+                    bounds.inJustDecodeBounds = true;
+                    BitmapFactory.decodeFile(want.getPath(), bounds);
                     BitmapFactory.Options opts = new BitmapFactory.Options();
+                    opts.inSampleSize = 1;
+                    while (bounds.outWidth / (opts.inSampleSize * 2) >= tw) opts.inSampleSize *= 2;
                     opts.inMutable = true;
                     Bitmap src = BitmapFactory.decodeFile(want.getPath(), opts);
                     if (src != null) b = Backdrop.clock(src);
-                } catch (RuntimeException | OutOfMemoryError e) {
+                } catch (Throwable e) {
                     AppLog.w("photos: background from " + want.getName() + ": " + e.getMessage());
                 }
                 Runnable tell;
@@ -247,16 +245,11 @@ final class Photos {
         return backdrop;
     }
 
-    // MARK: - Importing what the computer sent
+    // MARK: - Importing photos (phone upload and tools/photos.py inbox)
 
     private static boolean importing;
     private static final List<Runnable> waiting = new ArrayList<>();
 
-    /**
-     * Imports what tools/photos.py put in the inbox, in the background, one photo at a time; `done` runs (on the main
-     * thread) when something was imported, also when an import already under way (asked by another screen) brings it.
-     * Cheap when the inbox is empty: one directory listing.
-     */
     static void importInbox(Context c, Runnable done) {
         Context app = c.getApplicationContext();
         synchronized (Photos.class) {
@@ -264,11 +257,11 @@ final class Photos {
             if (importing) return;
             importing = true;
         }
-        worker.execute(() -> {
+        importWorker.execute(() -> {
             int n = 0;
             try {
                 n = importNow(app);
-            } catch (RuntimeException e) {
+            } catch (Throwable e) {
                 AppLog.w("photos: import failed: " + e.getMessage());
             }
             List<Runnable> tell;
@@ -281,9 +274,7 @@ final class Photos {
         });
     }
 
-    /** A photo one process is importing is named ".claim-<when>-<its name>". */
     private static final String CLAIM = ".claim-";
-    /** A claim this old was left by a process that died while importing: another one may take the photo. */
     private static final long CLAIM_MS = 10 * 60_000L;
 
     private static String original(String name) {
@@ -297,7 +288,7 @@ final class Photos {
         if (dash < 0) return false;
         try {
             long when = Long.parseLong(claimed.substring(CLAIM.length(), dash));
-            return Math.abs(System.currentTimeMillis() - when) > CLAIM_MS;   // also one dated ahead: the clock went back
+            return Math.abs(System.currentTimeMillis() - when) > CLAIM_MS;
         } catch (NumberFormatException e) {
             return true;
         }
@@ -305,7 +296,6 @@ final class Photos {
 
     private static final Object IMPORT_LOCK = new Object();
 
-    /** Result of importing one photo uploaded from a phone: either `name` is set, or `error` explains why not. */
     static final class UploadResult {
         final String name, error;
         UploadResult(String name, String error) {
@@ -314,10 +304,32 @@ final class Photos {
         }
     }
 
-    /**
-     * Imports one photo uploaded via PhotoPage, deleting `src` either way. Serialized with {@link #importNow} so two
-     * imports never exceed {@link #MAX} or collide.
-     */
+    /** Shared decoder + atomic `.part` JPEG writer used by both phone uploads and inbox imports (under IMPORT_LOCK). */
+    private static UploadResult encodeToDirLocked(File src, File d, long stampSeed) {
+        int offset = 0;
+        File out;
+        do {
+            out = new File(d, String.format(Locale.US, "%013d-%d.jpg", stampSeed + offset++,
+                    android.os.Process.myPid()));
+        } while (out.exists());
+        File part = new File(d, out.getName() + ".part");
+        try {
+            Bitmap b = decode(src, W, H);
+            if (b == null) return new UploadResult(null, Ui.tr("Photo is too small or unreadable."));
+            try (OutputStream os = new FileOutputStream(part)) {
+                b.compress(Bitmap.CompressFormat.JPEG, 86, os);
+            } finally {
+                b.recycle();
+            }
+            if (!part.renameTo(out)) throw new IOException("can't name " + out.getName());
+            return new UploadResult(out.getName(), null);
+        } catch (Throwable e) {
+            part.delete();
+            AppLog.w("photos: skipped " + src.getName() + ": " + e.getMessage());
+            return new UploadResult(null, Ui.tr("Could not save the photo on the TV."));
+        }
+    }
+
     static UploadResult importUploaded(Context c, File src, String originalName) {
         synchronized (IMPORT_LOCK) {
             try {
@@ -333,34 +345,14 @@ final class Photos {
                 if (have >= MAX) {
                     return new UploadResult(null, Ui.trf("Limit of {n} photos reached.", "n", MAX));
                 }
-                File out = new File(d, String.format(Locale.US, "%013d-%d.jpg", System.currentTimeMillis(),
-                        android.os.Process.myPid()));
-                while (out.exists()) {
-                    out = new File(d, String.format(Locale.US, "%013d-%d.jpg", System.currentTimeMillis() + 1,
-                            android.os.Process.myPid()));
-                }
-                File part = new File(d, out.getName() + ".part");
-                try {
-                    Bitmap b = decode(src, W, H);
-                    if (b == null) {
-                        return new UploadResult(null, Ui.tr("Photo is too small or unreadable."));
+                UploadResult res = encodeToDirLocked(src, d, System.currentTimeMillis());
+                if (res.name != null) {
+                    synchronized (Photos.class) {
+                        listedStamp = -1;
                     }
-                    try (OutputStream os = new FileOutputStream(part)) {
-                        b.compress(Bitmap.CompressFormat.JPEG, 86, os);
-                    } finally {
-                        b.recycle();
-                    }
-                    if (!part.renameTo(out)) throw new IOException("can't name " + out.getName());
-                } catch (IOException | RuntimeException | OutOfMemoryError e) {
-                    part.delete();
-                    AppLog.w("photos: upload skipped " + originalName + ": " + e.getMessage());
-                    return new UploadResult(null, Ui.tr("Could not save the photo on the TV."));
+                    if (!Prefs.photos()) Prefs.setPhotos(true);
                 }
-                synchronized (Photos.class) {
-                    listedStamp = -1;
-                }
-                Prefs.setPhotos(true);
-                return new UploadResult(out.getName(), null);
+                return res;
             } finally {
                 src.delete();
             }
@@ -369,73 +361,48 @@ final class Photos {
 
     private static int importNow(Context c) {
         synchronized (IMPORT_LOCK) {
-            return importInboxLocked(c);
-        }
-    }
-
-    private static int importInboxLocked(Context c) {
-        File[] all = sent(c);
-        if (all.length == 0) return 0;
-        File d = dir(c);
-        if (!d.isDirectory() && !d.mkdirs()) {
-            AppLog.w("photos: can't create " + d);
-            return 0;
-        }
-        // Counted on disk, not from files(): its cache is keyed on the folder's time, which another process's import
-        // (or two within the same second) may not move.
-        File[] imported = d.listFiles((dir, name) -> name.endsWith(".jpg"));
-        int have = imported == null ? 0 : imported.length, count = 0;
-        for (File sent : all) {
-            if (!sent.isFile()) continue;
-            String name = sent.getName();
-            if (name.startsWith(CLAIM) && !abandoned(name)) continue;   // another process is importing it
-            String original = original(name);
-            if (!isSupported(original.toLowerCase(Locale.ROOT))) {
-                sent.delete();
-                continue;
+            File[] all = sent(c);
+            if (all.length == 0) return 0;
+            File d = dir(c);
+            if (!d.isDirectory() && !d.mkdirs()) {
+                AppLog.w("photos: can't create " + d);
+                return 0;
             }
-            if (have + count >= MAX) {
-                AppLog.w("photos: " + MAX + " already, " + original + " waits");
-                continue;
-            }
-            // Claimed with a rename before it's read: on Android 11 the screensaver (main process) and the home screen
-            // (:home) both import, and without it they could take the same photo twice.
-            File src = new File(sent.getParentFile(), CLAIM + System.currentTimeMillis() + "-" + original);
-            if (!sent.renameTo(src)) continue;
-            // Named by import time (the order they came is the order the screensaver shows them) and by process (the
-            // other one may import in the same millisecond); written as .part first, so a crash leaves no half photo.
-            File out = new File(d, String.format(Locale.US, "%013d-%d.jpg", System.currentTimeMillis() + count,
-                    android.os.Process.myPid()));
-            File part = new File(d, out.getName() + ".part");
-            try {
-                Bitmap b = decode(src, W, H);
-                if (b == null) {
-                    AppLog.w("photos: skipped " + original + " (too small or unreadable)");
-                } else {
-                    try (OutputStream os = new FileOutputStream(part)) {
-                        b.compress(Bitmap.CompressFormat.JPEG, 86, os);
-                    }
-                    b.recycle();
-                    if (!part.renameTo(out)) throw new IOException("can't name " + out.getName());
-                    count++;
+            File[] imported = d.listFiles((dir, name) -> name.endsWith(".jpg"));
+            int have = imported == null ? 0 : imported.length, count = 0;
+            for (File sent : all) {
+                if (!sent.isFile()) continue;
+                String name = sent.getName();
+                if (name.startsWith(CLAIM) && !abandoned(name)) continue;
+                String original = original(name);
+                if (!isSupported(original.toLowerCase(Locale.ROOT))) {
+                    sent.delete();
+                    continue;
                 }
-            } catch (IOException | RuntimeException | OutOfMemoryError e) {
-                part.delete();
-                AppLog.w("photos: skipped " + original + ": " + e.getMessage());
+                if (have + count >= MAX) {
+                    AppLog.w("photos: " + MAX + " already, " + original + " waits");
+                    continue;
+                }
+                File src = new File(sent.getParentFile(), CLAIM + System.currentTimeMillis() + "-" + original);
+                if (!sent.renameTo(src)) continue;
+                try {
+                    UploadResult res = encodeToDirLocked(src, d, System.currentTimeMillis() + count);
+                    if (res.name != null) count++;
+                } finally {
+                    src.delete();
+                }
             }
-            src.delete();
-        }
-        AppLog.w("photos: imported " + count + ", " + (have + count) + " in all");
-        if (count > 0) {
-            synchronized (Photos.class) {
-                listedStamp = -1;
+            AppLog.w("photos: imported " + count + ", " + (have + count) + " in all");
+            if (count > 0) {
+                synchronized (Photos.class) {
+                    listedStamp = -1;
+                }
+                if (!Prefs.photos()) Prefs.setPhotos(true);
             }
-            Prefs.setPhotos(true);   // new photos show, even if they had been turned off
+            return count;
         }
-        return count;
     }
 
-    /** Deletes the imported photos and whatever is still waiting, half-sent ones included. */
     static void removeAll(Context c) {
         clear(dir(c));
         clear(privateInbox(c));
@@ -454,13 +421,6 @@ final class Photos {
                 || (Build.VERSION.SDK_INT >= 28 && (name.endsWith(".heic") || name.endsWith(".heif")));
     }
 
-    /**
-     * The photo upright (EXIF), its center cropped to w:h and filtered down to w × h; null if too small or unreadable.
-     * Only that 16:9 band is decoded (BitmapRegionDecoder), subsampled while it stays about w × h: portrait, 8 MP and
-     * 24 MP photos no longer come out 1.3–1.4× upscaled, and a 24 MP one still decodes at 3000 × 1688 (20 MB), not 48.
-     * Then it's drawn straight into the w × h result and only that is turned. Where the region decoder can't read the
-     * file, the whole photo is decoded instead, at about 4 MP at most (as before).
-     */
     private static Bitmap decode(File f, int w, int h) throws IOException {
         BitmapFactory.Options bounds = new BitmapFactory.Options();
         bounds.inJustDecodeBounds = true;
@@ -469,7 +429,6 @@ final class Photos {
         if (Math.min(bounds.outWidth, bounds.outHeight) < MIN_SIDE) return null;
         int degrees = rotation(f);
         boolean sideways = degrees == 90 || degrees == 270;
-        // Everything below is in the photo's stored orientation: a sideways one is cropped and sized as h × w.
         int tw = sideways ? h : w, th = sideways ? w : h;
         float ratio = (float) tw / th;
         int cw = Math.min(bounds.outWidth, Math.round(bounds.outHeight * ratio));
@@ -478,13 +437,9 @@ final class Photos {
                 (bounds.outHeight + ch) / 2);
         BitmapFactory.Options opts = new BitmapFactory.Options();
         opts.inSampleSize = 1;
-        // Halved while it stays within 10% of the result: a 12 MP photo's band decodes at 2000 px for 2112 (9 MB, not
-        // 36), and nothing comes out more than 1.1× upscaled.
         while (cw / (opts.inSampleSize * 2) >= tw * 0.9f && ch / (opts.inSampleSize * 2) >= th * 0.9f) opts.inSampleSize *= 2;
         Bitmap src = null;
         Rect from;
-        // From a FileDescriptor, which maps the file: the path form copies all of it into memory (8–12 MB for a 24 MP
-        // JPEG).
         try (FileInputStream in = new FileInputStream(f)) {
             BitmapRegionDecoder region = BitmapRegionDecoder.newInstance(in.getFD(), false);
             try {
@@ -498,8 +453,6 @@ final class Photos {
         if (src != null) {
             from = new Rect(0, 0, src.getWidth(), src.getHeight());
         } else {
-            // Whole, sampled to about 4 MP at most, as before: at the band's sample size a sideways 12 MP photo would
-            // take 48 MB, a 20000 × 4000 panorama 80.
             while ((long) bounds.outWidth * bounds.outHeight > 4_000_000L * opts.inSampleSize * opts.inSampleSize) {
                 opts.inSampleSize *= 2;
             }

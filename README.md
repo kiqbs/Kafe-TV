@@ -26,12 +26,12 @@ No ads. No telemetry. One click to return to the stock launcher.
 
 Kafe TV started as a fork of [free-my-tv](https://github.com/simbasjungles/free-my-tv) and introduces a new identity (`io.kafetv`, v1.0) along with major features and visual refinements:
 
-- **Native AirPlay Receiver (iPhone & iPad)** — Mirror screen and audio from iOS/iPadOS directly to your Android TV without paid third-party apps. Built natively in Java + C/JNI (`libairplay.so` with `mdnsd`, FairPlay, Ed25519, and Curve25519), featuring low-latency H.264 `MediaCodec` video, AAC-ELD audio, automatic portrait/landscape scaling, automatic mDNS recovery on boot or Wi-Fi reconnect, and a toggle in *Home Settings → AirPlay*.
+- **Native AirPlay Receiver (iPhone & iPad)** — Mirror screen and audio from iOS/iPadOS directly to your Android TV without paid third-party apps. Built natively in Java + C/JNI (`libairplay.so` with `mdnsd`, FairPlay, Ed25519, and Curve25519), featuring low-latency H.264 `MediaCodec` video, AAC-ELD audio, automatic portrait/landscape scaling, automatic mDNS recovery on boot or Wi-Fi reconnect, and a toggle in *System → AirPlay*.
 - **Liquid Glass Clock Screen & Bundled 4K Wallpaper** — Refractive AGSL Liquid Glass clock paired with a bundled 4K mountain wallpaper, zero gray flash on startup, and unified screensaver fallback across Android TV, webOS, and Tizen.
 - **QR Code Phone Photo Manager** — Upload and delete your own screensaver/home photos straight from your phone over local Wi-Fi by scanning a QR code on the TV (*Screensaver → My Photos*), with no computer or ADB required.
 - **Reorganized Apple tvOS-Style Settings** — Clean, focused settings categories (*Home Screen, Home Settings, Picks, Screensaver, Weather, System, TV Settings*) with solid light/dark tvOS-inspired presentation.
 - **Long-Press App Context Menu** — Hold **OK** on any app in the shelf or *All Apps* to reorder, pin/unpin, inspect, or uninstall; pinned shelf apps remain accessible inside *All Apps*.
-- **Customizable Top-Right Quick Buttons** — Choose and reorder up to 3 quick shortcuts in the top-right corner (*Live TV*, *HDMI Inputs* — automatically hidden on streaming sticks without HDMI inputs, *All Apps*, and *TV Settings*).
+- **Customizable Top-Right Quick Buttons** — Choose and reorder the quick shortcuts in the top-right corner (*Live TV* and *HDMI Inputs*, alongside fixed *Notifications* and *Settings*).
 - **Atomic Background TMDB Caching & Nuvio Support** — Disk and RAM preloaded recommendations so cards never appear blank on wake, plus direct **Nuvio** deep links and personal **Plex** server picks.
 - **Dcolor GD1 4K Remote Button Remapping** — Dedicated remote button remapping for Dcolor GD1 4K alongside TCL, Sony, Hisense, Xiaomi, Vestel, KTC, and Formovie devices.
 
@@ -126,17 +126,17 @@ The Android app is built **without Gradle and with zero third-party Java depende
 
 | File / Directory | Purpose |
 |---|---|
-| [`HomeView.java`](app/src/io/kafetv/HomeView.java) | Home screen rendering (Liquid Glass clock/weather header, picks, app shelf, bottom drawer, and All Apps grid) |
+| [`HomeView.java`](app/src/io/kafetv/HomeView.java), [`HomeDrawer.java`](app/src/io/kafetv/HomeDrawer.java), [`AllAppsSheet.java`](app/src/io/kafetv/AllAppsSheet.java), [`ContextMenuPanel.java`](app/src/io/kafetv/ContextMenuPanel.java), [`NotificationPanel.java`](app/src/io/kafetv/NotificationPanel.java) | Home screen rendering, bottom drawer, All Apps grid, held-OK context menu, and Notification Center |
 | [`HomeApps.java`](app/src/io/kafetv/HomeApps.java) | App discovery, shelf management, customizable top buttons, TV inputs, and streaming-stick detection |
 | [`HomeMode.java`](app/src/io/kafetv/HomeMode.java) | Switching between Kafe TV and Original via local ADB (`127.0.0.1:5555`), safe debloat, and `PROTECTED` package guardrails |
-| [`AirPlayServer.java`](app/src/io/kafetv/AirPlayServer.java), [`AirPlayActivity.java`](app/src/io/kafetv/AirPlayActivity.java), [`AirPlayCrypto.java`](app/src/io/kafetv/AirPlayCrypto.java) | Native AirPlay receiver (RTSP, low-latency H.264 `MediaCodec` mirroring, AAC-ELD audio, Binary Plist) |
+| [`AirPlayServer.java`](app/src/io/kafetv/AirPlayServer.java), [`AirPlayActivity.java`](app/src/io/kafetv/AirPlayActivity.java), [`AirPlayCrypto.java`](app/src/io/kafetv/AirPlayCrypto.java), [`BinaryPlist.java`](app/src/io/kafetv/BinaryPlist.java) | Native AirPlay receiver (RTSP, low-latency H.264 `MediaCodec` mirroring, AAC-ELD audio, Binary Plist) |
 | [`app/jni/`](app/jni) | Native `libairplay.so` library (C/JNI: IPv4/IPv6 `mdnsd` advertiser, FairPlay `playfair`, `Ed25519`, `Curve25519`) |
 | [`RemoteKeys.java`](app/src/io/kafetv/RemoteKeys.java), [`RemoteKeyService.java`](app/src/io/kafetv/RemoteKeyService.java) | Dedicated remote button remapping (Dcolor GD1 4K, TCL, Sony, Hisense, Xiaomi, Vestel, KTC, Formovie) |
-| [`Recs.java`](app/src/io/kafetv/Recs.java) | TMDB trending picks with atomic background caching, Nuvio/Watchmode deep links, and Plex integration |
+| [`Recs.java`](app/src/io/kafetv/Recs.java), [`PlexClient.java`](app/src/io/kafetv/PlexClient.java), [`WatchmodeClient.java`](app/src/io/kafetv/WatchmodeClient.java), [`WatchEnricher.java`](app/src/io/kafetv/WatchEnricher.java) | TMDB trending picks with atomic background caching, Nuvio/Watchmode deep links, Continue Watching enrichment, and Plex integration |
 | [`HomeData.java`](app/src/io/kafetv/HomeData.java) | Weather forecasts, sunrise/sunset times, and city geocoding (Open-Meteo) |
 | [`DreamView.java`](app/src/io/kafetv/DreamView.java), [`GlassClock.java`](app/src/io/kafetv/GlassClock.java) | Ken Burns screensaver and AGSL Liquid Glass clock |
-| [`SettingsActivity.java`](app/src/io/kafetv/SettingsActivity.java) | Apple tvOS-inspired settings UI for home screen, AirPlay, shelf, top buttons, remote keys, weather, and TMDB key |
-| [`PhotoPage.java`](app/src/io/kafetv/PhotoPage.java), [`KeyPage.java`](app/src/io/kafetv/KeyPage.java), [`Qr.java`](app/src/io/kafetv/Qr.java) | Local one-time HTTP servers and QR code generator for phone photo uploads and TMDB key entry |
+| [`SettingsActivity.java`](app/src/io/kafetv/SettingsActivity.java), [`QrPairingScreen.java`](app/src/io/kafetv/QrPairingScreen.java) | Apple tvOS-inspired settings UI for home screen, AirPlay, shelf, top buttons, remote keys, weather, My Photos, and TMDB key |
+| [`LanServer.java`](app/src/io/kafetv/LanServer.java), [`PhotoPage.java`](app/src/io/kafetv/PhotoPage.java), [`KeyPage.java`](app/src/io/kafetv/KeyPage.java), [`Qr.java`](app/src/io/kafetv/Qr.java) | Local one-time HTTP servers and QR code generator for phone photo uploads and TMDB key entry |
 | [`WatchNext.java`](app/src/io/kafetv/WatchNext.java), [`WatchArt.java`](app/src/io/kafetv/WatchArt.java) | Android TV *Continue Watching* channel reader and local artwork loader |
 | [`SleepTimer.java`](app/src/io/kafetv/SleepTimer.java), [`SleepOverlay.java`](app/src/io/kafetv/SleepOverlay.java) | Sleep timer scheduling and floating countdown overlay |
 | [`Watchdog.java`](app/src/io/kafetv/Watchdog.java) | Crash safety net that automatically restores the stock launcher after 3 crashes in 5 minutes |

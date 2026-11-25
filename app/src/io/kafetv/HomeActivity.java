@@ -19,7 +19,7 @@ public class HomeActivity extends Activity {
     /** Opens All Apps (a remote's All Apps button, RemoteKeys). */
     static final String EXTRA_ALL_APPS = "io.kafetv.ALL_APPS";
     private HomeView home;
-    private int prefsVersion = Prefs.version;   // settings changed while we were away: start over
+    private int prefsVersion = Prefs.version;
 
     @Override protected void onCreate(Bundle savedInstanceState) {
         super.onCreate(savedInstanceState);
@@ -27,7 +27,6 @@ public class HomeActivity extends Activity {
         SleepTimer.listen(this);
         SleepTimer.check(this);
         if (Watchdog.crashedTooOften(this)) {
-            // Don't try to draw again: only show a notice while the main process restores the original home screen.
             HomeMode.requestRevertHome(this);
             TextView t = new TextView(this);
             t.setText(Ui.tr("Kafe TV's home screen ran into a problem.\nGoing back to the TV's original home screen…"));
@@ -47,18 +46,14 @@ public class HomeActivity extends Activity {
 
     @Override protected void onResume() {
         super.onResume();
-        // TCL's Android 11 records the home activity as translucent (occludesParent=false) whatever its theme says:
-        // Android then keeps the app just left visible, and home tasks are layered under all others, so that app stays
-        // on screen over ours. Opaque again on every resume (setTranslucent is public from Android 11).
         if (RemoteKeys.TCL && Build.VERSION.SDK_INT >= 30) setTranslucent(false);
         if (prefsVersion != Prefs.version) {
             prefsVersion = Prefs.version;
             HomeData.get(this).settingsChanged();
-            recreate();   // a new language or city: draw everything again
+            recreate();
             return;
         }
         if (home != null) home.resume();
-   // an update the week's check got ready: said once
     }
 
     @Override protected void onPause() {
@@ -66,7 +61,6 @@ public class HomeActivity extends Activity {
         super.onPause();
     }
 
-    /** Home button pressed on the home screen: back to the entry state (focus on the first app, sheet closed). */
     @Override protected void onNewIntent(Intent intent) {
         super.onNewIntent(intent);
         if (home == null) return;
@@ -81,7 +75,11 @@ public class HomeActivity extends Activity {
 
     @Override public void onTrimMemory(int level) {
         super.onTrimMemory(level);
-        if (level >= TRIM_MEMORY_COMPLETE) Recs.get(this).trim();
+        if (level >= TRIM_MEMORY_UI_HIDDEN) {
+            Recs.get(this).trim();
+            Photos.trim(level < TRIM_MEMORY_COMPLETE && Prefs.topContent().equals(Prefs.TOP_NONE));
+            if (home != null) home.trimMemory(level);
+        }
     }
 
     @Override public boolean dispatchKeyEvent(KeyEvent event) {
@@ -89,5 +87,4 @@ public class HomeActivity extends Activity {
         if (home != null && home.onKey(event)) return true;
         return super.dispatchKeyEvent(event);
     }
-
 }

@@ -44,11 +44,12 @@ before you do it, and let them do the taps on the TV.
    - Linux: OpenJDK 17, Android's command-line tools and adb from the package manager, then the same `sdkmanager` line.
    - Windows: Git Bash (what Claude Code runs there; `build.sh` handles it) or WSL, then as on Linux.
 3. **Settings:** run `./build.sh` once; it creates `config.properties`. Fill in `latitude` and `longitude` (decimal
-   degrees) and `city` for their city, `tmdb_region` (two-letter country), `show_crypto`, `currency` and `temperature` to match.
+   degrees) and `city` for their city, `tmdb_region` (two-letter country) and `temperature` to match (plus `show_crypto`
+   and `currency` for the LG/Samsung web app).
 4. **The TMDB key is theirs and secret.** Ask them to create one (free: themoviedb.org → Settings → API) and paste it
    after `tmdb_key=` in `config.properties` themselves. Don't ask for it in the chat, never print it, never commit
    it. If they paste it in the chat anyway, put it only in `config.properties`. With the release's APK (no
-   `config.properties`), they add it on the TV themselves: Home Settings > TMDB key (a QR code for their phone, or typed).
+   `config.properties`), they add it on the TV themselves: Picks > TMDB key (a QR code for their phone, or typed).
    Without a key everything works except the picks and their photos on the screensaver (photos they send themselves
    still show).
    The same goes for the optional `watchmode_key` (free, watchmode.com; makes picks open the title's page): theirs, secret, only in `config.properties`.
@@ -85,7 +86,7 @@ before you do it, and let them do the taps on the TV.
 7. **Tell them what the switch does** before they make it: the home screen and screensaver change, a short list of
    promo apps is turned off (never uninstalled), and *Original* brings it all back. On TCL, the remote's Netflix,
    YouTube and Prime buttons keep working through a small accessibility service that only reads those buttons
-   (*Kafe TV* → *Remote Buttons* picks what each opens); *Original* turns it off. On TCL's Android 11 there's no
+   (*Kafe TV* → *System* → *Remote Buttons* picks what each opens); *Original* turns it off. On TCL's Android 11 there's no
    service (the TV moved the volume twice with it), so there the buttons work only on Kafe TV's home screen. On
    Xiaomi TVs whose remote has no Home button, the same service makes its Mi button open Kafe TV instead of PatchWall.
 8. **They switch on the TV:** *Kafe TV* → *Home Screen* → *Kafe TV*. The app uses the TV's own ADB on
@@ -190,12 +191,10 @@ TizenBrew Installer takes the first `.wgt` of the latest GitHub release, so ever
 `KafeTV-tizen.wgt`: built with `--generic` (no config.properties: no key, the city from the time zone) and signed
 with a Tizen certificate (`--sign`), which 2017-2022 TVs install as it is; on 2023+ TVs the installer signs it again
 with the person's Samsung certificate. Sign every release with the same author certificate: older TVs refuse an
-update signed by another. `python3 webos/build.py --generic` makes the LG `.ipk` that goes along.
-The release's `KafeTV.apk` updates itself (`Updates`: a weekly job, and Home Settings > Updates): it reads
-`releases/latest`, so keep the asset named `KafeTV.apk`, sign it with the project's key, and raise `versionName`
-(compared number by number with the tag, `v1.3.0` > `1.2`) and `versionCode` (Android refuses a lower one). Before
-uploading, `apksigner verify --print-certs KafeTV.apk` must show the release certificate
-(`b85d4ff69cb42bfb1837ee0279506363954470b16402a4165f2f095886d19204`, `Updates.RELEASE_CERT`): TVs refuse any other. Then
+update signed by another. `python3 webos/build.py --generic` makes the LG `.ipk` that goes along. Keep the Android
+release asset named `KafeTV.apk`, sign it with the project's key, and raise `versionName` and `versionCode` (Android
+refuses a lower one). Before uploading, `apksigner verify --print-certs KafeTV.apk` must show the release certificate
+(`b85d4ff69cb42bfb1837ee0279506363954470b16402a4165f2f095886d19204`). Then
 `python3 tools/homebrew_repo.py <the uploaded KafeTV-webos.ipk>` writes `docs/webos/apps.json`, the webOS Homebrew
 Channel repository (https://kafetv.io/webos/apps.json, with that file's SHA-256), and a copy of the `.ipk` beside it:
 commit both with the release. The Channel installs from kafetv.io, not from the GitHub release, because GitHub's
@@ -267,22 +266,19 @@ entries; its system pieces are in `PROTECTED`. USB debugging opens ADB on 5555 t
   process. The sleep timer's overlay (`SleepOverlay`) runs alone in `:sleep`, so its foreground service doesn't keep
   the home screen in memory under the app in front; the remote's key service lives in `:keys` (below).
   `Watchdog` goes back to the stock home screen after 3 crashes in 5 minutes.
-  `Updates` (the release APK updating itself) runs there too: the week's check and Settings' OK are `ModeJob`s, one at
-  a time, and they write `update.json`, which Settings only reads. The download must be this repository's release
-  asset (its size and SHA-256 as GitHub lists them), newer than the app (versionName and versionCode) and signed with
-  the release key (`Updates.RELEASE_CERT`); Android's installer always asks. A build made on a computer (not
-  `--generic`, or another key) checks only when asked and never downloads.
 - The TMDB key given on the TV (`Prefs.tmdbKey`) wins over `Config.TMDB_KEY`; read it through `Recs.key()`. Its screen
-  serves a one-time page (`KeyPage`: the TV's private IPv4 on Wi-Fi or Ethernet, never a VPN's or a public one, a random
-  port and token, one POST, 5 minutes, and only while that screen shows) behind a QR code (`Qr`, byte mode, level M, after
-  Project Nayuki's MIT encoder, whose notice stays in the file), and checks a key with TMDB (`/configuration`) before
-  saving it. Never log it. Nothing may escape KeyPage's threads: `:home`'s watchdog counts it as a home screen crash.
+  (*Picks* → *TMDB key*) serves a one-time page (`KeyPage`, built on `LanServer`: the TV's private IPv4 on Wi-Fi or
+  Ethernet, never a VPN's or a public one, a random port and token, one POST, 5 minutes, and only while that screen
+  shows) behind a QR code (`Qr`, byte mode, level M, after Project Nayuki's MIT encoder, whose notice stays in the
+  file), and checks a key with TMDB (`/configuration`) before saving it. Never log it. Nothing may escape `LanServer`'s
+  threads: `:home`'s watchdog counts it as a home screen crash.
   On LG and Samsung it's typed in Home Settings (no QR: a web app can't serve a page): `Prefs.tmdbKey()` (localStorage)
   wins over `CONFIG.tmdbKey`, and `Data.keyChanged()` fetches the picks again.
-- Continue Watching gets `READ_TV_LISTINGS` with `pm grant` through the TV's own ADB only when picked in Home Settings;
-  *Original* revokes it with `pm revoke`. Watch Next pictures load only from the TV (`content://`, `android.resource://`),
-  never from the network. The app talks only to TMDB, Open-Meteo, Binance, Watchmode (with a `watchmode_key`), your Plex
-  server (with a `plex_url`) and GitHub's releases (Updates): new sources (such as Stremio) must not add network calls
+- Continue Watching gets `READ_TV_LISTINGS` with `pm grant` through the TV's own ADB when Kafe TV mode is turned on with
+  *Top of the screen* set to *Content* (or when picked in Home Settings / Picks); *Original* revokes it with `pm revoke`.
+  Watch Next pictures load only from the TV (`content://`, `android.resource://`), never from the network. On Android,
+  the app talks only to TMDB, Open-Meteo, Watchmode (with a `watchmode_key`) and your Plex server (with a `plex_url`) —
+  and `web/` also queries Binance when `show_crypto` is on: new sources (such as Stremio) must not add network calls
   without the owner's OK.
 - On-screen text: `Ui.tr("English")`, translated from `app/assets/i18n/<lang>.json` (keyed by the English; one
   HashMap lookup, English when a language lacks it). Text built at runtime is a pattern: `Ui.trf("{n} min ago", "n", 12)`,

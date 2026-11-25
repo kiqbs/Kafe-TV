@@ -1,88 +1,17 @@
 package io.kafetv;
 
-import android.graphics.RuntimeShader;
-
 /**
- * Aurora and glass (Liquid Glass) drawn on the GPU with AGSL. The aurora is procedural, so the glass doesn't need to
- * blur what's behind it: it uses the same aurora without detail (the frosted glass, computed in Frost) and shifts the
- * sample near the edge (the refraction). The glass never sits on top of an app or a video.
+ * Frosted glass, Liquid Glass and the Liquid Glass clock drawn on the GPU with AGSL (Android 13+; Scene and GlassClock
+ * provide bitmap/flat fallbacks on Android 8 to 12).
  */
 final class Shaders {
     private Shaders() {}
 
-    private static final String COMMON =
-        "uniform float2 res;\n" +            // full screen size (px): the same math in every layer
-        "uniform float t;\n" +               // seconds
-        "uniform float speed;\n" +
-        "uniform float dim;\n" +
-        "uniform half3 c0;\n" +              // palette: background, middle and highlight
-        "uniform half3 c1;\n" +
-        "uniform half3 c2;\n" +
-        "float hash(float2 p) {\n" +
-        "  p = fract(p * float2(123.34, 456.21));\n" +
-        "  p += dot(p, p + 45.32);\n" +
-        "  return fract(p.x * p.y);\n" +
-        "}\n" +
-        "float noise(float2 p) {\n" +
-        "  float2 i = floor(p);\n" +
-        "  float2 f = fract(p);\n" +
-        "  float2 u = f * f * (3.0 - 2.0 * f);\n" +
-        "  float a = hash(i);\n" +
-        "  float b = hash(i + float2(1.0, 0.0));\n" +
-        "  float c = hash(i + float2(0.0, 1.0));\n" +
-        "  float d = hash(i + float2(1.0, 1.0));\n" +
-        "  return mix(mix(a, b, u.x), mix(c, d, u.x), u.y);\n" +
-        "}\n" +
-        "float fbm2(float2 p) {\n" +
-        "  return 0.6 * noise(p) + 0.3 * noise(p * 2.03 + 17.0);\n" +
-        "}\n" +
-        // With detail: 4 octaves. Without detail (frosted glass): only the first 2 + the mean of the rest, the same
-        // image run through a low-pass filter.
-        "float fbm(float2 p, float detail) {\n" +
-        "  float v = 0.5 * noise(p);\n" +
-        "  p = p * 2.03 + 17.0;\n" +
-        "  v += 0.25 * noise(p);\n" +
-        "  if (detail < 0.5) { return v + 0.09375; }\n" +
-        "  p = p * 2.03 + 17.0;\n" +
-        "  v += 0.125 * noise(p);\n" +
-        "  p = p * 2.03 + 17.0;\n" +
-        "  return v + 0.0625 * noise(p);\n" +
-        "}\n" +
-        // Aurora: a slowly flowing domain warp. The light bands sit in the middle of the sky; the top (clock and
-        // prices) and the bottom (dock) are darker so white text stands out.
-        "half3 aurora(float2 uv, float detail) {\n" +
-        "  float2 p = float2(uv.x * (res.x / res.y), uv.y) * 1.7;\n" +
-        "  float tt = t * 0.035 * speed;\n" +
-        "  float2 q = float2(fbm2(p + float2(0.0, tt)), fbm2(p + float2(5.2, 1.3) - tt));\n" +
-        "  float n = fbm(p + 2.0 * q + float2(1.7 + tt, 9.2), detail);\n" +
-        "  float band = smoothstep(0.02, 0.38, uv.y) * (1.0 - smoothstep(0.5, 0.92, uv.y));\n" +
-        "  float curtain = smoothstep(0.35, 0.85, n) * (0.35 + 0.65 * band);\n" +
-        "  half3 col = mix(c0, c1, smoothstep(0.15, 0.85, n));\n" +
-        "  col = mix(col, c2, curtain * 0.85);\n" +
-        "  float vig = 1.0 - 0.38 * smoothstep(0.35, 1.0, uv.y) - 0.2 * smoothstep(0.45, 0.95, abs(uv.x - 0.5) * 1.6);\n" +
-        "  float scrim = 1.0 - 0.22 * (1.0 - smoothstep(0.0, 0.42, uv.y));\n" +
-        "  return col * vig * scrim * (1.0 - dim);\n" +
-        "}\n";
-
     /**
-     * Background: drawn into a small layer (¼ scale) and scaled up; gradients lose nothing. Noise of ±½ a color level
-     * breaks up the banding a dark gradient would show on a big screen.
-     */
-    static final String AURORA = COMMON +
-        "uniform float2 layer;\n" +
-        "half4 main(float2 xy) {\n" +
-        "  half3 col = aurora(xy / layer, 1.0) + (hash(xy) - 0.5) / 255.0;\n" +
-        "  return half4(col, 1.0);\n" +
-        "}\n";
-
-    /**
-     * Glass in a rounded-corner shape. The glass background comes from `frost`: the aurora without detail in a 48×27
-     * image computed on the CPU (Frost), or the blurred recommendation image (Backdrop), scaled up with linear
-     * filtering. That is the frosted glass, at one texture read per pixel (a TV GPU such as the PowerVR BXE-4-32 can't
-     * afford to recompute the aurora at every glass pixel).
+     * Glass in a rounded-corner shape. The glass background comes from `frost`: the blurred background image
+     * (Backdrop), scaled up with linear filtering at one texture read per pixel.
      * tint: color and strength of the smoky tint; glow: accent color rising from the bottom; lift: extra brightness
-     * (focus); body: 1 = full glass, 0 = only the rim highlight (on top of an app icon). Returns premultiplied color
-     * (Skia's convention).
+     * (focus); body: 1 = full glass, 0 = only the rim highlight. Returns premultiplied color (Skia's convention).
      */
     static final String GLASS =
         "uniform shader frost;\n" +
@@ -131,12 +60,9 @@ final class Shaders {
         "}\n";
 
     /**
-     * Liquid Glass (macOS 27 style) for the shelf and the cards: the background shows through the glass, lightly
-     * blurred (`imageA`: the photo at 480×270, or the frosted aurora), with a slight color boost; near the edge the
-     * glass is "thick" and bends the image outward (a lens), with slight color dispersion; the rim has a thin
-     * highlight, strong where it faces the light (top left), and an echo on the opposite side, plus a soft inner halo.
-     * `imageB`/`mixB`: the next photo during a transition, blended here (no texture rebuild every frame). band = width
-     * of the thick rim (px), refraction = how much it bends (px), specular = highlight strength. Premultiplied color.
+     * Liquid Glass for the shelf and the cards: the background shows through the glass, lightly blurred (`imageA`: the
+     * photo at 480×270), with a slight color boost; near the edge the glass bends the image outward (a lens), with
+     * slight color dispersion; `imageB`/`mixB`: the next photo during a transition, blended here. Premultiplied color.
      */
     static final String LIQUID =
         "uniform shader imageA;\n" +
@@ -199,13 +125,8 @@ final class Shaders {
         "}\n";
 
     /**
-     * Glass clock for the screensaver (like the iOS 26 lock screen's): the digits are clear glass over the photo
-     * moving behind them. `slope` (opaque): R and G = the surface slope (the height gradient, pointing into the
-     * stroke; 0.5 = flat), B = the height (0.5 at the edge, 1 in the middle of the strokes); `cover`: the sharp
-     * rendering of the digits (the soft edge comes from it). Near the edge the glass bends the photo (a lens), with
-     * slight color dispersion; the core brightens a little; a thin highlight on the edge facing the light (top left)
-     * and an echo on the opposite side. Photos: `imageA`/`imageB` with each one's on-screen position (x, y) and scale
-     * (the same slow zoom as the background), and `mixB` during a transition. Premultiplied color.
+     * Glass clock for the home screen and screensaver: the digits are clear glass over the photo behind them.
+     * `slope` (opaque): R and G = the surface slope, B = the height; `cover`: the sharp rendering of the digits.
      */
     static final String GLASS_TEXT =
         "uniform shader imageA;\n" +
@@ -244,7 +165,6 @@ final class Shaders {
         "  half l = dot(bg, half3(0.2126, 0.7152, 0.0722));\n" +
         "  bg = mix(half3(l), bg, 1.15);\n" +
         "  float ty = clamp((local.y - ink.x) / ink.y, 0.0, 1.0);\n" +
-        // Clear glass: most of the photo, plus a light white veil that is stronger at the top (the face's sheen).
         "  half3 col = bg * 0.86 + half3(0.07 + 0.11 * (1.0 - ty));\n" +
         "  float2 dir = n / max(bend, 0.001);\n" +
         "  float2 L = float2(-0.447, -0.894);\n" +
@@ -259,93 +179,11 @@ final class Shaders {
         "  return half4(col * k, k);\n" +
         "}\n";
 
-    /** Aurora colors: three tones (background, middle, highlight), from 0 to 1. */
-    static final class Palette {
-        final float[] c = new float[9];
-
-        Palette set(int a, int b, int d) {
-            put(0, a); put(3, b); put(6, d);
-            return this;
-        }
-
-        private void put(int i, int rgb) {
-            c[i] = ((rgb >> 16) & 255) / 255f;
-            c[i + 1] = ((rgb >> 8) & 255) / 255f;
-            c[i + 2] = (rgb & 255) / 255f;
-        }
-
-        int color(int i) {
-            return 0xFF000000 | (Math.round(c[i * 3] * 255) << 16) | (Math.round(c[i * 3 + 1] * 255) << 8) | Math.round(c[i * 3 + 2] * 255);
-        }
-
-        /** Luminance of the brightest tone (0 to 1): bright palettes (day, dawn) get darkened a little. */
-        float brightest() {
-            float max = 0;
-            for (int i = 0; i < 9; i += 3) max = Math.max(max, 0.2126f * c[i] + 0.7152f * c[i + 1] + 0.0722f * c[i + 2]);
-            return max;
-        }
-
-        void apply(RuntimeShader s) {
-            s.setFloatUniform("c0", c[0], c[1], c[2]);
-            s.setFloatUniform("c1", c[3], c[4], c[5]);
-            s.setFloatUniform("c2", c[6], c[7], c[8]);
-        }
-    }
-
-    // Sky phases through the day.
-    private static final int[] NIGHT = {0x070B1E, 0x16225A, 0x4B2F8F};
-    private static final int[] DAWN = {0x24183F, 0xE89A55, 0xF6D59A};
-    private static final int[] DAY = {0x1E57C8, 0x4FB9EC, 0x9EE2EE};
-    private static final int[] SUNSET = {0x2E1650, 0xE2546C, 0xF39A4F};
-    private static final int[] DUSK = {0x10173A, 0x36348A, 0x8A4BB0};
-
-    /**
-     * Palette for the sun's current position at your location. Uses the sunrise and sunset times from the last weather
-     * fetch (they shift ~1 min a day, so yesterday's times are fine today); without data, 5:30 and 17:40.
-     */
-    static void sky(Palette out, long now, long sunrise, long sunset) {
-        java.util.Calendar cal = java.util.Calendar.getInstance();
-        cal.setTimeInMillis(now);
-        cal.set(java.util.Calendar.HOUR_OF_DAY, 0);
-        cal.set(java.util.Calendar.MINUTE, 0);
-        cal.set(java.util.Calendar.SECOND, 0);
-        cal.set(java.util.Calendar.MILLISECOND, 0);
-        long midnight = cal.getTimeInMillis();
-        long rise = midnight + timeOfDay(sunrise, (5 * 60 + 30) * 60_000L);
-        long set = midnight + timeOfDay(sunset, (17 * 60 + 40) * 60_000L);
-        long m = 60_000L;
-        long[] at = {rise - 60 * m, rise - 15 * m, rise + 45 * m, set - 45 * m, set, set + 45 * m, set + 105 * m};
-        int[][] key = {NIGHT, DAWN, DAY, DAY, SUNSET, DUSK, NIGHT};
-        if (now <= at[0] || now >= at[at.length - 1]) {
-            out.set(NIGHT[0], NIGHT[1], NIGHT[2]);
-            return;
-        }
-        for (int i = 0; i < at.length - 1; i++) {
-            if (now >= at[i] && now < at[i + 1]) {
-                float f = (float) (now - at[i]) / (at[i + 1] - at[i]);
-                out.set(mix(key[i][0], key[i + 1][0], f), mix(key[i][1], key[i + 1][1], f), mix(key[i][2], key[i + 1][2], f));
-                return;
-            }
-        }
-    }
-
     /** Time of day (ms since local midnight) of an instant; `fallback` if there is no data. */
     static long timeOfDay(long at, long fallback) {
         if (at == 0) return fallback;
         java.util.Calendar c = java.util.Calendar.getInstance();
         c.setTimeInMillis(at);
         return ((c.get(java.util.Calendar.HOUR_OF_DAY) * 60L + c.get(java.util.Calendar.MINUTE)) * 60 + c.get(java.util.Calendar.SECOND)) * 1000L;
-    }
-
-    /** Screensaver: always the night palette, by day and by night. */
-    static void dream(Palette out) {
-        out.set(NIGHT[0], NIGHT[1], NIGHT[2]);
-    }
-
-    private static int mix(int a, int b, float f) {
-        int r = Math.round(((a >> 16) & 255) * (1 - f) + ((b >> 16) & 255) * f);
-        int g = Math.round(((a >> 8) & 255) * (1 - f) + ((b >> 8) & 255) * f);
-        int bl = Math.round((a & 255) * (1 - f) + (b & 255) * f);
-        return (r << 16) | (g << 8) | bl;
     }
 }

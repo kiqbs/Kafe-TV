@@ -155,12 +155,12 @@
         </li>
         <li class="step" data-reveal>
           <h4>A chave pelo celular</h4>
-          <p><em>Ajustes do Início</em> → <em>Chave do TMDB</em> mostra um QR code: escaneie, cole a sua chave grátis e os destaques aparecem. Na LG e na Samsung, digite com o controle.</p>
+          <p><em>Destaques</em> → <em>Chave do TMDB</em> mostra um QR code: escaneie, cole a sua chave grátis e os destaques aparecem. Na LG e na Samsung, digite em <em>Ajustes do Início</em> → <em>Chave do TMDB</em>.</p>
           <span class="where">Todas as TVs</span>
         </li>
         <li class="step" data-reveal>
-          <h4>Atualiza sozinho</h4>
-          <p>O APK pronto procura versão nova toda semana, e <em>Ajustes do Início</em> → <em>Atualizações</em> instala quando você der o OK.</p>
+          <h4>AirPlay integrado</h4>
+          <p>Espelhe a tela e o áudio do iPhone ou iPad direto na TV pelo Wi-Fi, sem app pago nem assinatura. Ative ou desative em <em>Sistema</em> → <em>AirPlay</em>.</p>
           <span class="where">Google TV e Android TV</span>
         </li>
         <li class="step" data-reveal>
@@ -271,7 +271,7 @@
               <div class="code"><code>adb shell &quot;appops set io.kafetv AUTO_START allow || appops set io.kafetv APP_AUTO_START allow&quot;</code><button class="copy-btn" type="button" aria-label="Copiar comando">Copiar</button></div>
             </li>
             <li><b>Na TV:</b> abra <em>Kafe TV</em> → <em>Início</em> → <em>Kafe TV</em> e, quando a TV perguntar <em>Permitir a depuração USB?</em>, marque <em>Sempre permitir</em> e aceite.</li>
-            <li><b>Os destaques:</b> <em>Ajustes do Início</em> → <em>Chave do TMDB</em> mostra um QR code: escaneie com o celular e cole a sua <a href="https://www.themoviedb.org/settings/api" rel="noopener">chave grátis do TMDB</a>. A cidade vem do fuso da TV, e as versões novas se instalam em <em>Ajustes do Início</em> → <em>Atualizações</em>.</li>
+            <li><b>Os destaques:</b> <em>Destaques</em> → <em>Chave do TMDB</em> mostra um QR code: escaneie com o celular e cole a sua <a href="https://www.themoviedb.org/settings/api" rel="noopener">chave grátis do TMDB</a>. A cidade vem do fuso da TV.</li>
           </ol>
         </div>
 
@@ -356,8 +356,8 @@
         <details><summary>Funciona em TV Samsung?</summary><p>Funciona, nas TVs Samsung de 2015 em diante. Ele é instalado pelo próprio Developer Mode da Samsung com o TizenBrew Installer, o instalador da comunidade (2017 em diante), ou compilado por você, sem root e sem mudar nada na TV. A mesma tela inicial, clima e cotações, com a sua cidade pelo fuso da TV. Para os destaques, digite a sua chave grátis do TMDB nos Ajustes do Início.</p></details>
         <details><summary>Dá para deixar do meu jeito?</summary><p>Essa é a ideia. Abra a pasta no Claude Code e é só pedir: "coloque o Crunchyroll na prateleira", "mostre as cotações em reais", "configure para a minha Sony". Ele muda o código, compila o app e coloca na sua TV.</p></details>
         <details><summary>Fica em português?</summary><p>Fica. O app segue o idioma da TV (português, inglês, espanhol, russo, alemão, francês, italiano, japonês e mais 18), ou o que você escolher nos ajustes dele. Quer outro idioma? Peça ao Claude.</p></details>
-        <details><summary>Ele se atualiza sozinho?</summary><p>No Google TV e no Android TV, o APK pronto procura versão nova uma vez por semana e instala quando você der o OK, em <em>Ajustes do Início</em> → <em>Atualizações</em>. Na LG, o Homebrew Channel traz a versão nova; na Samsung, o TizenBrew Installer instala a última versão por cima da que você tem.</p></details>
-        <details><summary>Ele coleta algum dado?</summary><p>Não. Sem contas, sem análises, sem rastreamento. Ele só fala com o TMDB (destaques), o Open-Meteo (clima, da sua cidade) e a Binance (cotações), e com o Watchmode (links dos títulos) e o seu servidor do Plex só se você configurar. No Google TV e no Android TV, o APK pronto também pergunta ao GitHub uma vez por semana se há versão nova, e enquanto <em>Ajustes do Início</em> → <em>Chave do TMDB</em> mostra o QR code, a TV responde ao seu celular na rede de casa (uma chave, 5 minutos no máximo).</p></details>
+        <details><summary>Como eu atualizo?</summary><p>No Google TV e no Android TV, instale o <em>KafeTV.apk</em> mais recente por cima do atual com <code>adb install -r KafeTV.apk</code> (todos os seus ajustes são mantidos). Na LG, o Homebrew Channel traz a versão nova; na Samsung, o TizenBrew Installer instala a última versão por cima da que você tem.</p></details>
+        <details><summary>Ele coleta algum dado?</summary><p>Não. Sem contas, sem análises, sem rastreamento. Ele só fala com o TMDB (destaques) e o Open-Meteo (clima, da sua cidade), além da Binance (cotações na LG/Samsung) e do Watchmode (links dos títulos) ou do seu servidor do Plex só se você configurar. No Google TV e no Android TV, enquanto <em>Destaques</em> → <em>Chave do TMDB</em> ou <em>Protetor de Tela</em> → <em>Minhas Fotos</em> mostra o QR code, a TV responde ao seu celular na rede de casa (5 minutos no máximo).</p></details>
         <details><summary>É grátis?</summary><p>Sim. Licença MIT, e a chave do TMDB também é grátis.</p></details>
       </div>
     </section>

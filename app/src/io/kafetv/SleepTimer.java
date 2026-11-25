@@ -94,7 +94,7 @@ final class SleepTimer {
                     AppLog.w("Sleep timer: the TV was turned off since, or the alarm is gone: timer ended");
                     stop(app);
                 }
-            } catch (IOException e) {
+            } catch (Throwable e) {
                 AppLog.w("Sleep timer: " + e.getMessage());
             }
         }).start();
