@@ -18,8 +18,8 @@ import java.util.List;
  * draws only while visible.
  */
 final class NotificationPanel {
-    private static final float W = 680, MARGIN = 48, PAD = 36, R = 32;
-    private static final float HEADER_H = 88, FOOTER_H = 48, ITEM_PAD = 20, ITEM_GAP = 14, ITEM_R = 20;
+    private static final float W = 680, MARGIN = 48, PAD = 36, R = 36;
+    private static final float HEADER_H = 88, FOOTER_H = 48, ITEM_PAD = 22, ITEM_GAP = 14, ITEM_R = 24;
 
     private final HomeView host;
     private final SharedPreferences ui;
@@ -56,11 +56,11 @@ final class NotificationPanel {
         this.w = w;
         this.h = h;
         this.k = k;
-        titlePaint = Ui.text(Ui.semibold, 34 * k, HomeView.L_INK);
-        subPaint = Ui.text(Ui.medium, 25 * k, HomeView.L_DIM);
-        textPaint = new TextPaint(Ui.text(Ui.medium, 25 * k, HomeView.L_INK));
-        timePaint = Ui.text(Ui.regular, 20 * k, HomeView.L_DIM);
-        btnPaint = Ui.text(Ui.semibold, 22 * k, HomeView.L_INK);
+        titlePaint = Ui.text(Ui.displaySemibold, 36 * k, HomeView.L_INK);
+        subPaint = Ui.text(Ui.regular, 24 * k, HomeView.L_DIM);
+        textPaint = new TextPaint(Ui.text(Ui.semibold, 25 * k, HomeView.L_INK));
+        timePaint = Ui.text(Ui.regular, 21 * k, HomeView.L_DIM);
+        btnPaint = Ui.text(Ui.medium, 22 * k, HomeView.L_INK);
         btnPaint.setTextAlign(Paint.Align.CENTER);
         hintPaint = Ui.text(Ui.medium, 21 * k, HomeView.L_DIM);
         if (open) layout();
@@ -156,8 +156,8 @@ final class NotificationPanel {
         float bw = btnPaint.measureText(clearLabel) + 36 * k, bh = 46 * k;
         float cy = panel.top + (PAD + 22) * k;
         clearRect.set(panel.right - PAD * k - bw, cy - bh / 2, panel.right - PAD * k, cy + bh / 2);
-        clip.set(panel.left + PAD * k - 6 * k, panel.top + (PAD + HEADER_H) * k,
-                panel.right - PAD * k + 6 * k, panel.bottom - (PAD + FOOTER_H) * k);
+        clip.set(panel.left + PAD * k - 10 * k, panel.top + (PAD + HEADER_H) * k,
+                panel.right - PAD * k + 10 * k, panel.bottom - (PAD + FOOTER_H) * k);
         int n = entries.size();
         layouts = new StaticLayout[n];
         times = new String[n];
@@ -329,52 +329,73 @@ final class NotificationPanel {
         tmp.offset(0, 18 * k);
         shadowDeep.setColor(Ui.alpha(0xFF000000, host.tone(0.22f, 0.5f) * a));
         shadows.draw(c, tmp, r, deepBlur, shadowDeep);
-        fill.setColor(Ui.alpha(host.tone(0xFFFFFFFF, 0xFF2C2C2E), a));
+        // Apple TV-inspired light/dark palette matching TmdbSearchDialog
+        int bgColor = host.tone(0xF5F5F5F7, 0xF51C1C1E);
+        int bgStroke = host.tone(0x22000000, 0x26FFFFFF);
+        int surface = host.tone(0xFFE5E5EA, 0xFF2C2C2E);
+        int focusSurface = host.tone(0xFFFFFFFF, 0xFFF5F5F7);
+        int focusStroke = host.tone(0x29000000, 0x00000000);
+        int ink = host.tone(0xFF1D1D1F, 0xFFF5F5F7);
+        int dim = host.tone(0xFF6E6E73, 0xFF98989D);
+        int focusInk = 0xFF1D1D1F;
+        int focusDim = host.tone(0xFF6E6E73, 0xFF55555C);
+
+        fill.setColor(Ui.alpha(bgColor, a));
         c.drawRoundRect(panel, r, r, fill);
-        border.setColor(Ui.alpha(host.tone(0x14000000, 0x1FFFFFFF), a));
+        border.setColor(Ui.alpha(bgStroke, a));
         c.drawRoundRect(panel, r, r, border);
 
         float hx = panel.left + PAD * k, hcy = panel.top + (PAD + 22) * k;
         float bw = Symbols.width(host.getContext(), "bell", 28 * k);
-        Symbols.draw(host.getContext(), c, "bell", hx + bw / 2, hcy, 28 * k,
-                Ui.alpha(host.tone(HomeView.L_INK, HomeView.WHITE), a));
-        titlePaint.setColor(Ui.alpha(host.tone(HomeView.L_INK, HomeView.WHITE), a));
+        Symbols.draw(host.getContext(), c, "bell", hx + bw / 2, hcy, 28 * k, Ui.alpha(ink, a));
+        titlePaint.setColor(Ui.alpha(ink, a));
         c.drawText(Ui.tr("Notifications"), hx + bw + 14 * k, hcy + Ui.halfCap(titlePaint), titlePaint);
         if (!entries.isEmpty()) {
             boolean clearFocused = index == -1;
-            float br = clearRect.height() / 2;
-            fill.setColor(Ui.alpha(clearFocused ? host.tone(0xFFD70015, 0xFFFF453A) : host.tone(0x12000000, 0x1AFFFFFF), a));
+            float br = 18 * k;
+            c.save();
+            if (clearFocused) c.scale(1.03f, 1.03f, clearRect.centerX(), clearRect.centerY());
+            fill.setColor(Ui.alpha(clearFocused ? focusSurface : surface, a));
             c.drawRoundRect(clearRect, br, br, fill);
-            btnPaint.setColor(Ui.alpha(clearFocused ? 0xFFFFFFFF : host.tone(HomeView.L_DIM, 0xFFD1D1D6), a));
+            if (clearFocused && (focusStroke >>> 24) != 0) {
+                border.setColor(Ui.alpha(focusStroke, a));
+                c.drawRoundRect(clearRect, br, br, border);
+            }
+            btnPaint.setColor(Ui.alpha(clearFocused ? focusInk : ink, a));
             c.drawText(Ui.tr("Clear all"), clearRect.centerX(), clearRect.centerY() + Ui.halfCap(btnPaint), btnPaint);
+            c.restore();
         }
 
         float divY = clip.top - 16 * k;
-        fill.setColor(Ui.alpha(host.tone(0x14000000, 0x1FFFFFFF), a));
+        fill.setColor(Ui.alpha(bgStroke, a));
         c.drawRect(panel.left + PAD * k, divY, panel.right - PAD * k, divY + Math.max(1, k), fill);
 
         if (entries.isEmpty()) {
             float cy = clip.centerY();
             Symbols.draw(host.getContext(), c, "bell", panel.centerX(), cy - 28 * k, 48 * k,
-                    Ui.alpha(host.tone(0x40000000, 0x40FFFFFF), a));
-            subPaint.setColor(Ui.alpha(host.tone(HomeView.L_DIM, 0xFF98989D), a));
+                    Ui.alpha(dim, 0.45f * a));
+            subPaint.setColor(Ui.alpha(dim, a));
             String empty = Ui.tr("No notifications");
             c.drawText(empty, panel.centerX() - subPaint.measureText(empty) / 2, cy + 36 * k, subPaint);
         } else {
             c.save();
             c.clipRect(clip);
             float scrollY = scroll.value;
-            int ink = host.tone(HomeView.L_INK, HomeView.WHITE), onFocus = host.tone(HomeView.WHITE, HomeView.L_INK);
-            int sub = host.tone(HomeView.L_DIM, 0xFF98989D), onFocusSub = host.tone(0xB8FFFFFF, HomeView.L_DIM);
             for (int i = 0; i < entries.size(); i++) {
                 float top = clip.top + tops[i] - scrollY;
                 float bottom = top + heights[i];
                 if (bottom < clip.top || top > clip.bottom) continue;
                 tmp.set(panel.left + PAD * k, top, panel.right - PAD * k, bottom);
                 boolean focused = index == i;
-                fill.setColor(Ui.alpha(focused ? ink : host.tone(0x0B000000, 0x14FFFFFF), a));
+                c.save();
+                if (focused) c.scale(1.015f, 1.015f, tmp.centerX(), tmp.centerY());
+                fill.setColor(Ui.alpha(focused ? focusSurface : surface, a));
                 c.drawRoundRect(tmp, ITEM_R * k, ITEM_R * k, fill);
-                textPaint.setColor(Ui.alpha(focused ? onFocus : ink, a));
+                if (focused && (focusStroke >>> 24) != 0) {
+                    border.setColor(Ui.alpha(focusStroke, a));
+                    c.drawRoundRect(tmp, ITEM_R * k, ITEM_R * k, border);
+                }
+                textPaint.setColor(Ui.alpha(focused ? focusInk : ink, a));
                 c.save();
                 c.translate(tmp.left + ITEM_PAD * k, tmp.top + ITEM_PAD * k);
                 layouts[i].draw(c);
@@ -385,8 +406,9 @@ final class NotificationPanel {
                     c.drawCircle(tx + 4.5f * k, ty - 7 * k, 4.5f * k, fill);
                     tx += 18 * k;
                 }
-                timePaint.setColor(Ui.alpha(focused ? onFocusSub : sub, a));
+                timePaint.setColor(Ui.alpha(focused ? focusDim : dim, a));
                 c.drawText(times[i], tx, ty, timePaint);
+                c.restore();
             }
             c.restore();
 
@@ -402,7 +424,7 @@ final class NotificationPanel {
             }
         }
 
-        hintPaint.setColor(Ui.alpha(host.tone(HomeView.L_DIM, 0xFF98989D), a));
+        hintPaint.setColor(Ui.alpha(dim, a));
         String hint = entries.isEmpty() ? Ui.tr("Press Back to close")
                 : index == -1 ? Ui.tr("OK to clear all · Back to close")
                 : Ui.tr("↑ Clear all · Back to close");
