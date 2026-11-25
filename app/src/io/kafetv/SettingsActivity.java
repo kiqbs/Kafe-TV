@@ -177,7 +177,7 @@ public class SettingsActivity extends Activity {
         private boolean editingTop, shelfLoading;
         private int shelfLoadGen;
 
-        private boolean someServicesOff;
+        private int servicesOn, servicesTotal;
         private final List<String[]> services = new ArrayList<>();
         private int pickFor, pickCurrent, pickScroll;
         private static final int PICK_CITY = 0, PICK_LANGUAGE = -1, PICK_SLEEP = -2, PICK_PLACE = -3;
@@ -188,6 +188,8 @@ public class SettingsActivity extends Activity {
 
         private KeyPage keyPage;
         private boolean keyChecking;
+        private int keyReturnScreen = PICKS, keyReturnFocus = PK_KEY;
+        private boolean keyForTopContent;
         private final QrPairingScreen keyQrScreen = new QrPairingScreen();
 
         private PhotoPage photoPage;
@@ -296,7 +298,7 @@ public class SettingsActivity extends Activity {
                         return Ui.trf("Home Screen, {mode}", "mode", value);
                     }
                     String[] names = {Ui.tr("Home Settings"), Ui.tr("Picks"), Ui.tr("Screensaver"),
-                            Ui.tr("Weather"), Ui.tr("System"), Ui.tr("TV Settings")};
+                            Ui.tr("System"), Ui.tr("TV Settings")};
                     return row - 1 < names.length ? names[row - 1] : "";
                 }
                 case HOME_CHOICE: {
@@ -564,7 +566,7 @@ public class SettingsActivity extends Activity {
 
         private int rowCount() {
             switch (screen) {
-                case MAIN: return 7;
+                case MAIN: return 6;
                 case HOME_CHOICE: return 2;
                 case HOME_SETTINGS: return homeSettingLabels().length;
                 case PICKS: return picksLabels().length;
@@ -620,8 +622,8 @@ public class SettingsActivity extends Activity {
             String busyText = busyText();
             String mode = freeActive() ? "Kafe TV" : Ui.tr("Original");
             String[] labels = {Ui.tr("Home Screen"), Ui.tr("Home Settings"), Ui.tr("Picks"),
-                    Ui.tr("Screensaver"), Ui.tr("Weather"), Ui.tr("System"), Ui.tr("TV Settings")};
-            String[] values = {working ? "" : mode, "", "", "", "", "", ""};
+                    Ui.tr("Screensaver"), Ui.tr("System"), Ui.tr("TV Settings")};
+            String[] values = {working ? "" : mode, "", "", "", "", ""};
             float pitch = LIST_ROW_H + LIST_ROW_GAP;
             for (int i = 0; i < labels.length; i++) {
                 float y = (LIST_TOP + 20 + i * pitch) * k;
@@ -880,9 +882,13 @@ public class SettingsActivity extends Activity {
                                 focus = SYS_POWER;
                                 pickScroll = 0;
                                 screen = SYSTEM;
+                            } else if (screen == WEATHER) {
+                                focus = HS_WEATHER;
+                                pickScroll = 0;
+                                screen = HOME_SETTINGS;
                             } else {
                                 focus = screen == HOME_SETTINGS ? 1 : screen == PICKS ? 2 : screen == SAVER ? 3
-                                        : screen == WEATHER ? 4 : screen == SYSTEM ? 5 : 0;
+                                        : screen == SYSTEM ? 4 : 0;
                                 pickScroll = 0;
                                 screen = MAIN;
                             }
@@ -902,14 +908,14 @@ public class SettingsActivity extends Activity {
 
         private static final String[] UNITS = {"auto", "C", "F"}, THEMES = {"auto", "light", "dark"};
         private static final int HS_TOP = 0, HS_SHELF = 1, HS_TOP_BTNS = 2, HS_WEATHER = 3, HS_PLAYING = 4;
-        private static final int PK_CARDS = 0, PK_FROM = 1, PK_WATCH = 2, PK_KEY = 3;
+        private static final int PK_FROM = 0, PK_WATCH = 1, PK_KEY = 2;
         private static final int SV_PREVIEW = 0, SV_WATCH = 1, SV_PHOTOS = 2, SV_REMOVE = 3;
         private static final int WX_WIDGET = 0, WX_CITY = 1, WX_TEMP = 2, WX_FORECAST = 3;
         private static final int SYS_LANG = 0, SYS_THEME = 1, SYS_SOUNDS = 2, SYS_REMOTE = 3, SYS_POWER = 4, SYS_AIRPLAY = 5;
 
         private String[] homeSettingLabels() {
             return new String[] {Ui.tr("Top of the screen"), Ui.tr("Shelf"), Ui.tr("Top Buttons"),
-                    Ui.tr("Weather widget"), Ui.tr("Now Playing widget")};
+                    Ui.tr("Weather"), Ui.tr("Now Playing widget")};
         }
 
         private String[] homeSettingValues() {
@@ -918,7 +924,7 @@ public class SettingsActivity extends Activity {
                     top.equals(Prefs.TOP_NONE) ? Ui.tr("Clock") : Ui.tr("Content"),
                     "›",
                     "›",
-                    onOff(Prefs.weather()),
+                    "›",
                     onOff(Prefs.nowPlaying())
             };
         }
@@ -929,14 +935,18 @@ public class SettingsActivity extends Activity {
         }
 
         private String[] picksLabels() {
-            return new String[] {Ui.tr("Picks per tab"), Ui.tr("Picks from"),
-                    Ui.tr("Continue Watching apps"), Ui.tr("TMDB key")};
+            return new String[] {Ui.tr("Picks from"),
+                    Ui.tr("Continue Watching from"), Ui.tr("TMDB key")};
+        }
+
+        private static String appsSummary(int on, int total) {
+            if (total == 0 || on == 0) return Ui.tr("Off");
+            return on < total ? Ui.tr("services|Some") : Ui.tr("services|All");
         }
 
         private String[] picksValues() {
             return new String[] {
-                    String.valueOf(Prefs.cards()),
-                    someServicesOff ? Ui.tr("services|Some") : Ui.tr("services|All"),
+                    appsSummary(servicesOn, servicesTotal),
                     watchCount(),
                     keyValue()
             };
@@ -1232,15 +1242,17 @@ public class SettingsActivity extends Activity {
                     case HS_TOP: {
                         int at = java.util.Arrays.asList(Prefs.TOP_CONTENT).indexOf(Prefs.topContent());
                         String next = Prefs.TOP_CONTENT[(at + dir + Prefs.TOP_CONTENT.length) % Prefs.TOP_CONTENT.length];
+                        if (next.equals(Prefs.TOP_PICKS) && Recs.key().isEmpty()) {
+                            Toast.makeText(getContext(), Ui.tr("Add your TMDB key to show Content."), Toast.LENGTH_LONG).show();
+                            openKeyScreen(HOME_SETTINGS, HS_TOP, true);
+                            return;
+                        }
                         Prefs.setTopContent(next);
                         handler.removeCallbacks(askWatch);
                         watchGrantPending = false;
                         watchPickPending = true;
                         break;
                     }
-                    case HS_WEATHER:
-                        Prefs.setWeather(!Prefs.weather());
-                        break;
                     case HS_PLAYING:
                         Prefs.setNowPlaying(!Prefs.nowPlaying());
                         HomeMode.nowPlayingAccess(getContext());
@@ -1252,11 +1264,6 @@ public class SettingsActivity extends Activity {
                 return;
             }
             if (screen == PICKS) {
-                if (focus == PK_CARDS) {
-                    int n = Prefs.cards() - 3, span = Recs.MAX_CARDS - 3 + 1;
-                    Prefs.setCards(3 + (n + dir + span) % span);
-                    HomeData.get(getContext()).settingsChanged();
-                }
                 return;
             }
             if (screen == SAVER) {
@@ -1378,7 +1385,10 @@ public class SettingsActivity extends Activity {
             return id == K_NEW ? Ui.tr("New code") : id == K_TYPE ? Ui.tr("Type it with the remote") : Ui.tr("Remove the key");
         }
 
-        private void openKeyScreen() {
+        private void openKeyScreen(int returnScreen, int returnFocus, boolean forTopContent) {
+            keyReturnScreen = returnScreen;
+            keyReturnFocus = returnFocus;
+            keyForTopContent = forTopContent;
             screen = TMDB_KEY;
             pickScroll = 0;
             focus = 0;
@@ -1392,9 +1402,11 @@ public class SettingsActivity extends Activity {
 
         private void closeKeyScreen() {
             stopKeyPage();
-            screen = PICKS;
+            screen = keyReturnScreen;
             pickScroll = 0;
-            focus = PK_KEY;
+            focus = keyReturnFocus;
+            keyForTopContent = false;
+            if (screen == HOME_SETTINGS && Prefs.topContent().equals(Prefs.TOP_PICKS)) ensureWatchPermission();
         }
 
         private void startKeyPage() {
@@ -1454,6 +1466,11 @@ public class SettingsActivity extends Activity {
                 keyChecking = false;
                 if (why == null) {
                     stopKeyPage();
+                    if (keyForTopContent) {
+                        Prefs.setTopContent(Prefs.TOP_PICKS);
+                        keyForTopContent = false;
+                        HomeData.get(getContext()).settingsChanged();
+                    }
                     setKeyStatus(Ui.tr("Saved. The picks arrive in a moment."), false);
                     Recs.get(getContext()).refreshIfStale();
                 } else {
@@ -1792,7 +1809,7 @@ public class SettingsActivity extends Activity {
             Set<String> off = Prefs.watchOff();
             int on = 0;
             for (String[] app : watchApps) if (!off.contains(app[0])) on++;
-            return Ui.trf("{on} of {total}", "on", on, "total", watchApps.size());
+            return appsSummary(on, watchApps.size());
         }
 
         private String hiddenLabel() {
@@ -1828,7 +1845,7 @@ public class SettingsActivity extends Activity {
         }
 
         private void drawWatchApps(Canvas c) {
-            c.drawText(Ui.tr("Continue Watching apps"),
+            c.drawText(Ui.tr("Continue Watching from"),
                     LIST_X * k + 30 * k, (LIST_TOP - 24) * k, subHeading);
             if (watchApps == null || (watchApps.isEmpty() && watchHiddenCount == 0)) {
                 c.drawText(watchApps == null ? Ui.tr("Looking for the apps…")
@@ -2057,8 +2074,10 @@ public class SettingsActivity extends Activity {
         }
 
         private void countServicesOff() {
-            someServicesOff = false;
-            for (String[] service : Recs.installedServices(getContext())) someServicesOff |= Prefs.serviceOff(service[0]);
+            List<String[]> installed = Recs.installedServices(getContext());
+            servicesTotal = installed.size();
+            servicesOn = 0;
+            for (String[] service : installed) if (!Prefs.serviceOff(service[0])) servicesOn++;
         }
 
         private void toggleService() {
@@ -2102,7 +2121,7 @@ public class SettingsActivity extends Activity {
 
         private boolean rowOpensScreen(int row) {
             switch (screen) {
-                case HOME_SETTINGS: return row == HS_SHELF || row == HS_TOP_BTNS;
+                case HOME_SETTINGS: return row == HS_SHELF || row == HS_TOP_BTNS || row == HS_WEATHER;
                 case PICKS: return row == PK_FROM || row == PK_WATCH || row == PK_KEY;
                 case SAVER: return row == SV_PHOTOS;
                 case WEATHER: return row == WX_CITY;
@@ -2240,6 +2259,11 @@ public class SettingsActivity extends Activity {
                 if (focus == HS_SHELF || focus == HS_TOP_BTNS) {
                     commitWatch();
                     openShelfEditor(focus == HS_TOP_BTNS);
+                } else if (focus == HS_WEATHER) {
+                    commitWatch();
+                    screen = WEATHER;
+                    focus = 0;
+                    pickScroll = 0;
                 } else {
                     adjust(1);
                     wake();
@@ -2256,7 +2280,7 @@ public class SettingsActivity extends Activity {
                     if (watchLocked()) return;
                     openWatchApps();
                 } else if (focus == PK_KEY) {
-                    openKeyScreen();
+                    openKeyScreen(PICKS, PK_KEY, false);
                 } else {
                     adjust(1);
                     wake();
@@ -2322,10 +2346,6 @@ public class SettingsActivity extends Activity {
                 focus = 0;
                 pickScroll = 0;
             } else if (focus == 4) {
-                screen = WEATHER;
-                focus = 0;
-                pickScroll = 0;
-            } else if (focus == 5) {
                 refreshAirPlayName();
                 screen = SYSTEM;
                 focus = 0;

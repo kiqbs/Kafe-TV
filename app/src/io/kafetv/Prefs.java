@@ -149,12 +149,10 @@ final class Prefs {
 
     static void setTemperature(String v) { put("temperature", v); }
 
-    /** Picks per tab on the home screen: 3 (as it always was) up to Recs.MAX_CARDS. */
+    /** Picks per tab on the home screen: always Recs.MAX_CARDS (6). */
     static int cards() {
-        return Math.max(3, Math.min(Recs.MAX_CARDS, sp().getInt("cards", 3)));
+        return Recs.MAX_CARDS;
     }
-
-    static void setCards(int n) { put("cards", n); }
 
     // MARK: - Picks from
 
@@ -223,7 +221,8 @@ final class Prefs {
 
     /** What the cards under the title show: the recommendations (with optional Continue tab) or nothing (clock). */
     static String topContent() {
-        String v = sp().getString("topContent", TOP_PICKS);
+        String def = Recs.key().isEmpty() ? TOP_NONE : TOP_PICKS;
+        String v = sp().getString("topContent", def);
         return v.equals(TOP_NONE) ? TOP_NONE : TOP_PICKS;
     }
 
