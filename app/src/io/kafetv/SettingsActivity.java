@@ -907,7 +907,7 @@ public class SettingsActivity extends Activity {
         // MARK: - Category screens & Remote Buttons
 
         private static final String[] UNITS = {"auto", "C", "F"}, THEMES = {"auto", "light", "dark"};
-        private static final int HS_TOP = 0, HS_SHELF = 1, HS_TOP_BTNS = 2, HS_WEATHER = 3, HS_PLAYING = 4;
+        private static final int HS_TOP = 0, HS_SHELF = 1, HS_TOP_BTNS = 2, HS_WEATHER = 3, HS_CALENDAR = 4, HS_PLAYING = 5;
         private static final int PK_FROM = 0, PK_WATCH = 1, PK_KEY = 2;
         private static final int SV_PREVIEW = 0, SV_WATCH = 1, SV_PHOTOS = 2, SV_REMOVE = 3;
         private static final int WX_WIDGET = 0, WX_CITY = 1, WX_TEMP = 2, WX_FORECAST = 3;
@@ -915,7 +915,7 @@ public class SettingsActivity extends Activity {
 
         private String[] homeSettingLabels() {
             return new String[] {Ui.tr("Top of the screen"), Ui.tr("Shelf"), Ui.tr("Top Buttons"),
-                    Ui.tr("Weather"), Ui.tr("Now Playing widget")};
+                    Ui.tr("Weather"), Ui.tr("Calendar"), Ui.tr("Now Playing widget")};
         }
 
         private String[] homeSettingValues() {
@@ -925,6 +925,7 @@ public class SettingsActivity extends Activity {
                     "›",
                     "›",
                     "›",
+                    onOff(Prefs.calendar()),
                     onOff(Prefs.nowPlaying())
             };
         }
@@ -1253,6 +1254,9 @@ public class SettingsActivity extends Activity {
                         watchPickPending = true;
                         break;
                     }
+                    case HS_CALENDAR:
+                        Prefs.setCalendar(!Prefs.calendar());
+                        break;
                     case HS_PLAYING:
                         Prefs.setNowPlaying(!Prefs.nowPlaying());
                         HomeMode.nowPlayingAccess(getContext());
