@@ -1025,7 +1025,7 @@ final class AirPlayServer {
             mirrorServer = null;
         }
 
-        private void stopAudioStream() {
+        private synchronized void stopAudioStream() {
             closeQuietly(audioDataSocket);
             closeQuietly(audioControlSocket);
             audioDataSocket = null;
