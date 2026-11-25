@@ -231,7 +231,7 @@ final class MonthCalendar {
         int maxDay = cal.getActualMaximum(Calendar.DAY_OF_MONTH);
         float gridTop = r.top + 114 * k;
         float rowH = 30 * k;
-        float pillR = 13 * k;
+        float pillR = 16 * k;
 
         for (int day = 1; day <= maxDay; day++) {
             int idx = offset + day - 1;
@@ -255,7 +255,7 @@ final class MonthCalendar {
                 dayPaint.setColor(isWeekend ? dim : Ui.alpha(ink, 0.92f));
                 c.drawText(String.valueOf(day), cx, textY, dayPaint);
                 if (isHoliday) {
-                    c.drawCircle(cx, cy + pillR - 1 * k, 2.5f * k, dotPaint);
+                    c.drawCircle(cx, cy + 12 * k, 2.5f * k, dotPaint);
                 }
             }
         }
