@@ -14,8 +14,10 @@ import android.net.wifi.WifiManager;
 import android.os.Build;
 import android.os.Handler;
 import android.os.Looper;
+import android.os.Process;
 import android.provider.Settings;
 
+import java.io.BufferedInputStream;
 import java.io.ByteArrayOutputStream;
 import java.io.DataInputStream;
 import java.io.EOFException;
@@ -33,6 +35,7 @@ import java.nio.ByteBuffer;
 import java.nio.charset.StandardCharsets;
 import java.security.SecureRandom;
 import java.util.ArrayList;
+import java.util.Arrays;
 import java.util.Collections;
 import java.util.HashMap;
 import java.util.LinkedHashMap;
@@ -61,11 +64,21 @@ final class AirPlayServer {
     private static final int MAX_RTSP_LINE = 4096;
     private static final int MAX_RTSP_HEADERS = 64;
 
+    private static final class PendingFrame {
+        final byte[] data;
+        final long ptsUs;
+
+        PendingFrame(byte[] data, long ptsUs) {
+            this.data = data;
+            this.ptsUs = ptsUs;
+        }
+    }
+
     private static AirPlayServer instance;
     private static volatile byte[] cachedCodecConfig;
     private static volatile int cachedWidth = 1920;
     private static volatile int cachedHeight = 1080;
-    private static final List<byte[]> pendingFrames = Collections.synchronizedList(new ArrayList<>());
+    private static final List<PendingFrame> pendingFrames = Collections.synchronizedList(new ArrayList<>());
     private static volatile ClientSession activeClient;
 
     private final Context context;
@@ -73,6 +86,7 @@ final class AirPlayServer {
     private final Runnable networkRefresh = this::onNetworkChanged;
     private final AtomicInteger openSessions = new AtomicInteger();
     private WifiManager.MulticastLock multicastLock;
+    private WifiManager.WifiLock wifiLock;
     private ServerSocket serverSocket;
     private Thread announcerThread;
     private volatile boolean running;
@@ -178,12 +192,6 @@ final class AirPlayServer {
         byte[] cfg = cachedCodecConfig;
         if (cfg != null) {
             activity.configureDecoder(cfg, cachedWidth, cachedHeight);
-        }
-        synchronized (pendingFrames) {
-            for (byte[] f : pendingFrames) {
-                activity.decodeFrame(f, System.nanoTime() / 1000L);
-            }
-            pendingFrames.clear();
         }
     }
 
@@ -339,6 +347,7 @@ final class AirPlayServer {
         clearVideoState();
         closeQuietly(serverSocket);
         serverSocket = null;
+        releaseWifiLock();
         releaseMulticastLock();
     }
 
@@ -403,7 +412,7 @@ final class AirPlayServer {
                     } catch (Throwable t) {
                         AppLog.w("airplay: native mdnsd error: " + t.getMessage());
                     }
-                } else {
+                } else if (activeClient == null) {
                     try {
                         AirPlayCrypto.mdnsAnnounce();
                     } catch (Throwable ignored) {
@@ -411,7 +420,8 @@ final class AirPlayServer {
                 }
 
                 try {
-                    Thread.sleep(mdnsRegistered ? 5000 : 2500);
+                    long delayMs = !mdnsRegistered ? 2500 : (activeClient != null ? 15_000 : 5000);
+                    Thread.sleep(delayMs);
                 } catch (InterruptedException e) {
                     // Woken up by network change, name change, or stop
                 }
@@ -442,6 +452,35 @@ final class AirPlayServer {
         if (multicastLock != null && multicastLock.isHeld()) {
             try {
                 multicastLock.release();
+            } catch (Exception ignored) {
+            }
+        }
+    }
+
+    private void acquireWifiLock() {
+        try {
+            if (wifiLock == null) {
+                WifiManager wm = (WifiManager) context.getApplicationContext().getSystemService(Context.WIFI_SERVICE);
+                if (wm != null) {
+                    int mode = Build.VERSION.SDK_INT >= 29
+                            ? WifiManager.WIFI_MODE_FULL_LOW_LATENCY
+                            : WifiManager.WIFI_MODE_FULL_HIGH_PERF;
+                    wifiLock = wm.createWifiLock(mode, "kafetv_airplay_stream");
+                    wifiLock.setReferenceCounted(false);
+                }
+            }
+            if (wifiLock != null && !wifiLock.isHeld()) {
+                wifiLock.acquire();
+            }
+        } catch (Exception e) {
+            AppLog.w("airplay: wifi lock error: " + e.getMessage());
+        }
+    }
+
+    private void releaseWifiLock() {
+        if (wifiLock != null && wifiLock.isHeld()) {
+            try {
+                wifiLock.release();
             } catch (Exception ignored) {
             }
         }
@@ -635,6 +674,7 @@ final class AirPlayServer {
                 if (prev != null && prev != this) prev.close();
                 clearVideoState();
                 activeClient = this;
+                acquireWifiLock();
 
                 crypto.setupKeys((byte[]) ekeyObj, (byte[]) eivObj);
                 int remoteTimingPort = req.get("timingPort") instanceof Number
@@ -789,7 +829,10 @@ final class AirPlayServer {
 
         private int startMirrorServer() throws IOException {
             stopMirrorStream();
-            mirrorServer = new ServerSocket(0);
+            mirrorServer = new ServerSocket();
+            mirrorServer.setReuseAddress(true);
+            mirrorServer.setReceiveBufferSize(512 * 1024);
+            mirrorServer.bind(new InetSocketAddress(0));
             mirrorServer.setSoTimeout(15_000);
             int port = mirrorServer.getLocalPort();
             Thread t = new Thread(this::runMirrorLoop, "airplay-mirror");
@@ -798,17 +841,32 @@ final class AirPlayServer {
             return port;
         }
 
+        private long ntpToMicros(long rawNtp) {
+            long sec = (rawNtp >>> 32) & 0xffffffffL;
+            long frac = rawNtp & 0xffffffffL;
+            return sec * 1_000_000L + ((frac * 1_000_000L) >>> 32);
+        }
+
         private void runMirrorLoop() {
             try {
+                try {
+                    Process.setThreadPriority(Process.THREAD_PRIORITY_DISPLAY);
+                } catch (Throwable ignored) {
+                }
                 Socket stream = mirrorServer.accept();
                 mirrorStreamSocket = stream;
                 closeQuietly(mirrorServer);
                 mirrorServer = null;
+                stream.setReceiveBufferSize(512 * 1024);
                 stream.setTcpNoDelay(true);
                 stream.setSoTimeout(15_000);
-                DataInputStream in = new DataInputStream(stream.getInputStream());
+                DataInputStream in = new DataInputStream(new BufferedInputStream(stream.getInputStream(), 65536));
                 byte[] header = new byte[128];
-                byte[] pendingSpsPps = null;
+                byte[] payloadBuf = new byte[256 * 1024];
+                byte[] decryptBuf = new byte[256 * 1024];
+                long firstNtpUs = -1L;
+                long lastPtsUs = 0L;
+                long sessionStartNs = System.nanoTime();
 
                 while (alive && !stream.isClosed()) {
                     try {
@@ -818,12 +876,34 @@ final class AirPlayServer {
                     }
                     int payloadSize = AirPlayCrypto.readIntLE(header, 0);
                     int payloadType = header[4] & 0xff;
-                    long ptsUs = AirPlayCrypto.readLongLE(header, 8) / 1000L;
                     if (payloadSize < 0 || payloadSize > 8 * 1024 * 1024) break;
 
-                    byte[] payload = new byte[payloadSize];
+                    if (payloadSize > payloadBuf.length) {
+                        int newCap = Math.min(8 * 1024 * 1024, Math.max(payloadBuf.length * 2, payloadSize));
+                        payloadBuf = new byte[newCap];
+                        if (decryptBuf.length < newCap) {
+                            decryptBuf = new byte[newCap];
+                        }
+                    }
                     if (payloadSize > 0) {
-                        in.readFully(payload);
+                        in.readFully(payloadBuf, 0, payloadSize);
+                    }
+
+                    long rawNtp = AirPlayCrypto.readLongLE(header, 8);
+                    long ptsUs;
+                    if (rawNtp != 0) {
+                        long ntpUs = ntpToMicros(rawNtp);
+                        if (firstNtpUs < 0 || ntpUs < firstNtpUs) {
+                            firstNtpUs = ntpUs;
+                        }
+                        ptsUs = ntpUs - firstNtpUs;
+                        if (ptsUs <= lastPtsUs) {
+                            ptsUs = lastPtsUs + 1L;
+                        }
+                        lastPtsUs = ptsUs;
+                    } else {
+                        ptsUs = Math.max(lastPtsUs + 1L, (System.nanoTime() - sessionStartNs) / 1000L);
+                        lastPtsUs = ptsUs;
                     }
 
                     if (payloadType == 0x01) {
@@ -833,14 +913,15 @@ final class AirPlayServer {
                             w = Math.round(AirPlayCrypto.readFloatLE(header, 40));
                             h = Math.round(AirPlayCrypto.readFloatLE(header, 44));
                         }
-                        if (w > 0 && h > 0) {
+                        boolean sizeChanged = false;
+                        if (w > 0 && h > 0 && (w != cachedWidth || h != cachedHeight)) {
                             cachedWidth = w;
                             cachedHeight = h;
+                            sizeChanged = true;
                         }
-                        byte[] annexB = avccToAnnexBConfig(payload);
-                        if (annexB != null) {
+                        byte[] annexB = avccToAnnexBConfig(payloadBuf, payloadSize);
+                        if (annexB != null && (sizeChanged || !Arrays.equals(annexB, cachedCodecConfig))) {
                             cachedCodecConfig = annexB;
-                            pendingSpsPps = annexB;
                             AirPlayActivity act = AirPlayActivity.active();
                             if (act != null) {
                                 act.configureDecoder(annexB, cachedWidth, cachedHeight);
@@ -849,24 +930,23 @@ final class AirPlayServer {
                             }
                         }
                     } else if (payloadType == 0x00 && payloadSize > 0 && videoCipher != null) {
-                        byte[] decrypted = videoCipher.update(payload);
-                        if (decrypted != null && convertLengthPrefixedToAnnexB(decrypted)) {
-                            byte[] frameData;
-                            if (pendingSpsPps != null) {
-                                frameData = new byte[pendingSpsPps.length + decrypted.length];
-                                System.arraycopy(pendingSpsPps, 0, frameData, 0, pendingSpsPps.length);
-                                System.arraycopy(decrypted, 0, frameData, pendingSpsPps.length, decrypted.length);
-                                pendingSpsPps = null;
-                            } else {
-                                frameData = decrypted;
-                            }
+                        int decLen = videoCipher.update(payloadBuf, 0, payloadSize, decryptBuf, 0);
+                        if (decLen > 0 && convertLengthPrefixedToAnnexB(decryptBuf, decLen)) {
                             AirPlayActivity act = AirPlayActivity.active();
-                            if (act != null) {
-                                act.decodeFrame(frameData, ptsUs);
+                            if (act != null && act.hasSurface()) {
+                                synchronized (pendingFrames) {
+                                    if (!pendingFrames.isEmpty()) {
+                                        for (PendingFrame f : pendingFrames) {
+                                            act.decodeFrame(f.data, f.ptsUs);
+                                        }
+                                        pendingFrames.clear();
+                                    }
+                                }
+                                act.decodeFrame(decryptBuf, 0, decLen, ptsUs);
                             } else {
                                 synchronized (pendingFrames) {
                                     if (pendingFrames.size() > 30) pendingFrames.clear();
-                                    pendingFrames.add(frameData);
+                                    pendingFrames.add(new PendingFrame(Arrays.copyOf(decryptBuf, decLen), ptsUs));
                                 }
                             }
                         }
@@ -881,12 +961,12 @@ final class AirPlayServer {
             }
         }
 
-        private byte[] avccToAnnexBConfig(byte[] avcc) {
-            if (avcc == null || avcc.length < 11) return null;
+        private byte[] avccToAnnexBConfig(byte[] avcc, int avccLen) {
+            if (avcc == null || avccLen < 11) return null;
             int spsSize = ((avcc[6] & 0xff) << 8) | (avcc[7] & 0xff);
-            if (8 + spsSize + 3 > avcc.length) return null;
+            if (8 + spsSize + 3 > avccLen) return null;
             int ppsSize = ((avcc[8 + spsSize + 1] & 0xff) << 8) | (avcc[8 + spsSize + 2] & 0xff);
-            if (8 + spsSize + 3 + ppsSize > avcc.length) return null;
+            if (8 + spsSize + 3 + ppsSize > avccLen) return null;
 
             byte[] out = new byte[4 + spsSize + 4 + ppsSize];
             out[3] = 1;
@@ -896,22 +976,22 @@ final class AirPlayServer {
             return out;
         }
 
-        private boolean convertLengthPrefixedToAnnexB(byte[] data) {
+        private boolean convertLengthPrefixedToAnnexB(byte[] data, int len) {
             int pos = 0;
-            while (pos < data.length) {
-                if (pos + 4 > data.length) return false;
+            while (pos < len) {
+                if (pos + 4 > len) return false;
                 int naluLen = ((data[pos] & 0xff) << 24)
                         | ((data[pos + 1] & 0xff) << 16)
                         | ((data[pos + 2] & 0xff) << 8)
                         | (data[pos + 3] & 0xff);
-                if (naluLen <= 0 || pos + 4 + naluLen > data.length) return false;
+                if (naluLen <= 0 || pos + 4 + naluLen > len) return false;
                 data[pos] = 0;
                 data[pos + 1] = 0;
                 data[pos + 2] = 0;
                 data[pos + 3] = 1;
                 pos += 4 + naluLen;
             }
-            return pos == data.length;
+            return pos == len;
         }
 
         private int[] startAudioServer() throws IOException {
@@ -935,6 +1015,10 @@ final class AirPlayServer {
 
         private void runAudioLoop() {
             try {
+                try {
+                    Process.setThreadPriority(Process.THREAD_PRIORITY_URGENT_AUDIO);
+                } catch (Throwable ignored) {
+                }
                 int minBuf = AudioTrack.getMinBufferSize(44100, AudioFormat.CHANNEL_OUT_STEREO, AudioFormat.ENCODING_PCM_16BIT);
                 audioTrack = new AudioTrack.Builder()
                         .setAudioAttributes(new AudioAttributes.Builder()
@@ -959,12 +1043,15 @@ final class AirPlayServer {
                     audioDecoder.configure(fmt, null, null, 0);
                     audioDecoder.start();
                 }
+                AppLog.w("airplay: audio loop started (ct=" + audioCompressionType + ", port="
+                        + (audioDataSocket != null ? audioDataSocket.getLocalPort() : -1) + ")");
 
                 byte[] buf = new byte[2048];
                 byte[] decBuf = new byte[2048];
                 byte[] pcmBuf = new byte[8192];
                 DatagramPacket pkt = new DatagramPacket(buf, buf.length);
                 int lastSeq = -1;
+                boolean loggedFirstPkt = false;
                 MediaCodec.BufferInfo info = new MediaCodec.BufferInfo();
 
                 while (alive && audioDataSocket != null && !audioDataSocket.isClosed()) {
@@ -987,6 +1074,10 @@ final class AirPlayServer {
 
                     int decLen = crypto.decryptAudioPacket(buf, 12, len - 12, decBuf);
                     if (decLen <= 0) continue;
+                    if (!loggedFirstPkt) {
+                        loggedFirstPkt = true;
+                        AppLog.w("airplay: first audio packet len=" + decLen);
+                    }
 
                     if (audioDecoder != null) {
                         int inIdx = audioDecoder.dequeueInputBuffer(5000);
@@ -1012,7 +1103,8 @@ final class AirPlayServer {
                         }
                     }
                 }
-            } catch (Throwable ignored) {
+            } catch (Throwable t) {
+                if (alive) AppLog.w("airplay: audio loop error: " + t.getMessage());
             } finally {
                 stopAudioStream();
             }
@@ -1047,6 +1139,7 @@ final class AirPlayServer {
             alive = false;
             if (activeClient == this) {
                 activeClient = null;
+                releaseWifiLock();
                 clearVideoState();
                 AirPlayActivity.closeActive();
             }

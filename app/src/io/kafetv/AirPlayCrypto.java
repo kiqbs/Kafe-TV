@@ -1,8 +1,6 @@
 package io.kafetv;
 
 import java.io.ByteArrayOutputStream;
-import java.nio.ByteBuffer;
-import java.nio.ByteOrder;
 import java.nio.charset.StandardCharsets;
 import java.security.MessageDigest;
 import java.security.SecureRandom;
@@ -207,14 +205,24 @@ final class AirPlayCrypto {
     }
 
     static float readFloatLE(byte[] buf, int off) {
-        return ByteBuffer.wrap(buf, off, 4).order(ByteOrder.LITTLE_ENDIAN).getFloat();
+        return Float.intBitsToFloat(readIntLE(buf, off));
     }
 
     static int readIntLE(byte[] buf, int off) {
-        return ByteBuffer.wrap(buf, off, 4).order(ByteOrder.LITTLE_ENDIAN).getInt();
+        return (buf[off] & 0xff)
+                | ((buf[off + 1] & 0xff) << 8)
+                | ((buf[off + 2] & 0xff) << 16)
+                | ((buf[off + 3] & 0xff) << 24);
     }
 
     static long readLongLE(byte[] buf, int off) {
-        return ByteBuffer.wrap(buf, off, 8).order(ByteOrder.LITTLE_ENDIAN).getLong();
+        return (buf[off] & 0xffL)
+                | ((buf[off + 1] & 0xffL) << 8)
+                | ((buf[off + 2] & 0xffL) << 16)
+                | ((buf[off + 3] & 0xffL) << 24)
+                | ((buf[off + 4] & 0xffL) << 32)
+                | ((buf[off + 5] & 0xffL) << 40)
+                | ((buf[off + 6] & 0xffL) << 48)
+                | ((buf[off + 7] & 0xffL) << 56);
     }
 }
