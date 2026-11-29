@@ -27,7 +27,7 @@ final class Backdrop {
     static final float UI_SCALE = uiScale();
     static final int W = ui(1920), H = ui(1080), FW = 192, FH = 108, GW = 480, GH = 270;
     /** The card at its focused size (1.05×) and the narrow one (from the poster). */
-    static final int WIDE_W = ui(1092), WIDE_H = ui(464), TALL_W = ui(336), TALL_H = ui(464);
+    static final int WIDE_W = ui(895), WIDE_H = ui(397), TALL_W = ui(282), TALL_H = ui(397);
     /** How many times smaller the screensaver/clock photo's frosted version is. */
     static final int PHOTO_FROST = 6;
 

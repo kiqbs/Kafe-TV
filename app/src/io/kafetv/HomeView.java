@@ -1291,15 +1291,18 @@ final class HomeView extends ViewGroup implements Choreographer.FrameCallback, H
 
     private void coverImage(Canvas c, Bitmap image, BitmapShader shader, RectF cell, float r, float alpha) {
         float iw = image.getWidth(), ih = image.getHeight();
-        float sw = Math.min(iw, cell.width() / cell.height() * ih), sl = (iw - sw) / 2;
-        float sx = cell.width() / sw, sy = cell.height() / ih;
+        float cw = cell.width(), ch = cell.height();
+        float scale = Math.max(cw / iw, ch / ih);
+        float sw = cw / scale, sh = ch / scale;
+        float sl = (iw - sw) / 2, st = (ih - sh) / 2;
         c.save();
         c.translate(cell.left, cell.top);
-        c.scale(sx, sy);
-        c.translate(-sl, 0);
+        c.scale(scale, scale);
+        c.translate(-sl, -st);
         imageFill.setShader(shader);
         imageFill.setAlpha(Math.round(255 * alpha));
-        c.drawRoundRect(sl, 0, sl + sw, ih, r / sx, r / sy, imageFill);
+        float rr = r / scale;
+        c.drawRoundRect(sl, st, sl + sw, st + sh, rr, rr, imageFill);
         imageFill.setAlpha(255);
         imageFill.setShader(null);
         c.restore();
@@ -1402,7 +1405,7 @@ final class HomeView extends ViewGroup implements Choreographer.FrameCallback, H
         boolean topChanged = aim(topFocus, !openSheet && zone == Z_TOP ? topIndex : -1, snap);
         boolean heroChanged = aim(cardFocus, !openSheet && zone == Z_CARDS ? cardIndex : -1, snap) | topChanged;
         heroChanged |= aim(cardOpen, cardIndex, snap);
-        float scrollTo = Math.max(0, cardIndex - 2);
+        float scrollTo = Math.max(0, cardIndex - 3);
         heroChanged |= cardScroll.target != scrollTo;
         cardScroll.target = scrollTo;
         if (snap) cardScroll.snap(scrollTo);
@@ -2353,7 +2356,7 @@ final class HomeView extends ViewGroup implements Choreographer.FrameCallback, H
 
     private void layoutCards() {
         float top = L_CARDS_TOP * k, ch = L_CARD_H * s, g = L_CARD_GAP * s, tall = L_TALL_W * s;
-        float wide = (CONTENT_R - MARGIN) * k - 2 * tall - 2 * g, x = MARGIN * k - cardScroll.value * (tall + g);
+        float wide = (CONTENT_R - MARGIN) * k - 3 * tall - 3 * g, x = MARGIN * k - cardScroll.value * (tall + g);
         for (int i = 0; i < Recs.MAX_CARDS; i++) {
             float cw = Math.max(tall * 0.5f, tall + (wide - tall) * cardOpen[i].value);
             cardRects[i].set(x, top, x + cw, top + ch);
