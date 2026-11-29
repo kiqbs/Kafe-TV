@@ -268,26 +268,34 @@ final class HomeApps {
         return !inputs(c, true).isEmpty();
     }
 
-    /** The keys of the editable top buttons, in order (Settings > Top Buttons; by default Live TV and HDMI Inputs). */
-    static List<String> topEditableKeys() {
+    /** The keys of the editable top buttons, in order (Settings > Top Buttons; by default Live TV and HDMI Inputs, where available). */
+    static List<String> topEditableKeys(Context c) {
         List<String> saved = Prefs.topButtons();
-        if (saved == null) return TOP_DEFAULT;
+        if (saved == null) {
+            List<String> keys = new ArrayList<>();
+            for (String key : TOP_DEFAULT) {
+                if (TOP_LIVE.equals(key) ? liveTv(c) != null : !TOP_INPUTS.equals(key) || hasInputs(c)) {
+                    keys.add(key);
+                }
+            }
+            return keys;
+        }
         List<String> keys = new ArrayList<>();
         for (String key : saved) if (TOP_EDITABLE.contains(key) && !keys.contains(key)) keys.add(key);
         return keys;
     }
 
     /** All top button keys, in order: user-picked buttons first, then Notifications and Settings fixed on the right. */
-    static List<String> topButtonKeys() {
-        List<String> keys = new ArrayList<>(topEditableKeys());
+    static List<String> topButtonKeys(Context c) {
+        List<String> keys = new ArrayList<>(topEditableKeys(c));
         keys.addAll(TOP_FIXED);
         return keys;
     }
 
     /** The top buttons, ready to draw (editable ones + fixed Notifications and Settings on the right). */
-    static List<Item> topButtons() {
+    static List<Item> topButtons(Context c) {
         List<Item> items = new ArrayList<>();
-        for (String key : topButtonKeys()) items.add(topButton(key));
+        for (String key : topButtonKeys(c)) items.add(topButton(key));
         return items;
     }
 
