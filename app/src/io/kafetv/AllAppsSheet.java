@@ -153,9 +153,10 @@ final class AllAppsSheet {
 
     boolean a11yBounds(int i, RectF out) {
         if (!open || i < 0 || i >= others.size()) return false;
-        float gridWidth = COLUMNS * GRID_W + (COLUMNS - 1) * GRID_GAP;
-        float x = ((1920 - gridWidth) / 2 + (i % COLUMNS) * (GRID_W + GRID_GAP)) * k;
-        float y = (GRID_TOP + (i / COLUMNS - scroll.target) * GRID_ROW) * k;
+        float gridWidth = (COLUMNS * GRID_W + (COLUMNS - 1) * GRID_GAP) * k;
+        float gridTop = (h - VISIBLE_ROWS * GRID_ROW * k) / 2f + 36 * k;
+        float x = (w - gridWidth) / 2f + (i % COLUMNS) * (GRID_W + GRID_GAP) * k;
+        float y = gridTop + (i / COLUMNS - scroll.target) * GRID_ROW * k;
         out.set(x, y, x + GRID_W * k, y + GRID_H * k);
         return true;
     }
@@ -176,7 +177,8 @@ final class AllAppsSheet {
         if (sheetTitle == null) return;
         c.drawColor(0xA8000000);
         float shift = scroll.value * GRID_ROW * k;
-        c.drawText(Ui.tr("All Apps"), w / 2f, 124 * k - shift, sheetTitle);
+        float gridTop = (h - VISIBLE_ROWS * GRID_ROW * k) / 2f + 36 * k;
+        c.drawText(Ui.tr("All Apps"), w / 2f, gridTop - 68 * k - shift, sheetTitle);
         int n = others.size();
         if (gridLabels == null || gridLabels.length != n) {
             gridLabels = new String[n];
@@ -184,9 +186,8 @@ final class AllAppsSheet {
                 gridLabels[i] = TextUtils.ellipsize(others.get(i).label, gridLabel, (GRID_W - 10) * k, TextUtils.TruncateAt.END).toString();
             }
         }
-        float gridWidth = COLUMNS * GRID_W + (COLUMNS - 1) * GRID_GAP;
-        float left = (1920 - gridWidth) / 2 * k;
-        float gridTop = GRID_TOP * k;
+        float gridWidth = (COLUMNS * GRID_W + (COLUMNS - 1) * GRID_GAP) * k;
+        float left = (w - gridWidth) / 2f;
         for (int i = 0; i < n; i++) {
             int r = i / COLUMNS, col = i % COLUMNS;
             float y = gridTop + r * GRID_ROW * k - shift;

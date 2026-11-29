@@ -43,6 +43,9 @@ import java.util.function.Supplier;
 final class Ui {
     private Ui() {}
 
+    /** Fixed UI component scale relative to the 1920x1080 virtual canvas. */
+    static final float SCALE = 0.84f;
+
     /** Under 3 GB of RAM, read once from /proc: available before Ui.init runs. */
     static final boolean SMALL_MEMORY = smallMemory();
 
