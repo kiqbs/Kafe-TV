@@ -183,7 +183,7 @@ final class HomeDrawer {
         drawer.target = 1;
         index = 0;
         for (int i = 0; i < focus.length; i++) focus[i].snap(i == index ? 1 : 0);
-        if (Prefs.calendar()) calendar.refreshHolidays(host.getContext(), host::invalidate);
+        if (Prefs.calendar()) calendar.refreshHolidays(host.getContext(), host::invalidateDrawer);
         dirty = true;
     }
 
@@ -237,7 +237,7 @@ final class HomeDrawer {
         }
         if (Prefs.calendar()) {
             drawerGlass(c, calendarCard, 30 * s, 0.72f, 0x1A000000, 10 * s, scene, shadows, shadow, shadowBlur);
-            if (Ui.LEGACY) calendarSnapshot.draw(c, calendarCard, drawerCardsKey() + "|" + Place.region(), cc -> calendar.draw(cc, calendarCard, cardTitle, cardDim, fill, host));
+            if (Ui.LEGACY) calendarSnapshot.draw(c, calendarCard, drawerCardsKey() + "|" + Place.region() + "|" + calendar.holidaysVersion(), cc -> calendar.draw(cc, calendarCard, cardTitle, cardDim, fill, host));
             else calendar.draw(c, calendarCard, cardTitle, cardDim, fill, host);
         }
     }

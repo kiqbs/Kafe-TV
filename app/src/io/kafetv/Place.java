@@ -18,18 +18,19 @@ final class Place {
     private Place() {}
 
     private static Context app;
-    private static boolean loaded;
-    private static String country = "US", latitude = "40.7128", longitude = "-74.0060", city = "";
+    private static String loadedZone = "";
+    private static String country = "", latitude = "40.7128", longitude = "-74.0060", city = "";
 
     static void init(Context c) {
         app = c.getApplicationContext();
     }
 
-    /** Read on first use, not in App.onCreate: the processes that never show the weather never pay for it. */
+    /** Read on first use (and again if the TV's time zone changes), not in App.onCreate. */
     private static synchronized void load() {
-        if (loaded || app == null) return;
-        loaded = true;
         String zone = TimeZone.getDefault().getID();
+        if (app == null || zone.equals(loadedZone)) return;
+        loadedZone = zone;
+        country = "";
         try (InputStream in = app.getAssets().open("zones.json")) {
             ByteArrayOutputStream out = new ByteArrayOutputStream();
             byte[] buf = new byte[8192];
@@ -75,11 +76,23 @@ final class Place {
         return longitude;
     }
 
-    /** The picks' streaming region. */
+    /** The picks' streaming and holiday region: chosen city's country, config.properties, TV time zone, TV locale, then US. */
     static String region() {
+        if (Prefs.context() != null) {
+            String pref = Prefs.country();
+            if (pref.length() == 2) return pref;
+        }
         String v = Config.TMDB_REGION.trim().toUpperCase(Locale.ROOT);
         if (!v.isEmpty()) return v;
         load();
-        return country.toUpperCase(Locale.ROOT);
+        String z = country.trim().toUpperCase(Locale.ROOT);
+        if (z.length() == 2) return z;
+        boolean explicitLang = Prefs.context() != null && !"auto".equals(Prefs.language());
+        String uiCountry = Ui.locale().getCountry().trim().toUpperCase(Locale.ROOT);
+        if (explicitLang && uiCountry.length() == 2) return uiCountry;
+        String tvCountry = Locale.getDefault().getCountry().trim().toUpperCase(Locale.ROOT);
+        if (tvCountry.length() == 2) return tvCountry;
+        if (uiCountry.length() == 2) return uiCountry;
+        return "US";
     }
 }

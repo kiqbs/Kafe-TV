@@ -408,6 +408,7 @@ final class HomeView extends ViewGroup implements Choreographer.FrameCallback, H
         recs.addListener(this);
         data.refreshIfStale();
         recs.refreshIfStale();
+        if (Prefs.calendar()) drawer.calendar.refreshHolidays(getContext(), this::invalidateDrawer);
         AirPlayServer.startIfEnabled(getContext());
         Photos.importInbox(getContext(), ownReady);
         if (tvInputs != null) tvInputs.registerCallback(inputCallback, handler);
@@ -583,6 +584,12 @@ final class HomeView extends ViewGroup implements Choreographer.FrameCallback, H
 
     private void invalidateAll() {
         for (View v : new View[] {sky, heroLayer, status, platter, tiles, drawerLayer}) v.invalidate();
+    }
+
+    void invalidateDrawer() {
+        drawer.dirty = true;
+        drawerLayer.invalidate();
+        wake();
     }
 
     // MARK: - Size and layers

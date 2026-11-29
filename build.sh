@@ -52,7 +52,7 @@ if $GENERIC; then
 else
   LAT="$(number latitude 40.7128)"
   LON="$(number longitude -74.0060)"
-  REGION="$(prop tmdb_region US)"
+  REGION="$(prop tmdb_region '')"
 fi
 ASSIST=false; [ "$(prop disable_assistant false)" = "true" ] && ASSIST=true
 ANIMATION=false; [ "$(prop hide_animation false)" = "true" ] && ANIMATION=true

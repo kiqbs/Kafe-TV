@@ -200,9 +200,16 @@ final class Prefs {
     static String city() { return sp().getString("city", Place.city()).trim(); }
     static String latitude() { return sp().getString("latitude", Place.latitude()); }
     static String longitude() { return sp().getString("longitude", Place.longitude()); }
+    static String country() { return sp().getString("country", "").trim().toUpperCase(Locale.ROOT); }
 
-    static void setCity(String name, String latitude, String longitude) {
-        sp().edit().putString("city", name).putString("latitude", latitude).putString("longitude", longitude).apply();
+    static void setCity(String name, String latitude, String longitude, String country) {
+        SharedPreferences.Editor e = sp().edit()
+                .putString("city", name)
+                .putString("latitude", latitude)
+                .putString("longitude", longitude);
+        if (country != null && !country.isEmpty()) e.putString("country", country.toUpperCase(Locale.ROOT));
+        else e.remove("country");
+        e.apply();
         version++;
     }
 
