@@ -98,7 +98,7 @@ final class Recs {
     private static final int MAX_SEARCH_RESULTS = 20;
 
     private static final String API = "https://api.tmdb.org/3";
-    static final int MAX_CARDS = 6;
+    static final int MAX_CARDS = 10;
     private static final String IMAGES = "https://image.tmdb.org/t/p/" + (Backdrop.W <= 1280 ? "w1280" : "original");
     private static final String POSTERS = "https://image.tmdb.org/t/p/w500";
     private static final int ANIMATION = 16;

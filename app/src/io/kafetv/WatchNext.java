@@ -30,7 +30,7 @@ final class WatchNext {
 
     static final String PERMISSION = "android.permission.READ_TV_LISTINGS";
     private static final String WRITE_EPG = "com.android.providers.tv.permission.WRITE_EPG_DATA";
-    static final int PER_APP = 3, MAX = 3;
+    static final int PER_APP = 4, MAX = 4;
     private static final Set<String> CHANNEL_NAMES = new HashSet<>(Arrays.asList(
             "continue watching", "seguir viendo", "continuar viendo", "continuar assistindo", "continue assistindo"));
 
