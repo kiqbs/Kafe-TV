@@ -1894,7 +1894,7 @@ public class SettingsActivity extends Activity {
             screen = SHELF_EDIT;
             if (top) {
                 shelfLoading = false;
-                shelfOrder.addAll(HomeApps.topEditableKeys());
+                shelfOrder.addAll(HomeApps.topEditableKeys(getContext()));
                 shelfFixed.addAll(HomeApps.topFixed());
                 rebuildShelfRows(HomeApps.topCandidates());
                 return;

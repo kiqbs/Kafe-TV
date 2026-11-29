@@ -382,7 +382,7 @@ final class HomeView extends ViewGroup implements Choreographer.FrameCallback, H
             heroLayer.invalidate();
             wake();
         });
-        setLightButtons(HomeApps.topButtons());
+        setLightButtons(HomeApps.topButtons(a));
         checkNight(false);
         setShelf(HomeApps.shelf(a, false));
         setDrawerItems(HomeDrawer.loadItems(a));
@@ -1535,7 +1535,7 @@ final class HomeView extends ViewGroup implements Choreographer.FrameCallback, H
                 final List<HomeApps.Item> s = apps ? HomeApps.shelf(c, true) : null;
                 final List<HomeApps.Item> d = HomeDrawer.loadItems(c);
                 final List<HomeApps.Item> o = apps ? HomeApps.others(c) : null;
-                final List<HomeApps.Item> top = apps ? HomeApps.topButtons() : null;
+                final List<HomeApps.Item> top = apps ? HomeApps.topButtons(c) : null;
                 handler.post(() -> {
                     if (top != null) setLightButtons(top);
                     if (s != null) setShelf(s);
