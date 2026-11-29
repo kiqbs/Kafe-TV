@@ -11,6 +11,7 @@ before you do it, and let them do the taps on the TV.
 
 ## Always
 
+- **Git & Commits:** Follow `.agent/rules/git-workflow.md` strictly for all branches, commit messages (Conventional Commits), and pushes. Never push directly to `main` without explicit permission.
 - Google TV's setup app (`setupwraith`) goes off before the stock home screen and comes back after it, everywhere
   (`targets` order, `applyOriginal`, `revertHomeNow`, `verifyNow`): with the home screen off and it on, its
   RecoveryActivity takes Home, and a restart there factory-reset a Xiaomi. If it can't go off, the home screen stays on.
