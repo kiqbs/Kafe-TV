@@ -716,14 +716,15 @@ final class HomeView extends ViewGroup implements Choreographer.FrameCallback, H
         boolean menuMoving = menuPanel.step(dt, nightMoving);
         boolean notifMoving = notifPanel.step(dt, nightMoving);
 
-        if (drawerMoving || sheetMoving || motionDirty) updateMotion();
+        boolean drawerStep = drawerMoving || drawerWasMoving;
+        if (drawerStep || sheetMoving || motionDirty) updateMotion();
         if (tilesMoving || tilesDirty) tiles.invalidate();
         if (statusDirty || bgFading) status.invalidate();
         if (heroMoving || heroDirty) heroLayer.invalidate();
         if (drawerItemsMoving || drawer.dirty || bgFading) drawerLayer.invalidate();
         if (gridMoving || sheet.dirty) sheetLayer.invalidate();
-        if (drawerMoving || bgFading) sky.invalidate();
-        if (bgFading || (drawerWasMoving && !drawerMoving)) platter.invalidate();
+        if (drawerStep || bgFading) sky.invalidate();
+        if (bgFading || drawerStep) platter.invalidate();
         drawerWasMoving = drawerMoving;
         tilesDirty = statusDirty = heroDirty = drawer.dirty = sheet.dirty = motionDirty = false;
         if (updateClock()) {
