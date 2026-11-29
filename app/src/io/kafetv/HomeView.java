@@ -404,16 +404,18 @@ final class HomeView extends ViewGroup implements Choreographer.FrameCallback, H
         boolean again = resumedAt != 0 && now - resumedAt < BURST_MS;
         resumedAt = now;
         lastNanos = 0;
-        data.addListener(this);
-        recs.addListener(this);
-        data.refreshIfStale();
-        recs.refreshIfStale();
-        if (Prefs.calendar()) drawer.calendar.refreshHolidays(getContext(), this::invalidateDrawer);
-        AirPlayServer.startIfEnabled(getContext());
-        Photos.importInbox(getContext(), ownReady);
+        if (!Config.LITE) {
+            data.addListener(this);
+            recs.addListener(this);
+            data.refreshIfStale();
+            recs.refreshIfStale();
+            if (Prefs.calendar()) drawer.calendar.refreshHolidays(getContext(), this::invalidateDrawer);
+            AirPlayServer.startIfEnabled(getContext());
+            Photos.importInbox(getContext(), ownReady);
+        }
         if (tvInputs != null) tvInputs.registerCallback(inputCallback, handler);
         handler.postDelayed(tick, 15_000);
-        playing.start();
+        if (!Config.LITE) playing.start();
         checkNotices();
         hiddenNow.retainAll(Prefs.watchHidden());
         if (!again) reload();
@@ -446,9 +448,11 @@ final class HomeView extends ViewGroup implements Choreographer.FrameCallback, H
         handler.removeCallbacks(tick);
         handler.removeCallbacks(reloadSoon);
         handler.removeCallbacks(bars);
-        playing.stop();
-        data.removeListener(this);
-        recs.removeListener(this);
+        if (!Config.LITE) {
+            playing.stop();
+            data.removeListener(this);
+            recs.removeListener(this);
+        }
         if (tvInputs != null) tvInputs.unregisterCallback(inputCallback);
     }
 

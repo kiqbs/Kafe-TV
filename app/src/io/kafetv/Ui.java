@@ -50,10 +50,10 @@ final class Ui {
     static final boolean SMALL_MEMORY = smallMemory();
 
     /**
-     * Android 8 to 11, and Android 12 and 12L short on memory: their GPUs need the cheaper drawing paths (Shadows,
-     * rounded images) and can't afford the off-screen layers.
+     * Android 8 to 11, and Android 12 and 12L short on memory (plus Lite builds): their GPUs need the cheaper drawing
+     * paths (Shadows, rounded images) and can't afford the off-screen layers.
      */
-    static final boolean LEGACY = Build.VERSION.SDK_INT < 31 || (Build.VERSION.SDK_INT < 33 && SMALL_MEMORY);
+    static final boolean LEGACY = Config.LITE || Build.VERSION.SDK_INT < 31 || (Build.VERSION.SDK_INT < 33 && SMALL_MEMORY);
 
     private static boolean smallMemory() {
         try (BufferedReader r = new BufferedReader(new FileReader("/proc/meminfo"))) {
@@ -92,16 +92,23 @@ final class Ui {
 
     /** Inter at an optical size (14 = text, 32 = display) and weight; the system font if the file is missing. */
     private static Typeface font(AssetManager a, boolean hasFont, int opticalSize, int weight) {
-        if (hasFont) {
+        if (hasFont && Build.VERSION.SDK_INT >= 26) {
             try {
-                Typeface t = new Typeface.Builder(a, FONT)
-                        .setFontVariationSettings("'opsz' " + opticalSize + ", 'wght' " + weight).build();
+                Typeface t = VariableFont.create(a, FONT, opticalSize, weight);
                 if (t != null) return t;
             } catch (RuntimeException ignored) {
             }
         }
         if (Build.VERSION.SDK_INT >= 28) return Weighted.create(weight);
         return Typeface.create(Typeface.DEFAULT, weight >= 600 ? Typeface.BOLD : Typeface.NORMAL);
+    }
+
+    /** Only this class touches the Android 8 call, so Ui itself still verifies on Android 7.1. */
+    private static final class VariableFont {
+        static Typeface create(AssetManager a, String path, int opticalSize, int weight) {
+            return new Typeface.Builder(a, path)
+                    .setFontVariationSettings("'opsz' " + opticalSize + ", 'wght' " + weight).build();
+        }
     }
 
     /** Only this class touches the Android 9 call, so Ui itself still verifies on Android 8 (like Recording.Node). */
