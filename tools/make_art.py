@@ -481,8 +481,4 @@ if __name__ == "__main__":
     mark(512).save(os.path.join(site, "icon-512.png"))
     mark(180).save(os.path.join(site, "apple-touch-icon.png"))
     mark(64).save(os.path.join(site, "favicon-64.png"))
-    # LG webOS & Samsung Tizen icons
-    mark(80).save(os.path.join(ROOT, "webos/icon.png"))
-    mark(130).save(os.path.join(ROOT, "webos/largeIcon.png"))
-    mark(512).save(os.path.join(ROOT, "tizen/icon.png"))
     print("ok")

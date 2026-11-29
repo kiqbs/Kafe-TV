@@ -11,7 +11,7 @@ import java.util.TimeZone;
 
 /**
  * Where the TV is when config.properties doesn't say (built with --generic): the TV's time zone gives the weather's
- * city and position (assets/zones.json, the same table as LG and Samsung's web/zones.js), and its country the TMDB
+ * city and position (assets/zones.json), and its country the TMDB
  * region. A city picked in Home Settings wins over this, and config.properties over both.
  */
 final class Place {

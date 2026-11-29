@@ -4,14 +4,12 @@
 
 # Kafe TV
 
-**A fast, clean, ad-free home screen for Google TV / Android TV, LG (webOS), and Samsung (Tizen).**
+**A fast, clean, ad-free home screen for Google TV / Android TV.**
 
 Liquid Glass design, built-in **AirPlay** receiver for iPhone & iPad, sunset-aware day/night themes, live weather, QR-code phone photo uploads, and streaming picks from your own apps.<br>
 No ads. No telemetry. One click to return to the stock launcher.
 
 ![Android TV](https://img.shields.io/badge/Android%20TV%20%2F%20Google%20TV-API%2026%2B-3DDC84?logo=android&logoColor=white)
-![webOS](https://img.shields.io/badge/LG-webOS-A50034)
-![Tizen](https://img.shields.io/badge/Samsung-Tizen%202.3%2B-1428A0)
 ![License: MIT](https://img.shields.io/badge/License-MIT-blue.svg)
 
 **English** | [Português (Brasil)](README.pt-BR.md)
@@ -29,7 +27,7 @@ No ads. No telemetry. One click to return to the stock launcher.
 Kafe TV started as a fork of [free-my-tv](https://github.com/simbasjungles/free-my-tv) and introduces a new identity (`io.kafetv`, v1.0) along with major features and visual refinements:
 
 - **Native AirPlay Receiver (iPhone & iPad)** — Mirror screen and audio from iOS/iPadOS directly to your Android TV without paid third-party apps. Built natively in Java + C/JNI (`libairplay.so` with `mdnsd`, FairPlay, Ed25519, and Curve25519), featuring low-latency H.264 `MediaCodec` video, AAC-ELD audio, automatic portrait/landscape scaling, automatic mDNS recovery on boot or Wi-Fi reconnect, and a toggle in *System → AirPlay*.
-- **Liquid Glass Clock Screen & Bundled 4K Wallpaper** — Refractive AGSL Liquid Glass clock paired with a bundled 4K mountain wallpaper, zero gray flash on startup, and unified screensaver fallback across Android TV, webOS, and Tizen.
+- **Liquid Glass Clock Screen & Bundled 4K Wallpaper** — Refractive AGSL Liquid Glass clock paired with a bundled 4K mountain wallpaper, zero gray flash on startup, and unified screensaver on Android TV.
 - **QR Code Phone Photo Manager** — Upload and delete your own screensaver/home photos straight from your phone over local Wi-Fi by scanning a QR code on the TV (*Screensaver → My Photos*), with no computer or ADB required.
 - **Reorganized Apple tvOS-Style Settings** — Clean, focused settings categories (*Home Screen, Home Settings, Picks, Screensaver, Weather, System, TV Settings*) with solid light/dark tvOS-inspired presentation.
 - **Long-Press App Context Menu** — Hold **OK** on any app in the shelf or *All Apps* to reorder, pin/unpin, inspect, or uninstall; pinned shelf apps remain accessible inside *All Apps*.
@@ -93,22 +91,6 @@ To switch back to the stock launcher at any time: **Kafe TV → Home Screen → 
 
 ---
 
-### LG (webOS) & Samsung (Tizen)
-
-Kafe TV includes a lightweight ES5 web version (`web/`) packaged for LG webOS and Samsung Tizen TVs:
-
-```bash
-# LG webOS (Developer Mode)
-python3 webos/build.py
-python3 webos/install.py <TV_IP>
-
-# Samsung Tizen (Developer Mode, signed with your Tizen/Samsung certificate profile)
-python3 tizen/build.py --sign <PROFILE>
-python3 tizen/install.py <TV_IP>
-```
-
----
-
 ## Uploading Your Own Photos
 
 You can add up to 100 custom photos for the home screen and screensaver in two ways:
@@ -144,7 +126,6 @@ The Android app is built **without Gradle and with zero third-party Java depende
 | [`WatchNext.java`](app/src/io/kafetv/WatchNext.java), [`WatchArt.java`](app/src/io/kafetv/WatchArt.java) | Android TV *Continue Watching* channel reader and local artwork loader |
 | [`SleepTimer.java`](app/src/io/kafetv/SleepTimer.java), [`SleepOverlay.java`](app/src/io/kafetv/SleepOverlay.java) | Sleep timer scheduling and floating countdown overlay |
 | [`Watchdog.java`](app/src/io/kafetv/Watchdog.java) | Crash safety net that automatically restores the stock launcher after 3 crashes in 5 minutes |
-| [`web/`](web), [`webos/`](webos), [`tizen/`](tizen) | ES5 web home screen and packagers for LG webOS and Samsung Tizen |
 | [`tools/`](tools) | Build validation (`check.sh`), artwork generator (`make_art.py`), translation validator (`translate.py`), and photo uploader (`photos.py`) |
 
 ---
