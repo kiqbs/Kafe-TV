@@ -131,7 +131,7 @@ final class HomeView extends ViewGroup implements Choreographer.FrameCallback, H
     private final RectF[] topRects = new RectF[TOP_SEARCH + 1];
     private final Spring[] cardFocus = new Spring[Recs.MAX_CARDS];
     private final Spring[] cardOpen = new Spring[Recs.MAX_CARDS];
-    private int cardSlots = 3;
+    private int cardSlots = Recs.MAX_CARDS;
     private final Spring cardScroll = new Spring(0.32f, 0.78f, 0);
     private String topMode = Prefs.TOP_PICKS;
     private List<WatchNext.Item> watching = new ArrayList<>();

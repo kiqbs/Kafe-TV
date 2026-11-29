@@ -149,7 +149,7 @@ final class Prefs {
 
     static void setTemperature(String v) { put("temperature", v); }
 
-    /** Picks per tab on the home screen: always Recs.MAX_CARDS (6). */
+    /** Picks per tab on the home screen: always Recs.MAX_CARDS (10). */
     static int cards() {
         return Recs.MAX_CARDS;
     }
