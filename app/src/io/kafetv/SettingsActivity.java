@@ -371,6 +371,7 @@ public class SettingsActivity extends Activity {
                 height = LIST_ROW_H;
             }
             focusBox.set(LIST_X * k, top * k, LIST_R * k, (top + height) * k);
+            focusBox.offset((w - 1920 * k) / 2f, (h - 1080 * k) / 2f);
             return focusBox;
         }
 
@@ -507,7 +508,7 @@ public class SettingsActivity extends Activity {
         @Override protected void onSizeChanged(int width, int height, int oldWidth, int oldHeight) {
             w = width;
             h = height;
-            k = w / 1920f;
+            k = (w / 1920f) * Ui.SCALE;
             Symbols.warm(getContext(), "sparkles", 150 * k);
             Symbols.warm(getContext(), "chevron_right", 22 * k);
             Symbols.warm(getContext(), "check", 26 * k);
@@ -589,6 +590,8 @@ public class SettingsActivity extends Activity {
             long up = SystemClock.uptimeMillis();
             float seconds = (up - startedAt) / 1000f;
             c.drawColor(night ? DARK_BG : LIGHT_BG);
+            c.save();
+            c.translate((w - 1920 * k) / 2f, (h - 1080 * k) / 2f);
 
             float cx = 500 * k;
             if (appIcon != null) {
@@ -615,6 +618,7 @@ public class SettingsActivity extends Activity {
             } else if (screen == PICK_FROM) drawServices(c);
             else if (screen == WATCH_APPS) drawWatchApps(c);
             else drawList(c);
+            c.restore();
         }
 
         private void drawMain(Canvas c, float seconds) {

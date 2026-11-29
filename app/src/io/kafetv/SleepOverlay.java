@@ -125,17 +125,18 @@ public class SleepOverlay extends Service {
         Ui.init(this);   // its own process: the app's font isn't loaded here yet
         SleepTimer.listen(this);
         float k = getResources().getDisplayMetrics().widthPixels / 1920f;
+        float s = k * Ui.SCALE;
         view = new TextView(this);
         view.setTypeface(Ui.regular);
-        view.setTextSize(TypedValue.COMPLEX_UNIT_PX, 24 * k);
+        view.setTextSize(TypedValue.COMPLEX_UNIT_PX, 24 * s);
         pill = new GradientDrawable();
-        pill.setCornerRadius(40 * k);
+        pill.setCornerRadius(40 * s);
         view.setBackground(pill);
-        view.setPadding(Math.round(24 * k), Math.round(12 * k), Math.round(28 * k), Math.round(12 * k));
+        view.setPadding(Math.round(24 * s), Math.round(12 * s), Math.round(28 * s), Math.round(12 * s));
         moon = new BitmapDrawable(getResources(), Symbols.get(this, "bedtime"));
-        moon.setBounds(0, 0, Math.round(26 * k), Math.round(26 * k));
+        moon.setBounds(0, 0, Math.round(26 * s), Math.round(26 * s));
         view.setCompoundDrawables(moon, null, null, null);
-        view.setCompoundDrawablePadding(Math.round(12 * k));
+        view.setCompoundDrawablePadding(Math.round(12 * s));
         layout = new WindowManager.LayoutParams(WindowManager.LayoutParams.WRAP_CONTENT,
                 WindowManager.LayoutParams.WRAP_CONTENT, WindowManager.LayoutParams.TYPE_APPLICATION_OVERLAY,
                 WindowManager.LayoutParams.FLAG_NOT_FOCUSABLE | WindowManager.LayoutParams.FLAG_NOT_TOUCHABLE,

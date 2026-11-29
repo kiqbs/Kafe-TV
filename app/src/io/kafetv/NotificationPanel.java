@@ -32,7 +32,7 @@ final class NotificationPanel {
     int unread;
     private long openedReadAt;
     private int w, h;
-    private float k = 1;
+    private float k = 1, m = MARGIN;
 
     private final RectF panel = new RectF(), clearRect = new RectF(), clip = new RectF(), tmp = new RectF();
     private final List<Notifications.Entry> entries = new ArrayList<>();
@@ -52,10 +52,11 @@ final class NotificationPanel {
         this.unread = Notifications.unreadCount(ui);
     }
 
-    void makePaints(int w, int h, float k) {
+    void makePaints(int w, int h, float screenK, float s) {
         this.w = w;
         this.h = h;
-        this.k = k;
+        this.k = s;
+        this.m = MARGIN * screenK;
         titlePaint = Ui.text(Ui.displaySemibold, 36 * k, HomeView.L_INK);
         subPaint = Ui.text(Ui.regular, 24 * k, HomeView.L_DIM);
         textPaint = new TextPaint(Ui.text(Ui.semibold, 25 * k, HomeView.L_INK));
@@ -151,7 +152,7 @@ final class NotificationPanel {
 
     private void layout() {
         if (textPaint == null || w == 0 || h == 0) return;
-        panel.set(w - (W + MARGIN) * k, MARGIN * k, w - MARGIN * k, h - MARGIN * k);
+        panel.set(w - W * k - m, m, w - m, h - m);
         String clearLabel = Ui.tr("Clear all");
         float bw = btnPaint.measureText(clearLabel) + 36 * k, bh = 46 * k;
         float cy = panel.top + (PAD + 22) * k;

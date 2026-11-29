@@ -99,7 +99,7 @@ final class TmdbSearchDialog {
         this.recs = recs;
         this.isDark = isDark;
         DisplayMetrics dm = activity.getResources().getDisplayMetrics();
-        this.scale = Math.min(dm.widthPixels / 1280f, dm.heightPixels / 720f);
+        this.scale = Math.min(dm.widthPixels / 1280f, dm.heightPixels / 720f) * Ui.SCALE;
         this.thumbBaseUrl = scale <= 1.05f
                 ? "https://image.tmdb.org/t/p/w185"
                 : "https://image.tmdb.org/t/p/w342";

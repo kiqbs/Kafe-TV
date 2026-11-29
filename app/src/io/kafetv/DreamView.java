@@ -99,7 +99,7 @@ final class DreamView extends View implements Choreographer.FrameCallback, HomeD
     private String glassFor = "";
     private long firstAt, lastFrame;
     private int w, h;
-    private float k = 1;
+    private float k = 1, s = 1;
     private long minute = -1;
     private String clock = "", date = "";
     private Paint cornerDate, cornerQuote, cornerClock, labelPaint, metaPaint, hintPaint;
@@ -198,25 +198,26 @@ final class DreamView extends View implements Choreographer.FrameCallback, HomeD
         w = width;
         h = height;
         k = w / 1920f;
+        s = k * Ui.SCALE;
         chrome.setPosition(0, 0, w, h);
-        cornerDate = Ui.numbers(Ui.semibold, 30 * k, 0xEBFFFFFF);
-        cornerQuote = Ui.numbers(Ui.regular, 23 * k, 0xC7FFFFFF);
-        cornerClock = Ui.numbers(Ui.displaySemibold, CLOCK_SIZE * k, 0xF2FFFFFF);
-        labelPaint = Ui.text(Ui.medium, 25 * k, 0xB8FFFFFF);
+        cornerDate = Ui.numbers(Ui.semibold, 30 * s, 0xEBFFFFFF);
+        cornerQuote = Ui.numbers(Ui.regular, 23 * s, 0xC7FFFFFF);
+        cornerClock = Ui.numbers(Ui.displaySemibold, CLOCK_SIZE * s, 0xF2FFFFFF);
+        labelPaint = Ui.text(Ui.medium, 25 * s, 0xB8FFFFFF);
         labelPaint.setLetterSpacing(0.1f);
-        titlePaint = new TextPaint(Ui.text(Ui.displayMedium, 76 * k, 0xFFFFFFFF));
+        titlePaint = new TextPaint(Ui.text(Ui.displayMedium, 76 * s, 0xFFFFFFFF));
         titlePaint.setLetterSpacing(0.005f);
-        metaPaint = Ui.text(Ui.medium, 29 * k, 0xC7FFFFFF);
-        hintPaint = Ui.text(Ui.regular, 24 * k, 0x99FFFFFF);
+        metaPaint = Ui.text(Ui.medium, 29 * s, 0xC7FFFFFF);
+        hintPaint = Ui.text(Ui.regular, 24 * s, 0x99FFFFFF);
         metaPaint.setLetterSpacing(0.014f);
-        Symbols.warmWeather(getContext(), 30 * k);
+        Symbols.warmWeather(getContext(), 30 * s);
         for (Paint p : new Paint[] {cornerDate, cornerQuote, cornerClock, labelPaint, titlePaint, metaPaint, barPaint}) {
-            p.setShadowLayer(18 * k, 0, 2 * k, 0x66000000);
+            p.setShadowLayer(18 * s, 0, 2 * s, 0x66000000);
         }
         fitPlaying();
         glassFor = "";
         chromeDirty = true;
-        for (Slide s : new Slide[] {current, incoming, prepared}) if (s != null) recordCaption(s);
+        for (Slide sl : new Slide[] {current, incoming, prepared}) if (sl != null) recordCaption(sl);
     }
 
     // MARK: - Photos
@@ -415,10 +416,10 @@ final class DreamView extends View implements Choreographer.FrameCallback, HomeD
             return;
         }
         fit.set(cornerQuote);
-        playingCorner = TextUtils.ellipsize(now, fit, 860 * k, TextUtils.TruncateAt.END).toString();
+        playingCorner = TextUtils.ellipsize(now, fit, 860 * s, TextUtils.TruncateAt.END).toString();
         playingCornerWidth = cornerQuote.measureText(playingCorner);
         cornerCap = Ui.cap(cornerQuote);
-        cornerBase = (CLOCK_TOP + Ui.cap(cornerClock) / k + PLAYING_GAP) * k;
+        cornerBase = CLOCK_TOP * k + Ui.cap(cornerClock) + PLAYING_GAP * s;
     }
 
     private void drawBars(Canvas c, float x, float base, float cap, int color, float alpha) {
@@ -478,24 +479,24 @@ final class DreamView extends View implements Choreographer.FrameCallback, HomeD
                 String temp = HomeData.degrees(wx.temp);
                 float tw = cornerDate.measureText(temp);
                 c.drawText(temp, x - tw, DATE_BASE * k, cornerDate);
-                x -= tw + 10 * k;
+                x -= tw + 10 * s;
                 String symbol = Symbols.weather(wx.code, wx.isDay);
-                float size = 30 * k, sw = Symbols.width(getContext(), symbol, size);
+                float size = 30 * s, sw = Symbols.width(getContext(), symbol, size);
                 Symbols.draw(getContext(), c, symbol, x - sw / 2, DATE_BASE * k - Ui.halfCap(cornerDate), size, 0xEBFFFFFF);
-                x -= sw + 26 * k;
+                x -= sw + 26 * s;
             }
             c.drawText(date, x - cornerDate.measureText(date), DATE_BASE * k, cornerDate);
 
             GlassClock g = glass;
             if (g != null && glassShader != null) {
                 shadowPaint.setAlpha(140);
-                c.drawBitmap(g.shadow, g.x, g.y + 6 * k, shadowPaint);
+                c.drawBitmap(g.shadow, g.x, g.y + 6 * s, shadowPaint);
             } else {
                 cornerClock.getTextBounds(clock, 0, clock.length(), clockBounds);
                 c.drawText(clock, right - clockBounds.right, CLOCK_TOP * k - clockBounds.top, cornerClock);
             }
 
-            float base = (CLOCK_TOP + Ui.cap(cornerClock) / k + PLAYING_GAP) * k;
+            float base = CLOCK_TOP * k + Ui.cap(cornerClock) + PLAYING_GAP * s;
             if (playingCorner != null) c.drawText(playingCorner, right - playingCornerWidth, base, cornerQuote);
         } finally {
             chrome.endRecording();
@@ -517,7 +518,7 @@ final class DreamView extends View implements Choreographer.FrameCallback, HomeD
         glassShader.setFloatUniform("mixB", incoming == null ? 0 : e);
         glassShader.setFloatUniform("origin", g.x, g.y);
         glassShader.setFloatUniform("ink", g.inkTop, g.inkHeight);
-        glassShader.setFloatUniform("refraction", 14 * k);
+        glassShader.setFloatUniform("refraction", 14 * s);
         glassShader.setFloatUniform("specular", 1);
         glassShader.setFloatUniform("alpha", alpha);
         c.drawRect(g.x, g.y, g.x + g.cover.getWidth(), g.y + g.cover.getHeight(), glassPaint);
@@ -532,7 +533,7 @@ final class DreamView extends View implements Choreographer.FrameCallback, HomeD
         final Paint paint = new Paint(cornerClock);
         paint.clearShadowLayer();
         paint.setColor(0xFFFFFFFF);
-        final float right = RIGHT * k, top = CLOCK_TOP * k, scale = k;
+        final float right = RIGHT * k, top = CLOCK_TOP * k, scale = s;
         final int gen = generation;
         worker.execute(() -> {
             GlassClock built = null;
@@ -561,32 +562,32 @@ final class DreamView extends View implements Choreographer.FrameCallback, HomeD
 
     // MARK: - Photo caption (bottom left)
 
-    private void recordCaption(Slide s) {
-        Canvas c = s.caption.beginRecording(w, h);
+    private void recordCaption(Slide sl) {
+        Canvas c = sl.caption.beginRecording(w, h);
         try {
-            if (s.pick.photo != null || isWallpaper(s.pick)) return;
-            boolean hint = Prefs.saverWatch() && Recs.canOpen(getContext(), s.pick);
-            float x = MARGIN * k, metaBase = (META_BASE - (hint ? 44 : 0)) * k, titleBase = metaBase - 58 * k;
-            String title = s.pick.title == null ? "" : s.pick.title;
-            StaticLayout t = StaticLayout.Builder.obtain(title, 0, title.length(), titlePaint, Math.round(TITLE_W * k))
+            if (sl.pick.photo != null || isWallpaper(sl.pick)) return;
+            boolean hint = Prefs.saverWatch() && Recs.canOpen(getContext(), sl.pick);
+            float x = MARGIN * k, metaBase = META_BASE * k - (hint ? 44 * s : 0), titleBase = metaBase - 58 * s;
+            String title = sl.pick.title == null ? "" : sl.pick.title;
+            StaticLayout t = StaticLayout.Builder.obtain(title, 0, title.length(), titlePaint, Math.round(TITLE_W * s))
                     .setMaxLines(2).setEllipsize(TextUtils.TruncateAt.END).setAlignment(Layout.Alignment.ALIGN_NORMAL)
                     .setIncludePad(false).build();
             float originY = titleBase - t.getLineBaseline(t.getLineCount() - 1);
             float capTop = originY + t.getLineBaseline(0) - Ui.cap(titlePaint);
-            c.drawText(Recs.periodLabel(), x, capTop - 30 * k, labelPaint);
+            c.drawText(Recs.periodLabel(), x, capTop - 30 * s, labelPaint);
             c.save();
             c.translate(x - Ui.leftBearing(titlePaint, title), originY);
             t.draw(c);
             c.restore();
-            if (s.pick.meta != null && !s.pick.meta.isEmpty()) c.drawText(s.pick.meta, x, metaBase, metaPaint);
+            if (sl.pick.meta != null && !sl.pick.meta.isEmpty()) c.drawText(sl.pick.meta, x, metaBase, metaPaint);
             if (hint) {
-                c.drawText(Ui.trf("Press OK to watch on {app} · any other button to close", "app", Recs.targetName(getContext(), s.pick)),
+                c.drawText(Ui.trf("Press OK to watch on {app} · any other button to close", "app", Recs.targetName(getContext(), sl.pick)),
                         x, META_BASE * k, hintPaint);
             }
         } finally {
-            s.caption.endRecording();
+            sl.caption.endRecording();
         }
-        s.caption.setPosition(0, 0, w, h);
+        sl.caption.setPosition(0, 0, w, h);
     }
 
     private Recs.Pick watchable() {
@@ -607,7 +608,7 @@ final class DreamView extends View implements Choreographer.FrameCallback, HomeD
         if (incoming == null) {
             float a = current.startedAt == firstAt ? fadeIn(up - firstAt - 700, 900) : 1;
             current.caption.setAlpha(a);
-            current.caption.setTranslationY(14 * k * (1 - a));
+            current.caption.setTranslationY(14 * s * (1 - a));
             current.caption.draw(c);
             return;
         }
@@ -621,7 +622,7 @@ final class DreamView extends View implements Choreographer.FrameCallback, HomeD
         float in = fadeIn(t - 1300, 900);
         if (in > 0.004f) {
             incoming.caption.setAlpha(in);
-            incoming.caption.setTranslationY(14 * k * (1 - in));
+            incoming.caption.setTranslationY(14 * s * (1 - in));
             incoming.caption.draw(c);
         }
     }
