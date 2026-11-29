@@ -224,7 +224,8 @@ final class HomeData {
             }
             if (!seen.add(label.toString())) continue;
             out.add(new String[] {label.toString(), city,
-                    String.format(Locale.US, "%.4f", r.getDouble("latitude")), String.format(Locale.US, "%.4f", r.getDouble("longitude"))});
+                    String.format(Locale.US, "%.4f", r.getDouble("latitude")), String.format(Locale.US, "%.4f", r.getDouble("longitude")),
+                    r.optString("country_code", "").trim().toUpperCase(Locale.ROOT)});
         }
         return out;
     }

@@ -2215,7 +2215,7 @@ public class SettingsActivity extends Activity {
                 focus = 0;
             } else if (screen == PICKER && pickFor == PICK_CITY) {
                 String[] city = cities.get(pickScroll + focus);
-                Prefs.setCity(city[1], city[2], city[3]);
+                Prefs.setCity(city[1], city[2], city[3], city.length > 4 ? city[4] : "");
                 HomeData.get(c).settingsChanged();
                 focus = WX_CITY;
                 pickScroll = 0;
