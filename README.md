@@ -1,6 +1,6 @@
 <div align="center">
 
-<img src="docs/assets/icon-512.png" width="96" alt="Kafe TV icon">
+<img src=".github/icon-512.png" width="96" alt="Kafe TV icon">
 
 # Kafe TV
 

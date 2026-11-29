@@ -13,3 +13,6 @@ __pycache__/
 .idea/
 *.iml
 tools/.i18n-cache.json
+
+# Local notes
+Action plan/
