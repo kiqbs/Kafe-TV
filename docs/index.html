@@ -17,8 +17,8 @@
       if (lang === "pt") location.replace("pt/" + location.search + location.hash);
     })();
   </script>
-  <title>Kafe TV — a fast, ad-free home screen for Google TV, LG and Samsung TVs</title>
-  <meta name="description" content="Open-source home screen for Google TV, Android TV, LG and Samsung TVs. No ads, 60 fps, trending picks from your own apps and a look that follows the sunset. One button to undo.">
+  <title>Kafe TV — a fast, ad-free home screen for Google TV and Android TV</title>
+  <meta name="description" content="Open-source home screen for Google TV and Android TV. No ads, 60 fps, trending picks from your own apps and a look that follows the sunset. One button to undo.">
   <link rel="canonical" href="https://kafetv.io/">
   <link rel="alternate" hreflang="en" href="https://kafetv.io/">
   <link rel="alternate" hreflang="pt-BR" href="https://kafetv.io/pt/">
@@ -29,13 +29,13 @@
   <meta property="og:locale:alternate" content="pt_BR">
   <meta property="og:url" content="https://kafetv.io/">
   <meta property="og:title" content="Kafe TV">
-  <meta property="og:description" content="A fast, ad-free home screen for Google TV, LG and Samsung TVs. Open source. One button to undo.">
+  <meta property="og:description" content="A fast, ad-free home screen for Google TV and Android TV. Open source. One button to undo.">
   <meta property="og:image" content="https://kafetv.io/assets/og.jpg">
   <meta property="og:image:width" content="1200">
   <meta property="og:image:height" content="630">
   <meta name="twitter:card" content="summary_large_image">
   <meta name="twitter:title" content="Kafe TV">
-  <meta name="twitter:description" content="A fast, ad-free home screen for Google TV, LG and Samsung TVs. Open source. One button to undo.">
+  <meta name="twitter:description" content="A fast, ad-free home screen for Google TV and Android TV. Open source. One button to undo.">
   <meta name="twitter:image" content="https://kafetv.io/assets/og.jpg">
   <link rel="icon" type="image/png" href="assets/favicon-64.png">
   <link rel="apple-touch-icon" href="assets/apple-touch-icon.png">
@@ -69,7 +69,7 @@
     <!-- Hero -->
     <section class="hero">
       <div class="hero-copy">
-        <p class="kicker" data-reveal>Google TV, Android TV, LG &amp; Samsung</p>
+        <p class="kicker" data-reveal>Google TV &amp; Android TV</p>
         <h1 data-reveal>Free your <span class="grad">TV.</span></h1>
         <p class="lede" data-reveal>Swap the ad-filled home screen for a fast, clean one. Trending picks from your own apps, the weather at a glance, and a look that follows the sunset. One button to undo.</p>
         <div class="cta" data-reveal>
@@ -161,8 +161,8 @@
         </li>
         <li class="step" data-reveal>
           <h4>Your key from your phone</h4>
-          <p><em>Picks</em> → <em>TMDB key</em> shows a QR code: scan it, paste your free key, and the picks light up. On LG and Samsung, type it in <em>Home Settings</em> → <em>TMDB key</em>.</p>
-          <span class="where">Every TV</span>
+          <p><em>Picks</em> → <em>TMDB key</em> shows a QR code: scan it, paste your free key, and the picks light up.</p>
+          <span class="where">Google TV and Android TV</span>
         </li>
         <li class="step" data-reveal>
           <h4>AirPlay built in</h4>
@@ -253,8 +253,6 @@
           <button role="tab" aria-selected="true" aria-controls="tab-claude" id="t-claude">With AI</button>
           <button role="tab" aria-selected="false" aria-controls="tab-apk" id="t-apk">Ready APK</button>
           <button role="tab" aria-selected="false" aria-controls="tab-manual" id="t-manual">Manual</button>
-          <button role="tab" aria-selected="false" aria-controls="tab-lg" id="t-lg">LG TVs</button>
-          <button role="tab" aria-selected="false" aria-controls="tab-samsung" id="t-samsung">Samsung TVs</button>
         </div>
 
         <div class="tabpanel" id="tab-claude" role="tabpanel" aria-labelledby="t-claude">
@@ -298,36 +296,6 @@
             <li><b>On the TV:</b> open <em>Kafe TV</em> → <em>Home Screen</em> → <em>Kafe TV</em>.</li>
           </ol>
         </div>
-
-        <div class="tabpanel" id="tab-lg" role="tabpanel" aria-labelledby="t-lg" hidden>
-          <ol class="howto">
-            <li><b>On the TV:</b> in the LG Content Store, install <em>Developer Mode</em>. Sign in with a free <a href="https://webostv.developer.lge.com" rel="noopener">LG developer account</a>, turn on <em>Dev Mode Status</em> (the TV restarts), then turn on <em>Key Server</em>. Write down the IP address and the passphrase it shows.</li>
-            <li><b>With the webOS Homebrew Channel:</b> add this repository in the Channel's settings, and install Kafe TV from its list (updates come from there too). It takes your city from the TV's time zone; for the picks, type your free TMDB key in <em>Home Settings</em> → <em>TMDB key</em>.
-              <div class="code"><code>https://kafetv.io/webos/apps.json</code><button class="copy-btn" type="button" aria-label="Copy address">Copy</button></div>
-            </li>
-            <li><b>Or build it on your computer</b> with your city in <em>config.properties</em>, as for Google TV:
-              <div class="code"><code>git clone https://github.com/simbasjungles/kafe-tv &amp;&amp; cd kafe-tv &amp;&amp; python3 webos/build.py</code><button class="copy-btn" type="button" aria-label="Copy command">Copy</button></div>
-            </li>
-            <li><b>Install your build:</b> type the TV's passphrase when it asks. Kafe TV opens on the TV.
-              <div class="code"><code>python3 webos/install.py 192.168.1.50</code><button class="copy-btn" type="button" aria-label="Copy command">Copy</button></div>
-            </li>
-            <li><b>One press away:</b> while it's open, hold a number key on the remote. From then on, that key opens Kafe TV from anywhere. Press <em>EXTEND</em> in Developer Mode once a month to keep it.</li>
-          </ol>
-        </div>
-
-        <div class="tabpanel" id="tab-samsung" role="tabpanel" aria-labelledby="t-samsung" hidden>
-          <ol class="howto">
-            <li><b>On the TV:</b> open <em>Apps</em> and type <em>1&nbsp;2&nbsp;3&nbsp;4&nbsp;5</em> on the remote. Turn <em>Developer mode</em> on, type your computer's IP address in <em>Host PC IP</em>, and restart the TV.</li>
-            <li><b>On your computer:</b> download <a href="https://github.com/reisxd/TizenBrewInstaller/releases/latest" rel="noopener">TizenBrew Installer</a>, the community's installer for Samsung TVs, open it and connect to your TV.</li>
-            <li><b>Install from GitHub:</b> type this. On 2023 and newer TVs it asks you to sign in to your Samsung account once, to sign the app for your TV.
-              <div class="code"><code>simbasjungles/kafe-tv</code><button class="copy-btn" type="button" aria-label="Copy">Copy</button></div>
-            </li>
-            <li><b>Straight to it:</b> in the TV's settings, under <em>Start Screen Options</em>, turn on <em>Autorun Last App</em>: the TV turns on into Kafe TV (on 2019 and 2020 TVs, put it first in the Home bar instead). It takes your city from the TV's time zone (change it in <em>Home Settings</em> → <em>City</em>); for the trending picks, type your free TMDB key in <em>Home Settings</em> → <em>TMDB key</em>.</li>
-            <li><b>A 2015 or 2016 TV?</b> TizenBrew starts at 2017, so let your AI assistant build it for you (Developer mode as in step 1):
-              <div class="code prompt"><code>Install Kafe TV (github.com/simbasjungles/kafe-tv) on my Samsung TV at 192.168.1.50. I live in Lisbon.</code><button class="copy-btn" type="button" aria-label="Copy prompt">Copy</button></div>
-            </li>
-          </ol>
-        </div>
       </div>
     </section>
 
@@ -336,10 +304,10 @@
       <div class="head" data-reveal>
         <p class="kicker">Compatibility</p>
         <h2>Works with any TV.</h2>
-        <p class="sub">Runs right on Google TV and Android TV sets, on LG TVs from webOS 3 and on Samsung TVs from 2015. Any other TV gets it through a Google TV streamer plugged into HDMI.</p>
+        <p class="sub">Runs right on Google TV and Android TV sets. Any other TV gets it through a Google TV streamer plugged into HDMI.</p>
       </div>
       <div class="chips" data-reveal>
-        <span class="chip ok">Google TV</span><span class="chip ok">Android TV</span><span class="chip ok">LG webOS</span><span class="chip ok">Samsung Tizen</span><span class="chip ok">TCL</span><span class="chip ok">Sony</span>
+        <span class="chip ok">Google TV</span><span class="chip ok">Android TV</span><span class="chip ok">TCL</span><span class="chip ok">Sony</span>
         <span class="chip ok">Hisense</span><span class="chip ok">Philips</span><span class="chip ok">Xiaomi</span><span class="chip ok">Vestel</span><span class="chip ok">NextStar</span><span class="chip ok">Philco</span><span class="chip ok">Multilaser</span>
         <span class="chip ok">Chromecast with Google TV</span><span class="chip ok">Google TV Streamer</span><span class="chip ok">NVIDIA Shield</span><span class="chip ok">onn 4K</span><span class="chip ok">Mi TV Stick</span>
         <span class="chip ok">HY300 projectors</span><span class="chip ok">Wanbo projectors</span>
@@ -358,12 +326,10 @@
         <details><summary>How do I go back?</summary><p>Open Kafe TV → Home Screen → Original. The factory home screen, screensaver and every app come back exactly as they were. If the new home screen ever crashes three times in five minutes, it switches back on its own.</p></details>
         <details><summary>Does it change picture quality?</summary><p>No. Picture settings aren't touched, and videos play through the same hardware path. We measured the same resolution and the same video source in both modes.</p></details>
         <details><summary>What gets turned off?</summary><p>The stock home screen and screensaver (replaced), Google TV's recovery home, Play Games and YouTube Music, and on TCL TVs the messages, store demo, hotel menu, manuals, mirroring and logging apps (and the like on Philco, Multilaser and NextStar TVs). Google Assistant only if you ask for it in the config.</p></details>
-        <details><summary>Does it work on LG TVs?</summary><p>Yes, from webOS 3 on. It installs through LG's own Developer Mode, or from the webOS Homebrew Channel, with nothing rooted or changed on the TV, and it opens with one press of a number key. Same home screen, same picks, weather and prices; for the picks, type your free TMDB key in its Home Settings. Press EXTEND in the Developer Mode app once a month to keep it.</p></details>
-        <details><summary>Does it work on Samsung TVs?</summary><p>Yes, on Samsung TVs from 2015 on. It installs through Samsung's own Developer Mode with TizenBrew Installer, the community's installer (2017 and newer), or as your own build, with nothing rooted or changed on the TV. Same home screen, weather and prices, with your city from the TV's time zone. For the trending picks, type your free TMDB key in its Home Settings.</p></details>
-        <details><summary>Can I make it mine?</summary><p>That's the idea. Open the folder in Claude Code and just ask: "add Crunchyroll to the shelf", "show prices in euros", "set it up for my Sony". It changes the code, rebuilds the app and puts it on your TV.</p></details>
+        <details><summary>Can I make it mine?</summary><p>That's the idea. Open the folder in Claude Code and just ask: "add Crunchyroll to the shelf", "set it up for my Sony". It changes the code, rebuilds the app and puts it on your TV.</p></details>
         <details><summary>Does it speak my language?</summary><p>English, Spanish, Portuguese, Russian, German, French, Italian, Japanese and 18 more, following the TV's language, or the one you pick in its settings. Want another one? Ask Claude to add it.</p></details>
-        <details><summary>How do I update it?</summary><p>On Google TV and Android TV, install the latest <em>KafeTV.apk</em> over the one you have with <code>adb install -r KafeTV.apk</code> (all your settings stay). On LG, the Homebrew Channel brings the new version; on Samsung, TizenBrew Installer installs the latest release over the one you have.</p></details>
-        <details><summary>Does it collect any data?</summary><p>No accounts, no analytics, no tracking. It only talks to TMDB (picks) and Open-Meteo (weather, for your city), plus Binance (prices on LG/Samsung) and Watchmode (links to titles) or your own Plex server only if you set them up. On Google TV and Android TV, while <em>Picks</em> → <em>TMDB key</em> or <em>Screensaver</em> → <em>My Photos</em> shows its QR code, the TV answers your phone on your home network (5 minutes at most).</p></details>
+        <details><summary>How do I update it?</summary><p>Install the latest <em>KafeTV.apk</em> over the one you have with <code>adb install -r KafeTV.apk</code> (all your settings stay).</p></details>
+        <details><summary>Does it collect any data?</summary><p>No accounts, no analytics, no tracking. It only talks to TMDB (picks) and Open-Meteo (weather, for your city), plus Watchmode (links to titles) or your own Plex server only if you set them up. While <em>Picks</em> → <em>TMDB key</em> or <em>Screensaver</em> → <em>My Photos</em> shows its QR code, the TV answers your phone on your home network (5 minutes at most).</p></details>
         <details><summary>Is it free?</summary><p>Yes. MIT license, and the TMDB key is free too.</p></details>
       </div>
     </section>
@@ -381,8 +347,8 @@
 
   <footer class="foot">
     <div class="brand"><img src="assets/icon-512.png" alt="" width="24" height="24"><span>Kafe TV</span></div>
-    <p>Not affiliated with Google, TCL, LG, Samsung or any streaming service; app names and logos belong to their owners.</p>
-    <p>This product uses the TMDB API but is not endorsed or certified by TMDB. Weather data by <a href="https://open-meteo.com/" rel="noopener">Open-Meteo.com</a> (CC BY 4.0). Prices from Binance. Links to titles by <a href="https://api.watchmode.com/" rel="noopener">Watchmode</a>. Icons: Material Symbols. Font: Inter.</p>
+    <p>Not affiliated with Google, TCL or any streaming service; app names and logos belong to their owners.</p>
+    <p>This product uses the TMDB API but is not endorsed or certified by TMDB. Weather data by <a href="https://open-meteo.com/" rel="noopener">Open-Meteo.com</a> (CC BY 4.0). Links to titles by <a href="https://api.watchmode.com/" rel="noopener">Watchmode</a>. Icons: Material Symbols. Font: Inter.</p>
   </footer>
 
   <dialog class="film" id="film" aria-label="The Kafe TV film">

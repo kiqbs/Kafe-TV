@@ -4,14 +4,12 @@
 
 # Kafe TV
 
-**Uma tela inicial rápida, limpa e sem anúncios para Google TV / Android TV, LG (webOS) e Samsung (Tizen).**
+**Uma tela inicial rápida, limpa e sem anúncios para Google TV / Android TV.**
 
 Design Liquid Glass, receptor **AirPlay** integrado para iPhone e iPad, tema claro/escuro que acompanha o pôr do sol, previsão do tempo ao vivo, envio de fotos do celular por QR Code e destaques dos seus próprios apps de streaming.<br>
 Sem anúncios. Sem telemetria. Um clique para voltar à tela inicial original.
 
 ![Android TV](https://img.shields.io/badge/Android%20TV%20%2F%20Google%20TV-API%2026%2B-3DDC84?logo=android&logoColor=white)
-![webOS](https://img.shields.io/badge/LG-webOS-A50034)
-![Tizen](https://img.shields.io/badge/Samsung-Tizen%202.3%2B-1428A0)
 ![License: MIT](https://img.shields.io/badge/License-MIT-blue.svg)
 
 [English](README.md) | **Português (Brasil)**
@@ -29,7 +27,7 @@ Sem anúncios. Sem telemetria. Um clique para voltar à tela inicial original.
 O Kafe TV começou como um fork do [free-my-tv](https://github.com/simbasjungles/free-my-tv) e traz uma nova identidade (`io.kafetv`, v1.0) junto com grandes recursos e refinamentos visuais:
 
 - **Receptor AirPlay Nativo (iPhone e iPad)** — Espelhe a tela e o áudio do iOS/iPadOS diretamente na sua Android TV sem apps pagos de terceiros. Construído nativamente em Java + C/JNI (`libairplay.so` com `mdnsd`, FairPlay, Ed25519 e Curve25519), com vídeo H.264 `MediaCodec` de baixa latência, áudio AAC-ELD, ajuste automático entre retrato e paisagem, recuperação automática de mDNS ao iniciar ou reconectar o Wi-Fi e opção para ativar/desativar em *Sistema → AirPlay*.
-- **Tela de Relógio Liquid Glass e Papel de Parede 4K Integrado** — Relógio Liquid Glass refrativo com AGSL combinado a um papel de parede de montanha em 4K integrado, sem flash cinza ao abrir e com proteção de tela unificada entre Android TV, webOS e Tizen.
+- **Tela de Relógio Liquid Glass e Papel de Parede 4K Integrado** — Relógio Liquid Glass refrativo com AGSL combinado a um papel de parede de montanha em 4K integrado, sem flash cinza ao abrir e com proteção de tela integrada na Android TV.
 - **Gerenciador de Fotos do Celular por QR Code** — Envie e apague suas próprias fotos para a tela inicial e proteção de tela direto do celular pela rede Wi-Fi local escaneando um QR Code na TV (*Proteção de tela → Minhas fotos*), sem precisar de computador nem ADB.
 - **Ajustes Reorganizados no Estilo Apple tvOS** — Categorias limpas e objetivas (*Tela inicial, Ajustes da tela inicial, Destaques, Proteção de tela, Clima, Sistema, Configurações da TV*) com visual claro/escuro sólido inspirado no tvOS.
 - **Menu de Contexto ao Segurar OK** — Segure **OK** em qualquer app da prateleira ou de *Todos os apps* para reordenar, fixar/desafixar, inspecionar ou desinstalar; apps fixados na prateleira continuam acessíveis em *Todos os apps*.
@@ -93,22 +91,6 @@ Para voltar à tela inicial de fábrica a qualquer momento: **Kafe TV → Tela i
 
 ---
 
-### LG (webOS) e Samsung (Tizen)
-
-O Kafe TV inclui uma versão web leve em ES5 (`web/`) empacotada para TVs LG webOS e Samsung Tizen:
-
-```bash
-# LG webOS (Modo Desenvolvedor)
-python3 webos/build.py
-python3 webos/install.py <IP_DA_TV>
-
-# Samsung Tizen (Modo Desenvolvedor, assinado com seu perfil de certificado Tizen/Samsung)
-python3 tizen/build.py --sign <PERFIL>
-python3 tizen/install.py <IP_DA_TV>
-```
-
----
-
 ## Enviando Suas Próprias Fotos
 
 Você pode adicionar até 100 fotos personalizadas para a tela inicial e proteção de tela de duas formas:
@@ -144,7 +126,6 @@ O aplicativo Android é compilado **sem Gradle e com zero dependências Java de 
 | [`WatchNext.java`](app/src/io/kafetv/WatchNext.java), [`WatchArt.java`](app/src/io/kafetv/WatchArt.java) | Leitor do canal *Continuar assistindo* da Android TV e carregador local de artes |
 | [`SleepTimer.java`](app/src/io/kafetv/SleepTimer.java), [`SleepOverlay.java`](app/src/io/kafetv/SleepOverlay.java) | Agendamento do temporizador de sono e contador flutuante sobreposto |
 | [`Watchdog.java`](app/src/io/kafetv/Watchdog.java) | Rede de segurança que restaura automaticamente o launcher de fábrica após 3 falhas em 5 minutos |
-| [`web/`](web), [`webos/`](webos), [`tizen/`](tizen) | Tela inicial web em ES5 e empacotadores para LG webOS e Samsung Tizen |
 | [`tools/`](tools) | Validação de build (`check.sh`), gerador de artes (`make_art.py`), validador de traduções (`translate.py`) e enviador de fotos (`photos.py`) |
 
 ---
