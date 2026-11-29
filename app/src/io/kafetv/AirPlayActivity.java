@@ -99,20 +99,44 @@ public final class AirPlayActivity extends Activity implements SurfaceHolder.Cal
     }
 
     @Override
+    protected void onUserLeaveHint() {
+        super.onUserLeaveHint();
+        disconnectAndFinish();
+    }
+
+    @Override
+    protected void onStop() {
+        disconnectAndFinish();
+        super.onStop();
+    }
+
+    @Override
     protected void onDestroy() {
         if (current == this) current = null;
+        AirPlayServer.disconnectActiveSession();
         releaseCodec();
         super.onDestroy();
     }
 
     @Override
+    public void onBackPressed() {
+        disconnectAndFinish();
+    }
+
+    @Override
     public boolean onKeyDown(int keyCode, KeyEvent event) {
         if (keyCode == KeyEvent.KEYCODE_BACK || keyCode == KeyEvent.KEYCODE_ESCAPE) {
-            AirPlayServer.disconnectActiveSession();
-            finish();
+            disconnectAndFinish();
             return true;
         }
         return super.onKeyDown(keyCode, event);
+    }
+
+    private void disconnectAndFinish() {
+        AirPlayServer.disconnectActiveSession();
+        if (!isFinishing()) {
+            finish();
+        }
     }
 
     @Override

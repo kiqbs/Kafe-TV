@@ -17,12 +17,14 @@ import java.util.function.Consumer;
  */
 final class HomeDrawer {
     private static final float MARGIN = 80, CONTENT_R = 1840;
-    private static final float ROW_H = 126, CARDS_BOTTOM = 1014, CARDS_H = 300;
+    private static final float ROW_H = 126, CARDS_BOTTOM = 1014, CARDS_H = 300, CARD_GAP = 24;
 
     private final HomeView host;
     private final HomeData data;
     final Spring drawer = new Spring(0.46f, 0.92f, 0);
     final RectF weatherCard = new RectF();
+    final RectF calendarCard = new RectF();
+    final MonthCalendar calendar = new MonthCalendar();
 
     List<HomeApps.Item> items = new ArrayList<>();
     private int shortcuts;
@@ -45,7 +47,9 @@ final class HomeDrawer {
     private final String[] hourText = new String[6], hourTempText = new String[6];
     private final String[] dayText = new String[5], dayMaxText = new String[5], dayMinText = new String[5];
     private boolean textDays;
+    private int cardsPrefs = -1;
     private final Snapshot weatherSnapshot = new Snapshot();
+    private final Snapshot calendarSnapshot = new Snapshot();
 
     HomeDrawer(HomeView host, HomeData data) {
         this.host = host;
@@ -74,6 +78,7 @@ final class HomeDrawer {
         hourTemp.setTextAlign(Paint.Align.CENTER);
         dayLow = Ui.numbers(Ui.medium, 22 * s, 0xADFFFFFF);
         dayLow.setTextAlign(Paint.Align.CENTER);
+        calendar.makePaints(s);
     }
 
     void invalidateClockFormat() {
@@ -82,6 +87,7 @@ final class HomeDrawer {
 
     void trim() {
         weatherSnapshot.trim();
+        calendarSnapshot.trim();
     }
 
     boolean setItems(List<HomeApps.Item> list) {
@@ -137,8 +143,7 @@ final class HomeDrawer {
             }
         }
         if (drawerLabel != null) drawerLabel.setTextSize(23 * s);
-        weatherCard.set(left, cardsTop, right, cardsTop + CARDS_H * s);
-        HomeView.snap(weatherCard);
+        layoutCards();
         Context c = host.getContext();
         for (HomeApps.Item it : items) {
             Symbols.warm(c, it.symbol, 34 * s);
@@ -151,12 +156,34 @@ final class HomeDrawer {
         dirty = true;
     }
 
+    private void layoutCards() {
+        cardsPrefs = Prefs.version;
+        float left = MARGIN * k, right = CONTENT_R * k, bottom = CARDS_BOTTOM * k, cardsTop = bottom - CARDS_H * s;
+        float calW = MonthCalendar.CARD_W * s, gap = CARD_GAP * s;
+        if (Prefs.weather() && Prefs.calendar()) {
+            weatherCard.set(left, cardsTop, right - calW - gap, bottom);
+            calendarCard.set(right - calW, cardsTop, right, bottom);
+        } else if (Prefs.weather()) {
+            weatherCard.set(left, cardsTop, right, bottom);
+            calendarCard.setEmpty();
+        } else if (Prefs.calendar()) {
+            weatherCard.setEmpty();
+            calendarCard.set(left, cardsTop, left + calW, bottom);
+        } else {
+            weatherCard.setEmpty();
+            calendarCard.setEmpty();
+        }
+        HomeView.snap(weatherCard);
+        HomeView.snap(calendarCard);
+    }
+
     void open() {
         if (items.isEmpty()) return;
         open = true;
         drawer.target = 1;
         index = 0;
         for (int i = 0; i < focus.length; i++) focus[i].snap(i == index ? 1 : 0);
+        if (Prefs.calendar()) calendar.refreshHolidays(host.getContext(), host::invalidate);
         dirty = true;
     }
 
@@ -202,10 +229,16 @@ final class HomeDrawer {
         }
         for (int i = 0; i < items.size(); i++) if (i != top) drawTile(c, i, scene, shadows, shadow, fill, shadowBlur);
         if (top >= 0) drawTile(c, top, scene, shadows, shadow, fill, shadowBlur);
+        if (cardsPrefs != Prefs.version) layoutCards();
         if (Prefs.weather()) {
             drawerGlass(c, weatherCard, 30 * s, 0.72f, 0x1A000000, 10 * s, scene, shadows, shadow, shadowBlur);
             if (Ui.LEGACY) weatherSnapshot.draw(c, weatherCard, drawerCardsKey(), cc -> drawWeather(cc, weatherCard, fill));
             else drawWeather(c, weatherCard, fill);
+        }
+        if (Prefs.calendar()) {
+            drawerGlass(c, calendarCard, 30 * s, 0.72f, 0x1A000000, 10 * s, scene, shadows, shadow, shadowBlur);
+            if (Ui.LEGACY) calendarSnapshot.draw(c, calendarCard, drawerCardsKey() + "|" + Place.region(), cc -> calendar.draw(cc, calendarCard, cardTitle, cardDim, fill, host));
+            else calendar.draw(c, calendarCard, cardTitle, cardDim, fill, host);
         }
     }
 

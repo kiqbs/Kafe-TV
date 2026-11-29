@@ -14,6 +14,8 @@ No ads. No telemetry. One click to return to the stock launcher.
 ![Tizen](https://img.shields.io/badge/Samsung-Tizen%202.3%2B-1428A0)
 ![License: MIT](https://img.shields.io/badge/License-MIT-blue.svg)
 
+**English** | [Português (Brasil)](README.pt-BR.md)
+
 <br>
 
 <img src=".github/preview.png" width="880" alt="Kafe TV home screen">
@@ -33,6 +35,7 @@ Kafe TV started as a fork of [free-my-tv](https://github.com/simbasjungles/free-
 - **Long-Press App Context Menu** — Hold **OK** on any app in the shelf or *All Apps* to reorder, pin/unpin, inspect, or uninstall; pinned shelf apps remain accessible inside *All Apps*.
 - **Customizable Top-Right Quick Buttons** — Choose and reorder the quick shortcuts in the top-right corner (*Live TV* and *HDMI Inputs*, alongside fixed *Notifications* and *Settings*).
 - **Atomic Background TMDB Caching & Nuvio Support** — Disk and RAM preloaded recommendations so cards never appear blank on wake, plus direct **Nuvio** deep links and personal **Plex** server picks.
+- **Built-In TMDB Search** — Search movies and TV shows directly from the home screen with recent search history, async streaming provider resolution, and rich result cards.
 - **Dcolor GD1 4K Remote Button Remapping** — Dedicated remote button remapping for Dcolor GD1 4K alongside TCL, Sony, Hisense, Xiaomi, Vestel, KTC, and Formovie devices.
 
 ---
@@ -133,6 +136,7 @@ The Android app is built **without Gradle and with zero third-party Java depende
 | [`app/jni/`](app/jni) | Native `libairplay.so` library (C/JNI: IPv4/IPv6 `mdnsd` advertiser, FairPlay `playfair`, `Ed25519`, `Curve25519`) |
 | [`RemoteKeys.java`](app/src/io/kafetv/RemoteKeys.java), [`RemoteKeyService.java`](app/src/io/kafetv/RemoteKeyService.java) | Dedicated remote button remapping (Dcolor GD1 4K, TCL, Sony, Hisense, Xiaomi, Vestel, KTC, Formovie) |
 | [`Recs.java`](app/src/io/kafetv/Recs.java), [`PlexClient.java`](app/src/io/kafetv/PlexClient.java), [`WatchmodeClient.java`](app/src/io/kafetv/WatchmodeClient.java), [`WatchEnricher.java`](app/src/io/kafetv/WatchEnricher.java) | TMDB trending picks with atomic background caching, Nuvio/Watchmode deep links, Continue Watching enrichment, and Plex integration |
+| [`TmdbSearchDialog.java`](app/src/io/kafetv/TmdbSearchDialog.java) | Modal TMDB search dialog with search history, async streaming provider resolution, and rich result cards |
 | [`HomeData.java`](app/src/io/kafetv/HomeData.java) | Weather forecasts, sunrise/sunset times, and city geocoding (Open-Meteo) |
 | [`DreamView.java`](app/src/io/kafetv/DreamView.java), [`GlassClock.java`](app/src/io/kafetv/GlassClock.java) | Ken Burns screensaver and AGSL Liquid Glass clock |
 | [`SettingsActivity.java`](app/src/io/kafetv/SettingsActivity.java), [`QrPairingScreen.java`](app/src/io/kafetv/QrPairingScreen.java) | Apple tvOS-inspired settings UI for home screen, AirPlay, shelf, top buttons, remote keys, weather, My Photos, and TMDB key |

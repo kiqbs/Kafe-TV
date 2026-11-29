@@ -2121,6 +2121,7 @@ final class HomeView extends ViewGroup implements Choreographer.FrameCallback, H
         for (int i = shelfFirst; i < Math.min(shelf.size(), shelfFirst + shelfVisible); i++) out.add(a11yId(Z_SHELF, i));
         for (int i = 0; i < drawer.items.size(); i++) out.add(a11yId(Z_DRAWER, i));
         if (drawer.open && Prefs.weather()) out.add(a11yId(WIDGETS, 0));
+        if (drawer.open && Prefs.calendar()) out.add(a11yId(WIDGETS, 1));
     }
 
     private String a11yText(int id) {
@@ -2148,7 +2149,7 @@ final class HomeView extends ViewGroup implements Choreographer.FrameCallback, H
                 }
                 return label(shelf, i);
             case Z_DRAWER: return label(drawer.items, i);
-            case WIDGETS: return drawer.weatherText();
+            case WIDGETS: return i == 1 ? drawer.calendar.summaryText() : drawer.weatherText();
             default: return "";
         }
     }
@@ -2196,8 +2197,8 @@ final class HomeView extends ViewGroup implements Choreographer.FrameCallback, H
                 dy = drawer.open ? 0 : h;
                 break;
             case WIDGETS:
-                if (!drawer.open || i != 0) return false;
-                a11yRect.set(drawer.weatherCard);
+                if (!drawer.open || (i != 0 && i != 1)) return false;
+                a11yRect.set(i == 1 ? drawer.calendarCard : drawer.weatherCard);
                 dy = 0;
                 break;
             default:
@@ -2238,6 +2239,7 @@ final class HomeView extends ViewGroup implements Choreographer.FrameCallback, H
     private List<Integer> widgets() {
         List<Integer> out = new ArrayList<>();
         if (drawer.open && Prefs.weather()) out.add(0);
+        if (drawer.open && Prefs.calendar()) out.add(1);
         return out;
     }
 
