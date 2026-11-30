@@ -620,7 +620,7 @@ final class HomeApps {
                 intent = new Intent().setComponent(new ComponentName(a, SettingsActivity.class));
                 break;
             case ANDROID_SETTINGS:
-                intent = new Intent(Settings.ACTION_SETTINGS);
+                intent = tvSettingsIntent(a);
                 break;
             case DEVICE:
                 // A fresh task: else Back walks through whatever the maker's settings app had open before
@@ -1203,6 +1203,13 @@ final class HomeApps {
             icon.draw(canvas);
         }
         return shrink(b, TILE_W, TILE_H);
+    }
+
+    /** Opens TV Settings (`com.android.tv.settings`) when present, else falls back to the system Settings intent. */
+    static Intent tvSettingsIntent(Context c) {
+        Intent tv = new Intent(Settings.ACTION_SETTINGS).setPackage("com.android.tv.settings");
+        if (tv.resolveActivity(c.getPackageManager()) != null) return tv;
+        return new Intent(Settings.ACTION_SETTINGS);
     }
 
     /** Only this class touches AdaptiveIconDrawable (API 26), so HomeApps still verifies on Android 7.1. */
