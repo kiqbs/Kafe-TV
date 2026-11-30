@@ -354,6 +354,7 @@ final class Recs {
     private static volatile int keyVersion = -1;
 
     static String key() {
+        if (Config.LITE) return "";
         int version = Prefs.version;
         if (version != keyVersion) {
             String given = Prefs.tmdbKey();
@@ -605,7 +606,7 @@ final class Recs {
     }
 
     void refreshIfStale() {
-        if (!hasKey(context) || fetching) return;
+        if (Config.LITE || !hasKey(context) || fetching) return;
         long now = System.currentTimeMillis();
         long stamp = sourceStamp();
         boolean newKey = stamp != keyStamp;

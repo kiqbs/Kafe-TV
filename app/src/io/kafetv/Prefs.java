@@ -228,6 +228,7 @@ final class Prefs {
 
     /** What the cards under the title show: the recommendations (with optional Continue tab) or nothing (clock). */
     static String topContent() {
+        if (Config.LITE) return TOP_NONE;
         String def = Recs.key().isEmpty() ? TOP_NONE : TOP_PICKS;
         String v = sp().getString("topContent", def);
         return v.equals(TOP_NONE) ? TOP_NONE : TOP_PICKS;
@@ -245,15 +246,15 @@ final class Prefs {
 
     // MARK: - Widgets and coins
 
-    static boolean weather() { return sp().getBoolean("weather", true); }
+    static boolean weather() { return !Config.LITE && sp().getBoolean("weather", true); }
     static void setWeather(boolean on) { put("weather", on); }
-    static boolean calendar() { return sp().getBoolean("calendar", true); }
+    static boolean calendar() { return !Config.LITE && sp().getBoolean("calendar", true); }
     static void setCalendar(boolean on) { put("calendar", on); }
     /** The weather card's forecast: "hours" (the next 6 hours) or "days" (the next 5 days). */
     static String forecast() { return "days".equals(sp().getString("forecast", "hours")) ? "days" : "hours"; }
     static void setForecast(String v) { put("forecast", v); }
 
-    static boolean nowPlaying() { return sp().getBoolean("nowPlaying", false); }
+    static boolean nowPlaying() { return !Config.LITE && sp().getBoolean("nowPlaying", false); }
     static void setNowPlaying(boolean on) {   // committed: the main process reads it right away to allow the listener
         sp().edit().putBoolean("nowPlaying", on).commit();
         version++;
@@ -263,7 +264,7 @@ final class Prefs {
 
 
     /** Your photos (Photos, sent from a computer) on the screensaver and behind the home screen, once imported. */
-    static boolean photos() { return sp().getBoolean("photos", true); }
+    static boolean photos() { return !Config.LITE && sp().getBoolean("photos", true); }
     static void setPhotos(boolean on) { put("photos", on); }
 
 
@@ -275,7 +276,7 @@ final class Prefs {
      * The TMDB key given on the TV (Home Settings > TMDB key: from a phone, or typed), or "": then config.properties'
      * one (Recs.key). Never logged.
      */
-    static String tmdbKey() { return app == null ? "" : sp().getString("tmdbKey", "").trim(); }
+    static String tmdbKey() { return Config.LITE || app == null ? "" : sp().getString("tmdbKey", "").trim(); }
 
     static void setTmdbKey(String key) {   // committed: ScreensaverAlone reads it from the main process
         sp().edit().putString("tmdbKey", key).commit();
@@ -302,10 +303,10 @@ final class Prefs {
     // MARK: - Sleep timer
 
     /** When the sleep timer ends (System.currentTimeMillis); SleepTimer's alarm says whether it's still on. */
-    static long sleepAt() { return sp().getLong("sleepAt", 0); }
+    static long sleepAt() { return Config.LITE ? 0 : sp().getLong("sleepAt", 0); }
 
     /** When it was set, in uptimeMillis (dumpsys power's clock): a TV turned off since ended it (SleepTimer.check). */
-    static long sleepFrom() { return sp().getLong("sleepFrom", 0); }
+    static long sleepFrom() { return Config.LITE ? 0 : sp().getLong("sleepFrom", 0); }
 
     // No version++ for the sleep settings: HomeActivity would rebuild the home screen and fetch the weather again for a
     // timer; HomeView reads what it needs on resume and every 15 s (updateSleep).
@@ -314,7 +315,7 @@ final class Prefs {
     }
 
     /** The sleep timer's minutes left on screen: over any app (SleepOverlay), or where this TV can't, on the home screen. */
-    static boolean sleepShown() { return sp().getBoolean("sleepShown", true); }
+    static boolean sleepShown() { return !Config.LITE && sp().getBoolean("sleepShown", true); }
     static void setSleepShown(boolean on) { sp().edit().putBoolean("sleepShown", on).apply(); }
 
     /** Where it shows over other apps: SleepOverlay's places, the top center first. */
@@ -479,7 +480,7 @@ final class Prefs {
     }
 
     static boolean airplayEnabled() {
-        return sp().getBoolean("airplay", true);
+        return !Config.LITE && sp().getBoolean("airplay", true);
     }
 
     static void setAirplayEnabled(boolean on) {

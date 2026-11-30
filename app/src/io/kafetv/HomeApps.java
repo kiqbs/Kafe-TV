@@ -1185,7 +1185,7 @@ final class HomeApps {
         } catch (PackageManager.NameNotFoundException | RuntimeException ignored) {
         }
         if (icon == null) return darkTile(TILE_W, TILE_H);
-        boolean adaptive = icon instanceof AdaptiveIconDrawable;
+        boolean adaptive = android.os.Build.VERSION.SDK_INT >= 26 && icon instanceof AdaptiveIconDrawable;
         // Drawn at the icon's own resolution (the whole tile, so the squircle's edge is smooth too), then filtered down.
         float drawn = TILE_H * (adaptive ? 0.56f * 1.5f : 0.46f);
         float k = detail(icon, drawn, drawn);
@@ -1195,8 +1195,19 @@ final class HomeApps {
         int size = Math.round(th * 0.56f);
         float left = (tw - size) / 2f, top = (th - size) / 2f;
         if (adaptive) {
-            // Adaptive icon: the layers in a squircle, like an Apple icon. Drawn apart, then filling an anti-aliased
-            // rounded rectangle (clipPath leaves stair-stepped corners).
+            Adaptive.draw(icon, canvas, size, left, top);
+        } else {
+            // Legacy icon (a free-form drawing with transparency): smaller, no frame.
+            int s = Math.round(th * 0.46f);
+            icon.setBounds((tw - s) / 2, (th - s) / 2, (tw + s) / 2, (th + s) / 2);
+            icon.draw(canvas);
+        }
+        return shrink(b, TILE_W, TILE_H);
+    }
+
+    /** Only this class touches AdaptiveIconDrawable (API 26), so HomeApps still verifies on Android 7.1. */
+    private static final class Adaptive {
+        static void draw(Drawable icon, Canvas canvas, int size, float left, float top) {
             AdaptiveIconDrawable a = (AdaptiveIconDrawable) icon;
             Bitmap layers = Bitmap.createBitmap(size, size, Bitmap.Config.ARGB_8888);
             Canvas lc = new Canvas(layers);
@@ -1216,13 +1227,7 @@ final class HomeApps {
             canvas.drawRoundRect(x, y, x + size, y + size, size * 0.2237f, size * 0.2237f, p);
             p.setShader(null);
             layers.recycle();
-        } else {
-            // Legacy icon (a free-form drawing with transparency): smaller, no frame.
-            int s = Math.round(th * 0.46f);
-            icon.setBounds((tw - s) / 2, (th - s) / 2, (tw + s) / 2, (th + s) / 2);
-            icon.draw(canvas);
         }
-        return shrink(b, TILE_W, TILE_H);
     }
 
     /**
