@@ -2429,7 +2429,7 @@ public class SettingsActivity extends Activity {
                     focus = 0;
                     pickScroll = 0;
                 } else {
-                    activity.startActivity(new Intent(Settings.ACTION_SETTINGS).addFlags(Intent.FLAG_ACTIVITY_NEW_TASK));
+                    activity.startActivity(HomeApps.tvSettingsIntent(c).addFlags(Intent.FLAG_ACTIVITY_NEW_TASK));
                 }
             }
             syncPopTargets(true);
