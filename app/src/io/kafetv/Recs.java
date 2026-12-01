@@ -50,7 +50,7 @@ final class Recs {
     static final class Pick {
         int id;
         String kind;            // "movie" or "tv"
-        String title, backdrop, poster, meta = "", app, pkg;
+        String title, backdrop, poster, meta = "", overview = "", app, pkg;
         String link;
         String imdb;
         boolean detailed;
@@ -65,6 +65,7 @@ final class Recs {
             c.backdrop = backdrop;
             c.poster = poster;
             c.meta = meta;
+            c.overview = overview;
             c.app = app;
             c.pkg = pkg;
             c.link = link;
@@ -103,7 +104,7 @@ final class Recs {
     private static final String POSTERS = "https://image.tmdb.org/t/p/w500";
     private static final int ANIMATION = 16;
     private static final long LIST_EVERY = 6 * 3600_000L;
-    private static final int CACHE_VERSION = 6;
+    private static final int CACHE_VERSION = 7;
     private static final int MANHA = 0, TARDE = 1, NOITE = 2;
 
     private static final String[][] SERVICES = {
@@ -705,6 +706,21 @@ final class Recs {
         return Math.max(activeCount, base);
     }
 
+    /** Caps how many cached entries retain full background/glass arrays; older ones downgrade to card-only. */
+    private void trimFullBackdrops(String keepKey) {
+        int maxFull = Ui.SMALL_MEMORY ? 2 : 3;
+        int full = 0;
+        for (Backdrop b : images.values()) if (b.hasBackground()) full++;
+        if (full <= maxFull) return;
+        for (Map.Entry<String, Backdrop> e : images.entrySet()) {
+            if (full <= maxFull) break;
+            if (!e.getKey().equals(keepKey) && e.getValue().hasBackground()) {
+                e.setValue(e.getValue().withoutBackground());
+                full--;
+            }
+        }
+    }
+
     private void retainActiveImages() {
         Set<String> active = new HashSet<>();
         for (Pick p : watchEnricher.picks()) if (p.backdrop != null) active.add(p.backdrop);
@@ -978,9 +994,12 @@ final class Recs {
         if (genres != null && genres.length() > 0) {
             parts.add(genre(genres.getJSONObject(0).optString("name")));
         }
+        String date = o.optString(p.kind.equals("movie") ? "release_date" : "first_air_date", "");
+        if (date.length() >= 4) parts.add(date.substring(0, 4));
         String length = p.kind.equals("movie") ? runtime(o.optInt("runtime")) : seasons(o.optInt("number_of_seasons"));
         if (length != null) parts.add(length);
-        String date = o.optString(p.kind.equals("movie") ? "release_date" : "first_air_date", "");
+        String rating = ratingText(o.optDouble("vote_average", 0));
+        if (rating != null) parts.add(rating);
         boolean released = !date.isEmpty() && date.compareTo(day(0)) <= 0
                 && (!p.kind.equals("movie") || "Released".equals(o.optString("status", "Released")));
         JSONObject wp = o.optJSONObject("watch/providers");
@@ -1004,7 +1023,17 @@ final class Recs {
         }
         if (p.app != null) parts.add(SERVICE_NAME.get(p.app));
         p.meta = String.join(" · ", parts);
+        p.overview = cleanOverview(o.optString("overview", ""));
         p.detailed = true;
+    }
+
+    static String ratingText(double voteAverage) {
+        return voteAverage > 0.05 ? String.format(Locale.US, "★ %.1f", voteAverage) : null;
+    }
+
+    static String cleanOverview(String s) {
+        if (s == null || s.isEmpty()) return "";
+        return s.replace('\n', ' ').replace('\r', ' ').replaceAll("\\s+", " ").trim();
     }
 
     String localizedTitle(Pick p, JSONObject o) {
@@ -1281,6 +1310,7 @@ final class Recs {
                 if (current == null || !current.hasBackground() || backdrop.hasBackground()) {
                     images.put(key, backdrop);
                 }
+                if (backdrop.hasBackground()) trimFullBackdrops(key);
                 if (poster != null) posters.put(key, poster);
                 int maxImages = imageCacheLimit(0);
                 while (images.size() > maxImages) images.remove(images.keySet().iterator().next());
@@ -1383,7 +1413,8 @@ final class Recs {
                 a.put(new JSONObject().put("id", p.id).put("kind", p.kind).put("title", p.title).put("backdrop", p.backdrop)
                         .put("poster", p.poster == null ? "" : p.poster).put("imdb", p.imdb == null ? "" : p.imdb)
                         .put("link", p.link == null ? "" : p.link)
-                        .put("meta", p.meta).put("app", p.app == null ? "" : p.app).put("pkg", p.pkg == null ? "" : p.pkg)
+                        .put("meta", p.meta).put("overview", p.overview == null ? "" : p.overview)
+                        .put("app", p.app == null ? "" : p.app).put("pkg", p.pkg == null ? "" : p.pkg)
                         .put("detailed", p.detailed));
             }
             SharedPreferences.Editor e = cache.edit().putString("picks", a.toString()).putInt("period", period).putLong("listAt", listAt)
@@ -1413,6 +1444,7 @@ final class Recs {
             p.imdb = o.optString("imdb").isEmpty() ? null : o.optString("imdb");
             p.link = o.optString("link").isEmpty() ? null : o.optString("link");
             p.meta = o.optString("meta");
+            p.overview = o.optString("overview");
             p.app = o.optString("app").isEmpty() ? null : o.optString("app");
             p.pkg = o.optString("pkg").isEmpty() ? null : o.optString("pkg");
             p.detailed = o.optBoolean("detailed");

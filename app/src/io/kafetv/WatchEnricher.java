@@ -276,9 +276,14 @@ final class WatchEnricher {
         if (kind.equals("tv")) parts.add(Ui.tr("Series"));
         JSONArray genres = o.optJSONArray("genres");
         if (genres != null && genres.length() > 0) parts.add(Recs.genre(genres.getJSONObject(0).optString("name")));
+        String date = o.optString(kind.equals("movie") ? "release_date" : "first_air_date", "");
+        if (date.length() >= 4) parts.add(date.substring(0, 4));
         String length = kind.equals("movie") ? Recs.runtime(o.optInt("runtime")) : Recs.seasons(o.optInt("number_of_seasons"));
         if (length != null) parts.add(length);
+        String rating = Recs.ratingText(o.optDouble("vote_average", 0));
+        if (rating != null) parts.add(rating);
         p.meta = String.join(" · ", parts);
+        p.overview = Recs.cleanOverview(o.optString("overview", ""));
         p.detailed = true;
         return p;
     }
@@ -302,6 +307,7 @@ final class WatchEnricher {
             p.backdrop = back.isEmpty() ? null : back;
             p.poster = o.optString("poster", "");
             p.meta = o.optString("meta", "");
+            p.overview = o.optString("overview", "");
             p.detailed = true;
             return p.title.isEmpty() ? null : p;
         } catch (Exception e) {
@@ -317,7 +323,8 @@ final class WatchEnricher {
                     .put("title", p.title)
                     .put("backdrop", p.backdrop == null ? "" : p.backdrop)
                     .put("poster", p.poster == null ? "" : p.poster)
-                    .put("meta", p.meta == null ? "" : p.meta);
+                    .put("meta", p.meta == null ? "" : p.meta)
+                    .put("overview", p.overview == null ? "" : p.overview);
             SharedPreferences.Editor e = cache.edit().putString("cw:" + lookupKey, o.toString());
             int cwCount = 0;
             Map<String, ?> all = cache.getAll();
