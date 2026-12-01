@@ -3110,6 +3110,12 @@ final class HomeView extends ViewGroup implements Choreographer.FrameCallback, H
                     if (next == topIndex) return true;
                     topIndex = next;
                     if (topIndex < nTabs) selectTab(topIndex);
+                    if (topIndex == TOP_SEARCH) {
+                        retarget(false);
+                        click.open();
+                        TmdbSearchDialog.show(activity, recs, dark() >= 0.5f);
+                        return true;
+                    }
                 } else if (dy > 0) {
                     if (cards.isEmpty()) {
                         zone = Z_SHELF;
