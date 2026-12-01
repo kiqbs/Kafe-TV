@@ -198,6 +198,7 @@ final class HomeView extends ViewGroup implements Choreographer.FrameCallback, H
     private float wiggle;
     private Spring[] tileSlide = new Spring[0];
     private final Spring moveLift = new Spring(0.3f, 0.72f, 0);
+    private final Spring drawerCue = new Spring(0.28f, 0.85f, 1);
     private List<HomeApps.Item> reorderOrigin;
     private final Runnable holdStart = () -> { if (this.okDown && this.holdArmed) hold(); };
 
@@ -411,16 +412,18 @@ final class HomeView extends ViewGroup implements Choreographer.FrameCallback, H
         boolean again = resumedAt != 0 && now - resumedAt < BURST_MS;
         resumedAt = now;
         lastNanos = 0;
-        data.addListener(this);
-        recs.addListener(this);
-        data.refreshIfStale();
-        recs.refreshIfStale();
-        if (Prefs.calendar()) drawer.calendar.refreshHolidays(getContext(), this::invalidateDrawer);
-        AirPlayServer.startIfEnabled(getContext());
-        Photos.importInbox(getContext(), ownReady);
+        if (!Config.LITE) {
+            data.addListener(this);
+            recs.addListener(this);
+            data.refreshIfStale();
+            recs.refreshIfStale();
+            if (Prefs.calendar()) drawer.calendar.refreshHolidays(getContext(), this::invalidateDrawer);
+            AirPlayServer.startIfEnabled(getContext());
+            Photos.importInbox(getContext(), ownReady);
+        }
         if (tvInputs != null) tvInputs.registerCallback(inputCallback, handler);
         handler.postDelayed(tick, 15_000);
-        playing.start();
+        if (!Config.LITE) playing.start();
         checkNotices();
         hiddenNow.retainAll(Prefs.watchHidden());
         if (!again) reload();
@@ -455,9 +458,11 @@ final class HomeView extends ViewGroup implements Choreographer.FrameCallback, H
         handler.removeCallbacks(bars);
         handler.removeCallbacks(cardBackdropSoon);
         cardBgPending = false;
-        playing.stop();
-        data.removeListener(this);
-        recs.removeListener(this);
+        if (!Config.LITE) {
+            playing.stop();
+            data.removeListener(this);
+            recs.removeListener(this);
+        }
         if (tvInputs != null) tvInputs.unregisterCallback(inputCallback);
     }
 
@@ -609,7 +614,7 @@ final class HomeView extends ViewGroup implements Choreographer.FrameCallback, H
         measure(sky, width, height);
         measure(heroLayer, width, Math.round(835 * kk));
         measure(status, Math.round(1160 * kk), Math.round(240 * kk));
-        measure(platter, width, Math.round(320 * kk));
+        measure(platter, width, height - Math.round(750 * kk));
         measure(tiles, width, Math.round(270 * kk));
         measure(drawerLayer, width, Math.round(600 * kk));
         measure(sheetLayer, width, height);
@@ -657,6 +662,7 @@ final class HomeView extends ViewGroup implements Choreographer.FrameCallback, H
         updateClock();
         Symbols.warm(getContext(), "bell", 26 * s);
         Symbols.warm(getContext(), "bedtime", 21 * s);
+        Symbols.warm(getContext(), "chevron_right", 20 * s);
         layoutShelf();
         drawer.layout();
         layoutLight();
@@ -727,6 +733,7 @@ final class HomeView extends ViewGroup implements Choreographer.FrameCallback, H
         boolean gridMoving = sheet.step(dt);
         boolean drawerMoving = drawer.drawer.step(dt);
         boolean sheetMoving = sheet.sheet.step(dt);
+        boolean cueMoving = drawerCue.step(dt);
         boolean toastFading = tickToast(up);
         boolean bgFading = tickBackgroundFade(up);
         boolean nightMoving = tickNight(up);
@@ -741,7 +748,7 @@ final class HomeView extends ViewGroup implements Choreographer.FrameCallback, H
         if (drawerItemsMoving || drawer.dirty || bgFading) drawerLayer.invalidate();
         if (gridMoving || sheet.dirty) sheetLayer.invalidate();
         if (drawerStep || bgFading) sky.invalidate();
-        if (bgFading || drawerStep) platter.invalidate();
+        if (bgFading || drawerStep || cueMoving || reorderAnim) platter.invalidate();
         drawerWasMoving = drawerMoving;
         tilesDirty = statusDirty = heroDirty = drawer.dirty = sheet.dirty = motionDirty = false;
         if (updateClock()) {
@@ -749,7 +756,7 @@ final class HomeView extends ViewGroup implements Choreographer.FrameCallback, H
             heroLayer.invalidate();
         }
 
-        boolean busy = tilesMoving || heroMoving || drawerItemsMoving || gridMoving || drawerMoving
+        boolean busy = tilesMoving || heroMoving || drawerItemsMoving || gridMoving || drawerMoving || cueMoving
                 || menuMoving || notifMoving || sheetMoving || toastFading || bgFading || nightMoving || !toasts.isEmpty();
         idle = !busy;
         if (busy) {
@@ -1120,6 +1127,31 @@ final class HomeView extends ViewGroup implements Choreographer.FrameCallback, H
         shadows.draw(c, tmp, radius, SHADOW_BLUR * s, shadow);
         scene.liquid(c, platterRect, radius, tone(0xFFFFFFFF, SMOKE), tone(0.42f, 0.12f), tone(0.03f, 0.08f),
                 tone(30, 34) * s, tone(22, 28) * s, tone(0.65f, 0.95f), 1);
+        drawDrawerCue(c);
+    }
+
+    private void drawDrawerCue(Canvas c) {
+        if (drawer.items.isEmpty()) return;
+        float cueFocus = 0.40f + 0.60f * Ui.clamp(drawerCue.value);
+        float drawerFade = 1 - Ui.smoothstep(0f, 0.25f, Ui.clamp(drawer.drawer.value));
+        float liftFade = 1 - Ui.clamp(moveLift.value);
+        float alpha = cueFocus * drawerFade * liftFade;
+        if (alpha <= 0.004f) return;
+        float pw = 68 * s, ph = 28 * s, r = ph * 0.42f;
+        float cy = (platterRect.bottom + h) / 2f;
+        cell.set(w / 2f - pw / 2f, cy - ph / 2f, w / 2f + pw / 2f, cy + ph / 2f);
+        snap(cell);
+        tmp.set(cell);
+        tmp.offset(0, 4 * s);
+        shadow.setColor(Ui.alpha(0xFF000000, tone(0.10f, 0.28f) * alpha));
+        shadows.draw(c, tmp, r, SHADOW_BLUR * s, shadow);
+        scene.liquid(c, cell, r, tone(0xFFFFFFFF, SMOKE), tone(0.48f, 0.36f), tone(0.02f, 0.03f),
+                10 * s, 6 * s, tone(0.6f, 0.5f), alpha);
+        int ink = Ui.alpha(tone(L_INK, WHITE), 0.85f * alpha);
+        c.save();
+        c.rotate(90, cell.centerX(), cell.centerY());
+        Symbols.draw(getContext(), c, "chevron_right", cell.centerX(), cell.centerY(), 20 * s, ink);
+        c.restore();
     }
 
     private String playingTab, playingClock;
@@ -1376,7 +1408,9 @@ final class HomeView extends ViewGroup implements Choreographer.FrameCallback, H
     // MARK: - Drawer & Sheet helpers
 
     private void setDrawerItems(List<HomeApps.Item> list) {
+        boolean wasEmpty = drawer.items.isEmpty();
         if (drawer.setItems(list)) retarget(true);
+        if (wasEmpty != drawer.items.isEmpty()) platter.invalidate();
     }
 
     private void openDrawer() {
@@ -1427,6 +1461,10 @@ final class HomeView extends ViewGroup implements Choreographer.FrameCallback, H
         heroChanged |= cardScroll.target != scrollTo;
         cardScroll.target = scrollTo;
         if (snap) cardScroll.snap(scrollTo);
+        float cueTarget = !openSheet && !drawer.open && zone == Z_SHELF ? 1 : 0;
+        boolean cueChanged = drawerCue.target != cueTarget;
+        drawerCue.target = cueTarget;
+        if (snap) drawerCue.snap(cueTarget);
         tilesDirty |= snap || tilesChanged;
         statusDirty |= snap || topChanged;
         heroDirty |= snap || heroChanged;
@@ -1438,6 +1476,7 @@ final class HomeView extends ViewGroup implements Choreographer.FrameCallback, H
                 else scheduleCardBackdrop();
             }
         }
+        if (snap || cueChanged) platter.invalidate();
         spoken.focusMoved();
     }
 

@@ -291,7 +291,8 @@ public class SettingsActivity extends Activity {
         private String rowValueText(int row) {
             switch (screen) {
                 case MAIN: {
-                    if (row == 0) {
+                    int id = mainRows()[row];
+                    if (id == M_HOME) {
                         String busyText = busyText();
                         String value = busy() ? (busyText.isEmpty() ? Ui.tr("Starting…") : busyText)
                                 : freeActive() ? "Kafe TV" : Ui.tr("Original");
@@ -299,7 +300,7 @@ public class SettingsActivity extends Activity {
                     }
                     String[] names = {Ui.tr("Home Settings"), Ui.tr("Picks"), Ui.tr("Screensaver"),
                             Ui.tr("System"), Ui.tr("TV Settings")};
-                    return row - 1 < names.length ? names[row - 1] : "";
+                    return id - 1 < names.length ? names[id - 1] : "";
                 }
                 case HOME_CHOICE: {
                     String name = row == 0 ? "Kafe TV, " + Ui.tr("no ads, with the new screensaver")
@@ -380,7 +381,7 @@ public class SettingsActivity extends Activity {
         }
 
         private void refreshAirPlayName() {
-            airplayName = AirPlayServer.deviceName(getContext());
+            if (!Config.LITE) airplayName = AirPlayServer.deviceName(getContext());
         }
 
         private void refreshKeyValues() {
@@ -567,7 +568,7 @@ public class SettingsActivity extends Activity {
 
         private int rowCount() {
             switch (screen) {
-                case MAIN: return 6;
+                case MAIN: return mainRows().length;
                 case HOME_CHOICE: return 2;
                 case HOME_SETTINGS: return homeSettingLabels().length;
                 case PICKS: return picksLabels().length;
@@ -603,7 +604,7 @@ public class SettingsActivity extends Activity {
             }
             c.drawText("Kafe TV", cx, 612 * k, title);
             c.drawText(Ui.tr("Your TV's home screen and screensaver"), cx, 660 * k, subtitle);
-            c.drawText(appVersion, cx, 704 * k, version);
+            c.drawText(Config.LITE ? appVersion + " · Lite" : appVersion, cx, 704 * k, version);
 
             if (screen == MAIN) drawMain(c, seconds);
             else if (screen == HOME_CHOICE) drawChoice(c);
@@ -625,11 +626,12 @@ public class SettingsActivity extends Activity {
             boolean working = busy();
             String busyText = busyText();
             String mode = freeActive() ? "Kafe TV" : Ui.tr("Original");
-            String[] labels = {Ui.tr("Home Screen"), Ui.tr("Home Settings"), Ui.tr("Picks"),
+            String[] allLabels = {Ui.tr("Home Screen"), Ui.tr("Home Settings"), Ui.tr("Picks"),
                     Ui.tr("Screensaver"), Ui.tr("System"), Ui.tr("TV Settings")};
-            String[] values = {working ? "" : mode, "", "", "", "", ""};
+            int[] rows = mainRows();
             float pitch = LIST_ROW_H + LIST_ROW_GAP;
-            for (int i = 0; i < labels.length; i++) {
+            for (int i = 0; i < rows.length; i++) {
+                int id = rows[i];
                 float y = (LIST_TOP + 20 + i * pitch) * k;
                 rowRect.set(LIST_X * k, y, LIST_R * k, y + LIST_ROW_H * k);
                 float f = drawRowBackground(c, i);
@@ -637,12 +639,12 @@ public class SettingsActivity extends Activity {
                 int ink = off ? rowInk(0x73, 0x73, f) : rowInk(0xF2, 0xFF, f);
                 rowLabel.setColor(ink);
                 float base = rowRect.centerY() + Ui.halfCap(rowLabel);
-                c.drawText(labels[i], rowRect.left + 30 * k, base, rowLabel);
+                c.drawText(allLabels[id], rowRect.left + 30 * k, base, rowLabel);
                 float right = rowRect.right - 30 * k;
                 if (off) {
                     rowValue.setColor(rowInk(0x59, 0x59, f));
                     c.drawText(Ui.tr("Unavailable"), right, base, rowValue);
-                } else if (i == 0 && working) {
+                } else if (id == M_HOME && working) {
                     String text = busyText.isEmpty() ? Ui.tr("Starting…") : busyText;
                     rowValue.setColor(rowInk(0xB3, 0xB3, f));
                     rowValueFit.setColor(rowValue.getColor());
@@ -654,14 +656,14 @@ public class SettingsActivity extends Activity {
                 } else {
                     float cw = Symbols.width(getContext(), "chevron_right", 22 * k);
                     Symbols.draw(getContext(), c, "chevron_right", right - cw / 2, rowRect.centerY(), 22 * k, rowInk(0x66, 0x99, f));
-                    if (!values[i].isEmpty()) {
+                    if (id == M_HOME) {
                         rowValue.setColor(rowInk(0x8C, 0x8C, f));
-                        c.drawText(values[i], right - cw - 16 * k, base, rowValue);
+                        c.drawText(mode, right - cw - 16 * k, base, rowValue);
                     }
                 }
             }
 
-            float y = (LIST_TOP + 20 + labels.length * pitch + 36) * k;
+            float y = (LIST_TOP + 20 + rows.length * pitch + 36) * k;
             String error = state.optString("error");
             if (working && busyText.equals(Ui.tr("Accept “Allow USB debugging?” on the TV (tick “Always allow”)."))) {
                 c.drawText(Ui.tr("On the TV: tick “Always allow” and press OK."),
@@ -853,7 +855,7 @@ public class SettingsActivity extends Activity {
                                 pickScroll = 0;
                                 screen = WEATHER;
                             } else if (screen == PICKER && pickFor == PICK_LANGUAGE) {
-                                focus = SYS_LANG;
+                                focus = systemFocus(SYS_LANG);
                                 pickScroll = 0;
                                 screen = SYSTEM;
                             } else if (screen == PICKER) {
@@ -861,7 +863,7 @@ public class SettingsActivity extends Activity {
                                 screen = REMOTE_KEYS;
                             } else if (screen == SHELF_EDIT) {
                                 shelfLoading = false;
-                                focus = editingTop ? HS_TOP_BTNS : HS_SHELF;
+                                focus = homeSettingFocus(editingTop ? HS_TOP_BTNS : HS_SHELF);
                                 pickScroll = 0;
                                 screen = HOME_SETTINGS;
                             } else if (screen == TMDB_KEY) {
@@ -879,20 +881,21 @@ public class SettingsActivity extends Activity {
                                 screen = PICKS;
                             } else if (screen == REMOTE_KEYS) {
                                 appsLoading = false;
-                                focus = SYS_REMOTE;
+                                focus = systemFocus(SYS_REMOTE);
                                 pickScroll = 0;
                                 screen = SYSTEM;
                             } else if (screen == POWER) {
-                                focus = SYS_POWER;
+                                focus = systemFocus(SYS_POWER);
                                 pickScroll = 0;
                                 screen = SYSTEM;
                             } else if (screen == WEATHER) {
-                                focus = HS_WEATHER;
+                                focus = homeSettingFocus(HS_WEATHER);
                                 pickScroll = 0;
                                 screen = HOME_SETTINGS;
                             } else {
-                                focus = screen == HOME_SETTINGS ? 1 : screen == PICKS ? 2 : screen == SAVER ? 3
-                                        : screen == SYSTEM ? 4 : 0;
+                                focus = mainFocus(screen == HOME_SETTINGS ? M_HOME_SETTINGS
+                                        : screen == PICKS ? M_PICKS : screen == SAVER ? M_SAVER
+                                        : screen == SYSTEM ? M_SYSTEM : M_HOME);
                                 pickScroll = 0;
                                 screen = MAIN;
                             }
@@ -911,27 +914,68 @@ public class SettingsActivity extends Activity {
         // MARK: - Category screens & Remote Buttons
 
         private static final String[] UNITS = {"auto", "C", "F"}, THEMES = {"auto", "light", "dark"};
+        private static final int M_HOME = 0, M_HOME_SETTINGS = 1, M_PICKS = 2, M_SAVER = 3, M_SYSTEM = 4, M_TV_SETTINGS = 5;
         private static final int HS_TOP = 0, HS_SHELF = 1, HS_TOP_BTNS = 2, HS_WEATHER = 3, HS_CALENDAR = 4, HS_PLAYING = 5;
         private static final int PK_FROM = 0, PK_WATCH = 1, PK_KEY = 2;
         private static final int SV_PREVIEW = 0, SV_WATCH = 1, SV_PHOTOS = 2, SV_REMOVE = 3;
         private static final int WX_WIDGET = 0, WX_CITY = 1, WX_TEMP = 2, WX_FORECAST = 3;
         private static final int SYS_LANG = 0, SYS_THEME = 1, SYS_SOUNDS = 2, SYS_REMOTE = 3, SYS_POWER = 4, SYS_AIRPLAY = 5;
 
+        private static int indexOf(int[] rows, int id) {
+            for (int i = 0; i < rows.length; i++) if (rows[i] == id) return i;
+            return 0;
+        }
+
+        private static int[] mainRows() {
+            return Config.LITE ? new int[] {M_HOME, M_HOME_SETTINGS, M_SYSTEM, M_TV_SETTINGS}
+                    : new int[] {M_HOME, M_HOME_SETTINGS, M_PICKS, M_SAVER, M_SYSTEM, M_TV_SETTINGS};
+        }
+
+        private static int mainFocus(int id) { return indexOf(mainRows(), id); }
+
+        private static int[] homeSettingRows() {
+            return Config.LITE ? new int[] {HS_SHELF, HS_TOP_BTNS}
+                    : new int[] {HS_TOP, HS_SHELF, HS_TOP_BTNS, HS_WEATHER, HS_CALENDAR, HS_PLAYING};
+        }
+
+        private static int homeSettingFocus(int id) { return indexOf(homeSettingRows(), id); }
+
+        private static int[] systemRows() {
+            return Config.LITE ? new int[] {SYS_LANG, SYS_THEME, SYS_SOUNDS, SYS_REMOTE}
+                    : new int[] {SYS_LANG, SYS_THEME, SYS_SOUNDS, SYS_REMOTE, SYS_POWER, SYS_AIRPLAY};
+        }
+
+        private static int systemFocus(int id) { return indexOf(systemRows(), id); }
+
         private String[] homeSettingLabels() {
-            return new String[] {Ui.tr("Top of the screen"), Ui.tr("Shelf"), Ui.tr("Top Buttons"),
-                    Ui.tr("Weather"), Ui.tr("Calendar"), Ui.tr("Now Playing widget")};
+            int[] rows = homeSettingRows();
+            String[] out = new String[rows.length];
+            for (int i = 0; i < rows.length; i++) {
+                switch (rows[i]) {
+                    case HS_TOP: out[i] = Ui.tr("Top of the screen"); break;
+                    case HS_SHELF: out[i] = Ui.tr("Shelf"); break;
+                    case HS_TOP_BTNS: out[i] = Ui.tr("Top Buttons"); break;
+                    case HS_WEATHER: out[i] = Ui.tr("Weather"); break;
+                    case HS_CALENDAR: out[i] = Ui.tr("Calendar"); break;
+                    case HS_PLAYING: out[i] = Ui.tr("Now Playing widget"); break;
+                }
+            }
+            return out;
         }
 
         private String[] homeSettingValues() {
             String top = Prefs.topContent();
-            return new String[] {
-                    top.equals(Prefs.TOP_NONE) ? Ui.tr("Clock") : Ui.tr("Content"),
-                    "›",
-                    "›",
-                    "›",
-                    onOff(Prefs.calendar()),
-                    onOff(Prefs.nowPlaying())
-            };
+            int[] rows = homeSettingRows();
+            String[] out = new String[rows.length];
+            for (int i = 0; i < rows.length; i++) {
+                switch (rows[i]) {
+                    case HS_TOP: out[i] = top.equals(Prefs.TOP_NONE) ? Ui.tr("Clock") : Ui.tr("Content"); break;
+                    case HS_SHELF: case HS_TOP_BTNS: case HS_WEATHER: out[i] = "›"; break;
+                    case HS_CALENDAR: out[i] = onOff(Prefs.calendar()); break;
+                    case HS_PLAYING: out[i] = onOff(Prefs.nowPlaying()); break;
+                }
+            }
+            return out;
         }
 
         private static String keyValue() {
@@ -988,22 +1032,38 @@ public class SettingsActivity extends Activity {
         }
 
         private String[] systemLabels() {
-            return new String[] {Ui.tr("Language"), Ui.tr("Theme"), Ui.tr("Navigation sounds"),
-                    Ui.tr("Remote Buttons"), Ui.tr("Sleep Timer"), "AirPlay"};
+            int[] rows = systemRows();
+            String[] out = new String[rows.length];
+            for (int i = 0; i < rows.length; i++) {
+                switch (rows[i]) {
+                    case SYS_LANG: out[i] = Ui.tr("Language"); break;
+                    case SYS_THEME: out[i] = Ui.tr("Theme"); break;
+                    case SYS_SOUNDS: out[i] = Ui.tr("Navigation sounds"); break;
+                    case SYS_REMOTE: out[i] = Ui.tr("Remote Buttons"); break;
+                    case SYS_POWER: out[i] = Ui.tr("Sleep Timer"); break;
+                    case SYS_AIRPLAY: out[i] = "AirPlay"; break;
+                }
+            }
+            return out;
         }
 
         private String[] systemValues() {
             String lang = Prefs.language();
             String theme = Prefs.theme();
-            if (airplayName.isEmpty()) refreshAirPlayName();
-            return new String[] {
-                    lang.equals("auto") ? Ui.tr("Automatic") : Ui.languageName(lang),
-                    theme.equals("light") ? Ui.tr("Light") : theme.equals("dark") ? Ui.tr("Dark") : Ui.tr("Automatic"),
-                    onOff(Prefs.sounds()),
-                    "›",
-                    sleepLeft == 0 ? Ui.tr("Off") : Ui.trf("{time} left", "time", SleepTimer.duration(sleepLeft)),
-                    Prefs.airplayEnabled() ? Ui.tr("On") + " \u00b7 " + airplayName : Ui.tr("Off")
-            };
+            if (!Config.LITE && airplayName.isEmpty()) refreshAirPlayName();
+            int[] rows = systemRows();
+            String[] out = new String[rows.length];
+            for (int i = 0; i < rows.length; i++) {
+                switch (rows[i]) {
+                    case SYS_LANG: out[i] = lang.equals("auto") ? Ui.tr("Automatic") : Ui.languageName(lang); break;
+                    case SYS_THEME: out[i] = theme.equals("light") ? Ui.tr("Light") : theme.equals("dark") ? Ui.tr("Dark") : Ui.tr("Automatic"); break;
+                    case SYS_SOUNDS: out[i] = onOff(Prefs.sounds()); break;
+                    case SYS_REMOTE: out[i] = "›"; break;
+                    case SYS_POWER: out[i] = sleepLeft == 0 ? Ui.tr("Off") : Ui.trf("{time} left", "time", SleepTimer.duration(sleepLeft)); break;
+                    case SYS_AIRPLAY: out[i] = Prefs.airplayEnabled() ? Ui.tr("On") + " \u00b7 " + airplayName : Ui.tr("Off"); break;
+                }
+            }
+            return out;
         }
 
         private static String[] languageChoices() {
@@ -1016,10 +1076,16 @@ public class SettingsActivity extends Activity {
 
         private String need(int i) {
             switch (screen) {
-                case HOME_SETTINGS:
-                    return i == HS_PLAYING ? Capabilities.NEED_LISTENER : null;
-                case SYSTEM:
-                    return i == SYS_REMOTE ? Capabilities.NEED_REMOTE_BUTTONS : i == SYS_POWER ? Capabilities.NEED_ADB : null;
+                case HOME_SETTINGS: {
+                    int[] rows = homeSettingRows();
+                    return i >= 0 && i < rows.length && rows[i] == HS_PLAYING ? Capabilities.NEED_LISTENER : null;
+                }
+                case SYSTEM: {
+                    int[] rows = systemRows();
+                    if (i < 0 || i >= rows.length) return null;
+                    int id = rows[i];
+                    return id == SYS_REMOTE ? Capabilities.NEED_REMOTE_BUTTONS : id == SYS_POWER ? Capabilities.NEED_ADB : null;
+                }
                 case POWER: {
                     int id = powerRows()[i];
                     return id == P_WHERE ? Capabilities.NEED_OVERLAY : null;
@@ -1240,10 +1306,10 @@ public class SettingsActivity extends Activity {
         }
 
         private void adjust(int dir) {
-            boolean turnOff = screen == HOME_SETTINGS && focus == HS_PLAYING && Prefs.nowPlaying();
+            boolean turnOff = screen == HOME_SETTINGS && homeSettingRows()[focus] == HS_PLAYING && Prefs.nowPlaying();
             if (unavailable(focus) != null && !turnOff) return;
             if (screen == HOME_SETTINGS) {
-                switch (focus) {
+                switch (homeSettingRows()[focus]) {
                     case HS_TOP: {
                         int at = java.util.Arrays.asList(Prefs.TOP_CONTENT).indexOf(Prefs.topContent());
                         String next = Prefs.TOP_CONTENT[(at + dir + Prefs.TOP_CONTENT.length) % Prefs.TOP_CONTENT.length];
@@ -1304,7 +1370,7 @@ public class SettingsActivity extends Activity {
                 return;
             }
             if (screen == SYSTEM) {
-                switch (focus) {
+                switch (systemRows()[focus]) {
                     case SYS_THEME: {
                         int at = java.util.Arrays.asList(THEMES).indexOf(Prefs.theme());
                         Prefs.setTheme(THEMES[(at + dir + THEMES.length) % THEMES.length]);
@@ -2264,10 +2330,11 @@ public class SettingsActivity extends Activity {
             } else if (screen == POWER) {
                 activatePower();
             } else if (screen == HOME_SETTINGS) {
-                if (focus == HS_SHELF || focus == HS_TOP_BTNS) {
+                int id = homeSettingRows()[focus];
+                if (id == HS_SHELF || id == HS_TOP_BTNS) {
                     commitWatch();
-                    openShelfEditor(focus == HS_TOP_BTNS);
-                } else if (focus == HS_WEATHER) {
+                    openShelfEditor(id == HS_TOP_BTNS);
+                } else if (id == HS_WEATHER) {
                     commitWatch();
                     screen = WEATHER;
                     focus = 0;
@@ -2317,14 +2384,15 @@ public class SettingsActivity extends Activity {
                 wake();
                 return;
             } else if (screen == SYSTEM) {
-                if (focus == SYS_LANG) {
+                int id = systemRows()[focus];
+                if (id == SYS_LANG) {
                     openPicker(PICK_LANGUAGE);
-                } else if (focus == SYS_REMOTE) {
+                } else if (id == SYS_REMOTE) {
                     HomeMode.ensureRemoteService(c, 0);
                     loadAppsAsync();
                     screen = REMOTE_KEYS;
                     focus = 0;
-                } else if (focus == SYS_POWER) {
+                } else if (id == SYS_POWER) {
                     pickScroll = 0;
                     screen = POWER;
                     focus = 0;
@@ -2333,33 +2401,36 @@ public class SettingsActivity extends Activity {
                     wake();
                     return;
                 }
-            } else if (focus == 0) {
-                if (busy()) return;
-                screen = HOME_CHOICE;
-                focus = freeActive() ? 0 : 1;
-            } else if (focus == 1) {
-                screen = HOME_SETTINGS;
-                focus = 0;
-                pickScroll = 0;
-            } else if (focus == 2) {
-                countServicesOff();
-                watchApps = null;
-                scanWatchApps();
-                screen = PICKS;
-                focus = 0;
-                pickScroll = 0;
-            } else if (focus == 3) {
-                refreshPhotoCount();
-                screen = SAVER;
-                focus = 0;
-                pickScroll = 0;
-            } else if (focus == 4) {
-                refreshAirPlayName();
-                screen = SYSTEM;
-                focus = 0;
-                pickScroll = 0;
             } else {
-                activity.startActivity(new Intent(Settings.ACTION_SETTINGS).addFlags(Intent.FLAG_ACTIVITY_NEW_TASK));
+                int id = mainRows()[focus];
+                if (id == M_HOME) {
+                    if (busy()) return;
+                    screen = HOME_CHOICE;
+                    focus = freeActive() ? 0 : 1;
+                } else if (id == M_HOME_SETTINGS) {
+                    screen = HOME_SETTINGS;
+                    focus = 0;
+                    pickScroll = 0;
+                } else if (id == M_PICKS) {
+                    countServicesOff();
+                    watchApps = null;
+                    scanWatchApps();
+                    screen = PICKS;
+                    focus = 0;
+                    pickScroll = 0;
+                } else if (id == M_SAVER) {
+                    refreshPhotoCount();
+                    screen = SAVER;
+                    focus = 0;
+                    pickScroll = 0;
+                } else if (id == M_SYSTEM) {
+                    refreshAirPlayName();
+                    screen = SYSTEM;
+                    focus = 0;
+                    pickScroll = 0;
+                } else {
+                    activity.startActivity(HomeApps.tvSettingsIntent(c).addFlags(Intent.FLAG_ACTIVITY_NEW_TASK));
+                }
             }
             syncPopTargets(true);
             wake();

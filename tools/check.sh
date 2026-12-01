@@ -17,6 +17,7 @@ esac
 
 if [ "$what" = all ] || [ "$what" = android ]; then
   ./build.sh
+  ./build.sh --lite --generic
 fi
 
 if [ "$what" = all ] || [ "$what" = i18n ]; then

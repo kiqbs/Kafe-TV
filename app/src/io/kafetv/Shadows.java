@@ -33,7 +33,7 @@ final class Shadows {
     }
 
     void draw(Canvas c, RectF shape, float r, float blur, Paint paint) {
-        if (!Ui.LEGACY) {
+        if (Config.LITE || !Ui.LEGACY) {
             c.drawRoundRect(shape, r, r, paint);
             return;
         }

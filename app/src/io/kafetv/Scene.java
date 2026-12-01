@@ -167,7 +167,7 @@ final class Scene {
                 float specular, float alpha) {
         if (alpha <= 0.004f) return;
         if (liquid == null) {
-            if (imageGlass && softShaderA != null) {
+            if (!Config.LITE && imageGlass && softShaderA != null) {
                 bitmapGlass(c, r, radius, softShaderA, Backdrop.GW / (float) SOFT, Backdrop.GH / (float) SOFT, softShaderB,
                         glassMix, tint, Math.max(0.5f, tintAlpha), lift, 1, specular, alpha);
             } else {
@@ -244,16 +244,18 @@ final class Scene {
     void glass(Canvas c, RectF r, float radius, int tint, float tintAlpha, int glow, float glowAlpha, float lift, float body, float alpha) {
         if (alpha <= 0.004f) return;
         if (glass == null) {
-            if (imageFrost && softShaderFrost != null) {
+            if (!Config.LITE && imageFrost && softShaderFrost != null) {
                 bitmapGlass(c, r, radius, softShaderFrost, Backdrop.FW / (float) SOFT_FROST, Backdrop.FH / (float) SOFT_FROST, null, 0,
                         tint, Math.max(0.35f, tintAlpha), lift, body, 1, alpha);
                 return;
             }
             if (body > 0) {
-                flatFill.setColor(Ui.alpha(tint | 0xFF000000, Math.max(0.35f, tintAlpha)));
+                flatFill.setColor(Ui.alpha(tint | 0xFF000000, Math.max(0.35f, tintAlpha) * alpha));
                 c.drawRoundRect(r, radius, radius, flatFill);
             }
+            flatRim.setAlpha(Math.round(0x33 * alpha));
             c.drawRoundRect(r, radius, radius, flatRim);
+            flatRim.setAlpha(0x33);
             return;
         }
         float hw = r.width() / 2, hh = r.height() / 2, inner = Math.min(hw, hh);

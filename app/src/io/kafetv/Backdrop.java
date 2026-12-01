@@ -133,8 +133,9 @@ final class Backdrop {
         return new Backdrop(frost, wide, lightBg, nightBg, lightGlass, night, nightGlass);
     }
 
-    /** Target width for a full-bleed clock wallpaper: 4K only on >= 3 GB RAM native 4K UIs, otherwise UI size. */
+    /** Target width for a full-bleed clock wallpaper: 720p on Lite, UI size on legacy/low-RAM, 4K only on >= 3 GB native 4K. */
     static int clockTargetWidth() {
+        if (Config.LITE) return Math.min(W, 1280);
         if (Ui.LEGACY || Ui.SMALL_MEMORY) return W;
         android.util.DisplayMetrics m = android.content.res.Resources.getSystem().getDisplayMetrics();
         int longest = Math.max(m.widthPixels, m.heightPixels);
@@ -259,6 +260,7 @@ final class Backdrop {
     }
 
     static Bitmap gpu(Bitmap b) {
+        if (android.os.Build.VERSION.SDK_INT < 26) return b;
         Bitmap g = b.copy(Bitmap.Config.HARDWARE, false);
         if (g == null) return b;
         b.recycle();
