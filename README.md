@@ -17,6 +17,8 @@ No ads. No telemetry. One click to return to the stock launcher.
 <br>
 
 <img src=".github/preview.png" width="880" alt="Kafe TV home screen">
+<br><br>
+<img src=".github/preview-drawer.png" width="880" alt="Kafe TV bottom drawer — shortcuts, weather, and calendar">
 
 </div>
 
