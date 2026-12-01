@@ -18,7 +18,7 @@ import java.io.InputStream;
  *  - Card-only mode (`makeCard`): builds only `wide` + `wideShader` (GPU texture) for cards 1..N that never serve as
  *    the screen background, saving ~1.4 MB of heap pixel arrays and two CPU box-blurs per card;
  *  - Full pick mode (`make`): also builds the heavily blurred (`frost`/`nightFrost`, 192×108) and lightly blurred
- *    (`lightGlass`/`nightGlass`, 480×270) maps plus `lightImage`/`nightImage` for the featured card (card 0);
+ *    (`lightGlass`/`nightGlass` and `lightImage`/`nightImage`, 480×270) maps for the featured card (card 0);
  *  - Clock wallpaper mode (`clock`/`clockAsset`): full-bleed scrimmed wallpaper in GPU memory plus `clockFrost` for
  *    `Shaders.GLASS_TEXT` and shelf/drawer glass maps.
  */
@@ -52,15 +52,15 @@ final class Backdrop {
     final Bitmap clockFrost;            // 1/6 blurred copy of the wallpaper, for Shaders.GLASS_TEXT
     final BitmapShader clockFrostShader;
 
-    private Backdrop(int[] frost, Bitmap wide, int[] lightBg, int[] lightGlass, int[] night, int[] nightGlass) {
+    private Backdrop(int[] frost, Bitmap wide, int[] lightBg, int[] nightBg, int[] lightGlass, int[] night, int[] nightGlass) {
         this.frost = frost;
         this.wide = wide;
         wideShader = wide == null ? null : new BitmapShader(wide, Shader.TileMode.CLAMP, Shader.TileMode.CLAMP);
         this.lightGlass = lightGlass;
         this.nightFrost = night;
         this.nightGlass = nightGlass;
-        lightImage = lightBg == null ? null : Bitmap.createBitmap(lightBg, FW, FH, Bitmap.Config.ARGB_8888);
-        nightImage = night == null ? null : Bitmap.createBitmap(night, FW, FH, Bitmap.Config.ARGB_8888);
+        lightImage = lightBg == null ? null : Bitmap.createBitmap(lightBg, GW, GH, Bitmap.Config.ARGB_8888);
+        nightImage = nightBg == null ? null : Bitmap.createBitmap(nightBg, GW, GH, Bitmap.Config.ARGB_8888);
         photo = false;
         clockFrost = null;
         clockFrostShader = null;
@@ -82,15 +82,34 @@ final class Backdrop {
         Frost.filter(this.clockFrostShader, BitmapShader.FILTER_MODE_LINEAR);
     }
 
+    private Backdrop(Bitmap wide, BitmapShader wideShader) {
+        this.frost = null;
+        this.wide = wide;
+        this.wideShader = wideShader;
+        this.lightGlass = null;
+        this.nightFrost = null;
+        this.nightGlass = null;
+        this.lightImage = null;
+        this.nightImage = null;
+        this.photo = false;
+        this.clockFrost = null;
+        this.clockFrostShader = null;
+    }
+
     boolean hasBackground() {
         return frost != null;
+    }
+
+    /** Drops the screen-background and glass maps while keeping the card texture (`wide` / `wideShader`). */
+    Backdrop withoutBackground() {
+        return frost == null ? this : new Backdrop(wide, wideShader);
     }
 
     /** Lightweight card-only Backdrop (no background blur arrays) for non-featured cards. */
     static Backdrop makeCard(Bitmap src) {
         Bitmap wide = card(src, WIDE_W, WIDE_H);
         if (wide != src && !src.isRecycled()) src.recycle();
-        return new Backdrop((int[]) null, wide, null, null, null, null);
+        return new Backdrop((int[]) null, wide, null, null, null, null, null);
     }
 
     /** Full pick Backdrop with both the card texture and the day/night background & glass maps. */
@@ -103,14 +122,15 @@ final class Backdrop {
         Bitmap wide = card(out, WIDE_W, WIDE_H);
         Bitmap scaled = stepDown(out, GW, GH);
         int[] frost = reduce(scaled, FW, FH, 3, 3);
-        int[] lightBg = whiten(frost.clone(), 0.82f);
-        int[] glass = reduce(scaled, GW, GH, 2, 2);
-        int[] lightGlass = whiten(glass.clone(), 0.74f);
         int[] night = darken(frost.clone(), 0.76f);
+        int[] glass = reduce(scaled, GW, GH, 2, 2);
+        int[] lightBg = whiten(glass.clone(), 0.70f);
+        int[] nightBg = darken(glass.clone(), 0.64f);
+        int[] lightGlass = whiten(glass.clone(), 0.74f);
         int[] nightGlass = darken(glass, 0.56f);
         if (scaled != out) scaled.recycle();
         out.recycle();
-        return new Backdrop(frost, wide, lightBg, lightGlass, night, nightGlass);
+        return new Backdrop(frost, wide, lightBg, nightBg, lightGlass, night, nightGlass);
     }
 
     /** Target width for a full-bleed clock wallpaper: 720p on Lite, UI size on legacy/low-RAM, 4K only on >= 3 GB native 4K. */
