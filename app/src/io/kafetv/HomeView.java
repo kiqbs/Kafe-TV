@@ -220,6 +220,8 @@ final class HomeView extends ViewGroup implements Choreographer.FrameCallback, H
     private final Matrix imageMatrix = new Matrix();
     private final Paint imageFill = new Paint(Paint.ANTI_ALIAS_FLAG | Paint.FILTER_BITMAP_FLAG);
     private final Paint border = new Paint(Paint.ANTI_ALIAS_FLAG);
+    private final Paint focusRing = new Paint(Paint.ANTI_ALIAS_FLAG);
+    private Paint shelfTip;
     private final Paint rim = new Paint(Paint.ANTI_ALIAS_FLAG);
     private final Paint sheen = new Paint(Paint.ANTI_ALIAS_FLAG);
     private final Paint veil = new Paint(Paint.ANTI_ALIAS_FLAG);
@@ -649,6 +651,10 @@ final class HomeView extends ViewGroup implements Choreographer.FrameCallback, H
         lQuote = Ui.numbers(Ui.regular, 21 * s, L_FAINT);
         lTip = Ui.text(Ui.semibold, 25 * s, L_INK);
         lTip.setTextAlign(Paint.Align.CENTER);
+        shelfTip = Ui.text(Ui.medium, 22 * s, WHITE);
+        shelfTip.setTextAlign(Paint.Align.CENTER);
+        focusRing.setStyle(Paint.Style.STROKE);
+        focusRing.setStrokeWidth(3.5f * s);
         lDate = Ui.numbers(Ui.displaySemibold, 34 * s, 0xEBFFFFFF);
         lClock = Ui.numbers(Ui.displaySemibold, 200 * s, 0xFFFFFFFF);
         lWeatherTemp = Ui.numbers(Ui.displaySemibold, 34 * s, 0xFFFFFFFF);
@@ -955,6 +961,7 @@ final class HomeView extends ViewGroup implements Choreographer.FrameCallback, H
         lCardOverview.setColor(tone(L_DIM, 0xFFB0B0B6));
         lQuote.setColor(tone(L_FAINT, 0xB8FFFFFF));
         lTip.setColor(tone(L_INK, WHITE));
+        shelfTip.setColor(tone(L_INK, WHITE));
         lDate.setColor(0xEBFFFFFF);
         lClock.setColor(0xFFFFFFFF);
         lWeatherTemp.setColor(0xFFFFFFFF);
@@ -1229,6 +1236,16 @@ final class HomeView extends ViewGroup implements Choreographer.FrameCallback, H
             }
         }
         if (scrolls) c.restore();
+        if (top >= 0 && top < shelf.size() && top < tileSlide.length && zone == Z_SHELF && !sheet.open) {
+            String name = shelf.get(top).label;
+            float a = Ui.clamp(tileFocus[top].value);
+            if (name != null && !name.isEmpty() && a > 0.02f) {
+                float half = shelfTip.measureText(name) / 2;
+                float x = Math.max(half + MARGIN * k, Math.min(w - half - MARGIN * k, tileRects[top].centerX() + tileSlide[top].value));
+                shelfTip.setAlpha(Math.round(235 * a));
+                c.drawText(name, x, platterRect.bottom + 30 * s, shelfTip);
+            }
+        }
         float cy = platterRect.centerY(), size = 28 * s, inset = 14 * s;
         int ink = tone(0x99000000, 0xCCFFFFFF);
         if (last < shelf.size()) Symbols.draw(getContext(), c, "chevron_right", platterRect.right - inset, cy, size, ink);
@@ -1284,6 +1301,12 @@ final class HomeView extends ViewGroup implements Choreographer.FrameCallback, H
             tileFill.setShader(null);
             c.restore();
             drawLogo(c, it, cell, sc, alpha);
+        }
+        if (fc > 0.01f) {
+            focusRing.setColor(Ui.alpha(0xFFFFFFFF, 0.95f * fc));
+            float g = 2 * s;
+            tmp.set(cell.left - g, cell.top - g, cell.right + g, cell.bottom + g);
+            c.drawRoundRect(tmp, r + g, r + g, focusRing);
         }
     }
 
