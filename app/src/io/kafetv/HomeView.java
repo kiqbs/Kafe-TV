@@ -168,22 +168,6 @@ final class HomeView extends ViewGroup implements Choreographer.FrameCallback, H
     private RectF[] tileRects = new RectF[0];
     private final Map<String, Bitmap> crispRest = new HashMap<>(), crispFocused = new HashMap<>();
     private int crispTileW;
-    private static final Map<String, int[]> TILE_STYLE = new HashMap<>();
-    static {
-        TILE_STYLE.put("netflix", new int[] {0xFF0A0A0A, 0xFF000000, 0});
-        TILE_STYLE.put("youtube", new int[] {0xFF1C1C1E, 0xFF09090A, 0});
-        TILE_STYLE.put("globoplay", new int[] {0xFFFF8A1F, 0xFFFF2D5A, 1});
-        TILE_STYLE.put("prime", new int[] {0xFF2AA8FF, 0xFF0A68D4, 1});
-        TILE_STYLE.put("disney", new int[] {0xFF173584, 0xFF08143F, 0});
-        TILE_STYLE.put("max", new int[] {0xFF5C30E8, 0xFF221684, 0});
-        TILE_STYLE.put("appletv", new int[] {0xFF1C1C1E, 0xFF000000, 0});
-        TILE_STYLE.put("smarttube", new int[] {0xFF1C1C1E, 0xFF09090A, 0});
-        TILE_STYLE.put("crunchyroll", new int[] {0xFF1C1C1E, 0xFF09090A, 0});
-        TILE_STYLE.put("nuvio", new int[] {0xFF26262B, 0xFF121215, 0});
-        TILE_STYLE.put("localsend", new int[] {0xFF0F766E, 0xFF064E3B, 0});
-    }
-    private final android.graphics.PorterDuffColorFilter whiteLogo =
-            new android.graphics.PorterDuffColorFilter(0xFFFFFFFF, android.graphics.PorterDuff.Mode.SRC_IN);
     private final RectF platterRect = new RectF();
     private int shelfIndex;
     private int shelfFirst;
@@ -250,8 +234,8 @@ final class HomeView extends ViewGroup implements Choreographer.FrameCallback, H
     private final Paint tileFill = new Paint(Paint.ANTI_ALIAS_FLAG);
     private final RectF tmp = new RectF(), cell = new RectF(), screen = new RectF();
     private final TextPaint fitPaint = new TextPaint();
-    private LinearGradient[] tileShaders = new LinearGradient[0];
-    private LinearGradient tileGlow;
+    private static final int DARK_TILE_TOP = 0xFF1C1C1E, DARK_TILE_BOTTOM = 0xFF09090A;
+    private LinearGradient tileGlow, darkTileShader;
     private float tileShaderH;
     private LinearGradient[] lightSheens = new LinearGradient[0], lightRims = new LinearGradient[0];
     private android.graphics.ColorFilter veilFilter;
@@ -488,7 +472,10 @@ final class HomeView extends ViewGroup implements Choreographer.FrameCallback, H
         watchArt.trim();
         drawer.trim();
         Set<String> keep = new HashSet<>();
-        for (HomeApps.Item it : shelf) if (it.key != null) keep.add(it.key);
+        for (HomeApps.Item it : shelf) {
+            if (it.key != null) keep.add(it.key);
+            if (it.pkg != null) keep.add(it.pkg);
+        }
         if (!running && level >= ComponentCallbacks2.TRIM_MEMORY_UI_HIDDEN) {
             if (!sheet.open) {
                 sheet.clearForTrim();
@@ -1056,7 +1043,6 @@ final class HomeView extends ViewGroup implements Choreographer.FrameCallback, H
     private void setShelf(List<HomeApps.Item> list) {
         wake();
         cancelReorder(true);
-        tileShaders = new LinearGradient[0];
         boolean same = list.size() == shelf.size();
         for (int i = 0; same && i < list.size(); i++) same = list.get(i).key.equals(shelf.get(i).key);
         shelf = list;
@@ -1292,39 +1278,33 @@ final class HomeView extends ViewGroup implements Choreographer.FrameCallback, H
         shadowDeep.setColor(Ui.alpha(0xFF000000, tone(0.14f, 0.3f) + tone(0.18f, 0.3f) * fc + 0.14f * Ui.clamp(l)));
         shadows.draw(c, tmp, r0, DEEP_BLUR * s, shadowDeep);
         c.restore();
-        int[] style = TILE_STYLE.get(it.key);
-        if (it.logo != null && style != null) {
-            if (tileShaders.length != shelf.size() || tileShaderH != bh) {
-                tileShaders = new LinearGradient[shelf.size()];
-                tileShaderH = bh;
-                tileGlow = new LinearGradient(0, -bh / 2, 0, 0, 0x14FFFFFF, 0x00FFFFFF, Shader.TileMode.CLAMP);
-            }
-            if (tileShaders[i] == null) {
-                tileShaders[i] = new LinearGradient(0, -bh / 2, 0, bh / 2, style[0], style[1], Shader.TileMode.CLAMP);
-            }
+        float darkTile = night;
+        if (it.logo != null && (darkTileShader == null || tileShaderH != bh)) {
+            tileShaderH = bh;
+            tileGlow = new LinearGradient(0, -bh / 2, 0, 0, 0x14FFFFFF, 0x00FFFFFF, Shader.TileMode.CLAMP);
+            darkTileShader = new LinearGradient(0, -bh / 2, 0, bh / 2, DARK_TILE_TOP, DARK_TILE_BOTTOM, Shader.TileMode.CLAMP);
+        }
+        if (it.tile != null && (it.logo == null || darkTile < 0.999f)) {
+            roundImage(c, it.tile, it.tileShader, cell, r);
+        }
+        if (it.logo != null && (it.tile == null || darkTile > 0.001f)) {
+            float alpha = it.tile == null ? 1f : darkTile;
             c.save();
             c.translate(cx, cy);
             c.scale(sc, sc);
             tmp.set(-bw / 2, -bh / 2, bw / 2, bh / 2);
-            tileFill.setShader(tileShaders[i]);
-            tileFill.setAlpha(255);
+            tileFill.setShader(darkTileShader);
+            tileFill.setAlpha(alpha >= 0.999f ? 255 : Math.round(255 * alpha));
             c.drawRoundRect(tmp, r0, r0, tileFill);
             if (fc > 0.01f) {
                 tileFill.setShader(tileGlow);
-                tileFill.setAlpha(Math.round(255 * fc));
+                tileFill.setAlpha(Math.round(255 * fc * alpha));
                 c.drawRoundRect(tmp, r0, r0, tileFill);
-                tileFill.setAlpha(255);
             }
+            tileFill.setAlpha(255);
             tileFill.setShader(null);
             c.restore();
-            drawLogo(c, it, cell, sc, style[2]);
-        } else if (it.logo != null) {
-            tileFill.setShader(null);
-            tileFill.setColor(0xFF161618);
-            c.drawRoundRect(cell, r, r, tileFill);
-            drawLogo(c, it, cell, sc, 0);
-        } else if (it.tile != null) {
-            roundImage(c, it.tile, it.tileShader, cell, r);
+            drawLogo(c, it, cell, sc, alpha);
         }
     }
 
@@ -1358,7 +1338,7 @@ final class HomeView extends ViewGroup implements Choreographer.FrameCallback, H
         c.restore();
     }
 
-    private void drawLogo(Canvas c, HomeApps.Item it, RectF box, float s, int mode) {
+    private void drawLogo(Canvas c, HomeApps.Item it, RectF box, float s, float alpha) {
         boolean rest = s < 1 + FOCUS_GROW / 2;
         Bitmap logo = crispLogo(it, rest);
         if (logo == null) return;
@@ -1370,9 +1350,9 @@ final class HomeView extends ViewGroup implements Choreographer.FrameCallback, H
             top = Math.round(top);
         }
         tmp.set(left, top, left + dw, top + dh);
-        bitmapPaint.setColorFilter(mode == 1 ? whiteLogo : null);
+        bitmapPaint.setAlpha(alpha >= 0.999f ? 255 : Math.round(255 * alpha));
         c.drawBitmap(logo, null, tmp, bitmapPaint);
-        bitmapPaint.setColorFilter(null);
+        bitmapPaint.setAlpha(255);
     }
 
     private Bitmap crispLogo(HomeApps.Item it, boolean rest) {
@@ -1393,12 +1373,8 @@ final class HomeView extends ViewGroup implements Choreographer.FrameCallback, H
             else it.logoFocused = cached;
             return cached;
         }
-        float bw = tileRects[0].width() * (1 + FOCUS_GROW), bh = tileRects[0].height() * (1 + FOCUS_GROW);
-        float lw = src.getWidth(), lh = src.getHeight();
-        float scale = (float) Math.sqrt(bw * bh * 0.085f / (lw * lh * Math.max(0.08f, it.logoInk))) * it.logoScale;
-        scale = Math.min(scale, Math.min(bw * 0.76f / lw, bh * 0.58f / lh));
-        if (rest) scale /= 1 + FOCUS_GROW;
-        Bitmap out = Ui.downscale(src, Math.round(lw * scale), Math.round(lh * scale));
+        float mult = rest ? 1f : 1 + FOCUS_GROW;
+        Bitmap out = Ui.downscale(src, Math.round(tileRects[0].width() * mult), Math.round(tileRects[0].height() * mult));
         map.put(it.key, out);
         if (rest) it.logoRest = out;
         else it.logoFocused = out;
@@ -2061,11 +2037,6 @@ final class HomeView extends ViewGroup implements Choreographer.FrameCallback, H
         float d = tileRects[i].left - tileRects[j].left;
         tileSlide[j].value += d;
         tileSlide[i].value -= d;
-        if (tileShaders.length == shelf.size()) {
-            LinearGradient g = tileShaders[i];
-            tileShaders[i] = tileShaders[j];
-            tileShaders[j] = g;
-        }
         shelfIndex = liftIndex = j;
         reorderAnim = true;
         wake();
@@ -2114,18 +2085,15 @@ final class HomeView extends ViewGroup implements Choreographer.FrameCallback, H
             if (reorderOrigin != null && reorderOrigin.size() == n) {
                 HomeApps.Item lifted = shelf.get(shelfIndex);
                 Spring[] focus = new Spring[n], slide = new Spring[n];
-                LinearGradient[] shaders = tileShaders.length == n ? new LinearGradient[n] : tileShaders;
                 for (int a = 0; a < n; a++) {
                     int b = shelf.indexOf(reorderOrigin.get(a));
                     focus[a] = tileFocus[b];
                     slide[a] = tileSlide[b];
                     slide[a].value += tileRects[b].left - tileRects[a].left;
-                    if (shaders != tileShaders) shaders[a] = tileShaders[b];
                 }
                 shelf = reorderOrigin;
                 tileFocus = focus;
                 tileSlide = slide;
-                tileShaders = shaders;
                 shelfIndex = liftIndex = shelf.indexOf(lifted);
             }
             reorderOrigin = null;
