@@ -14,12 +14,13 @@ import java.util.List;
 import java.util.concurrent.ExecutorService;
 
 /**
- * Held-OK context menu for Continue Watching cards and All Apps items. Drawn on its own layer only while visible.
+ * Held-OK context menu for Continue Watching cards, shelf apps, and All Apps items. Drawn on its own layer only while visible.
  */
 final class ContextMenuPanel {
     private static final float W = 720, PAD = 44, INSET = 16, ROW = 76, STEP = 80, R = 36;
     static final int ACTION_CANCEL = 0, ACTION_WATCH_HIDE = 1, ACTION_WATCH_OPEN = 2,
-            ACTION_APP_OPEN = 3, ACTION_APP_SHELF = 4, ACTION_APP_INFO = 5, ACTION_APP_UNINSTALL = 6;
+            ACTION_APP_OPEN = 3, ACTION_APP_SHELF = 4, ACTION_APP_INFO = 5, ACTION_APP_UNINSTALL = 6,
+            ACTION_SHELF_MOVE = 7;
     private static final int MAX_OPTIONS = 5;
 
     private final HomeView host;
@@ -132,6 +133,32 @@ final class ContextMenuPanel {
                 });
             } catch (Throwable t) {
                 AppLog.w("app menu: " + t.getMessage());
+            }
+        });
+    }
+
+    void showShelfApp(final HomeApps.Item app, final boolean canMove, ExecutorService loader, final Handler handler) {
+        if (open || app == null || app.pkg == null || titlePaint == null) return;
+        final Context c = host.getContext().getApplicationContext();
+        loader.execute(() -> {
+            try {
+                final boolean hasInfo = HomeApps.appInfoIntent(app.pkg).resolveActivity(c.getPackageManager()) != null;
+                handler.post(() -> {
+                    if (!host.canShowShelfMenu(app) || open || titlePaint == null) return;
+                    watchItem = null;
+                    appItem = app;
+                    float width = (W - 2 * PAD) * k;
+                    title = TextUtils.ellipsize(app.label, titlePaint, width, TextUtils.TruncateAt.END).toString();
+                    sub = "";
+                    count = 0;
+                    if (canMove) addOption(Ui.tr("Move"), ACTION_SHELF_MOVE, false);
+                    if (hasInfo) addOption(Ui.tr("App info"), ACTION_APP_INFO, false);
+                    addOption(Ui.tr("Remove from shelf"), ACTION_APP_SHELF, true);
+                    addOption(Ui.tr("Cancel"), ACTION_CANCEL, false);
+                    openPanel();
+                });
+            } catch (Throwable t) {
+                AppLog.w("shelf menu: " + t.getMessage());
             }
         });
     }
