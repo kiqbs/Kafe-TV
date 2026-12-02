@@ -77,6 +77,18 @@ final class QrPairingScreen {
         this.qr = null;
     }
 
+    Bitmap qrBitmap() {
+        return qr;
+    }
+
+    void drawQrAt(Canvas c, float cx, float top, float maxSide, Paint qrPaint, RectF tmp) {
+        if (qr == null) return;
+        int n = qr.getWidth();
+        float side = Math.max(1, (int) (maxSide / n)) * n;
+        tmp.set(cx - side / 2, top, cx + side / 2, top + side);
+        c.drawBitmap(qr, null, tmp, qrPaint);
+    }
+
     void setStatus(String text, boolean error, TextPaint notice, TextPaint warn, float k) {
         this.statusSrc = text == null ? "" : text;
         this.statusError = error;

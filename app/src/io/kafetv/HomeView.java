@@ -220,6 +220,7 @@ final class HomeView extends ViewGroup implements Choreographer.FrameCallback, H
     private final Matrix imageMatrix = new Matrix();
     private final Paint imageFill = new Paint(Paint.ANTI_ALIAS_FLAG | Paint.FILTER_BITMAP_FLAG);
     private final Paint border = new Paint(Paint.ANTI_ALIAS_FLAG);
+    private final Paint focusRing = new Paint(Paint.ANTI_ALIAS_FLAG);
     private final Paint rim = new Paint(Paint.ANTI_ALIAS_FLAG);
     private final Paint sheen = new Paint(Paint.ANTI_ALIAS_FLAG);
     private final Paint veil = new Paint(Paint.ANTI_ALIAS_FLAG);
@@ -649,6 +650,8 @@ final class HomeView extends ViewGroup implements Choreographer.FrameCallback, H
         lQuote = Ui.numbers(Ui.regular, 21 * s, L_FAINT);
         lTip = Ui.text(Ui.semibold, 25 * s, L_INK);
         lTip.setTextAlign(Paint.Align.CENTER);
+        focusRing.setStyle(Paint.Style.STROKE);
+        focusRing.setStrokeWidth(3.5f * s);
         lDate = Ui.numbers(Ui.displaySemibold, 34 * s, 0xEBFFFFFF);
         lClock = Ui.numbers(Ui.displaySemibold, 200 * s, 0xFFFFFFFF);
         lWeatherTemp = Ui.numbers(Ui.displaySemibold, 34 * s, 0xFFFFFFFF);
@@ -1285,6 +1288,12 @@ final class HomeView extends ViewGroup implements Choreographer.FrameCallback, H
             c.restore();
             drawLogo(c, it, cell, sc, alpha);
         }
+        if (fc > 0.01f) {
+            focusRing.setColor(Ui.alpha(0xFFFFFFFF, 0.95f * fc));
+            float g = 2 * s;
+            tmp.set(cell.left - g, cell.top - g, cell.right + g, cell.bottom + g);
+            c.drawRoundRect(tmp, r + g, r + g, focusRing);
+        }
     }
 
     void roundImage(Canvas c, Bitmap image, BitmapShader shader, RectF cell, float r) {
@@ -1902,6 +1911,9 @@ final class HomeView extends ViewGroup implements Choreographer.FrameCallback, H
             case ContextMenuPanel.ACTION_APP_SHELF:
                 if (app != null) toggleShelf(app);
                 break;
+            case ContextMenuPanel.ACTION_APP_CATEGORY:
+                if (app != null && app.pkg != null) cycleAppCategory(app);
+                break;
             case ContextMenuPanel.ACTION_APP_INFO:
                 if (app != null && app.pkg != null) {
                     click.open();
@@ -1926,6 +1938,34 @@ final class HomeView extends ViewGroup implements Choreographer.FrameCallback, H
                 click.move();
                 break;
         }
+    }
+
+    private void cycleAppCategory(final HomeApps.Item it) {
+        if (it == null || it.pkg == null) return;
+        final Context c = getContext().getApplicationContext();
+        String next = HomeApps.nextCategory(HomeApps.categoryFor(c, it.pkg));
+        Prefs.setAppCategory(it.pkg, next);
+        click.open();
+        showToast(HomeApps.categoryLabel(next));
+        LOADER.execute(() -> {
+            try {
+                final List<HomeApps.Item> o = HomeApps.others(c);
+                handler.post(() -> {
+                    int keep = 0;
+                    for (int i = 0; i < o.size(); i++) {
+                        if (it.pkg.equals(o.get(i).pkg)) { keep = i; break; }
+                    }
+                    sheet.setItems(o);
+                    if (sheet.open) {
+                        sheet.index = keep;
+                        sheet.retarget(false);
+                    }
+                    wake();
+                });
+            } catch (Throwable t) {
+                AppLog.w("category reload: " + t.getMessage());
+            }
+        });
     }
 
     private void toggleShelf(final HomeApps.Item it) {

@@ -65,18 +65,18 @@ final class HomeDrawer {
     void makePaints(float k, float s) {
         this.k = k;
         this.s = s;
-        rowTitle = Ui.text(Ui.semibold, 25 * s, 0xB3FFFFFF);
-        drawerLabel = Ui.text(Ui.medium, 23 * s, 0xEBFFFFFF);
+        rowTitle = Ui.text(Ui.semibold, 29 * s, 0xB3FFFFFF);
+        drawerLabel = Ui.text(Ui.medium, 27 * s, 0xEBFFFFFF);
         drawerLabel.setTextAlign(Paint.Align.CENTER);
-        cardTitle = Ui.text(Ui.semibold, 25 * s, 0xB3FFFFFF);
-        cardText = Ui.text(Ui.medium, 29 * s, 0xF2FFFFFF);
-        cardDim = Ui.numbers(Ui.medium, 23 * s, 0xADFFFFFF);
+        cardTitle = Ui.text(Ui.semibold, 29 * s, 0xB3FFFFFF);
+        cardText = Ui.text(Ui.medium, 32 * s, 0xF2FFFFFF);
+        cardDim = Ui.numbers(Ui.medium, 26 * s, 0xADFFFFFF);
         bigTemp = Ui.numbers(Ui.displaySemibold, 100 * s, 0xFFFFFFFF);
-        hourPaint = Ui.numbers(Ui.medium, 22 * s, 0xADFFFFFF);
+        hourPaint = Ui.numbers(Ui.medium, 26 * s, 0xADFFFFFF);
         hourPaint.setTextAlign(Paint.Align.CENTER);
-        hourTemp = Ui.numbers(Ui.medium, 26 * s, 0xF2FFFFFF);
+        hourTemp = Ui.numbers(Ui.medium, 30 * s, 0xF2FFFFFF);
         hourTemp.setTextAlign(Paint.Align.CENTER);
-        dayLow = Ui.numbers(Ui.medium, 22 * s, 0xADFFFFFF);
+        dayLow = Ui.numbers(Ui.medium, 26 * s, 0xADFFFFFF);
         dayLow.setTextAlign(Paint.Align.CENTER);
         calendar.makePaints(s);
     }
@@ -132,17 +132,17 @@ final class HomeDrawer {
             x += tw + gap;
             if (drawerLabel != null) {
                 HomeApps.Item it = items.get(i);
-                drawerLabel.setTextSize(23 * s);
+                drawerLabel.setTextSize(27 * s);
                 float room = Math.max(1, rects[i].width() - 16 * s);
                 float wide = drawerLabel.measureText(it.label);
-                float sz = wide > room ? Math.max(18 * s, 23 * s * room / wide) : 23 * s;
+                float sz = wide > room ? Math.max(20 * s, 27 * s * room / wide) : 27 * s;
                 fittedBaseSizes[i] = sz;
                 drawerLabel.setTextSize(sz);
                 fitPaint.set(drawerLabel);
                 fittedLabels[i] = TextUtils.ellipsize(it.label, fitPaint, room, TextUtils.TruncateAt.END).toString();
             }
         }
-        if (drawerLabel != null) drawerLabel.setTextSize(23 * s);
+        if (drawerLabel != null) drawerLabel.setTextSize(27 * s);
         layoutCards();
         Context c = host.getContext();
         for (HomeApps.Item it : items) {
@@ -265,11 +265,11 @@ final class HomeDrawer {
         int ink = Ui.blend(host.tone(off ? 0xFF8E8E93 : HomeView.L_INK, off ? 0x6BFFFFFF : 0xF2FFFFFF), HomeView.INK, f);
         Symbols.draw(host.getContext(), c, it.symbol, cx, cell.top + cell.height() * 0.4f, 34 * s * sc, ink);
         drawerLabel.setColor(ink);
-        float baseSz = i < fittedBaseSizes.length && fittedBaseSizes[i] > 0 ? fittedBaseSizes[i] : 23 * s;
+        float baseSz = i < fittedBaseSizes.length && fittedBaseSizes[i] > 0 ? fittedBaseSizes[i] : 27 * s;
         drawerLabel.setTextSize(baseSz * sc);
         String label = i < fittedLabels.length && fittedLabels[i] != null ? fittedLabels[i] : it.label;
         c.drawText(label, cx, cell.top + cell.height() * 0.8f, drawerLabel);
-        drawerLabel.setTextSize(23 * s);
+        drawerLabel.setTextSize(27 * s);
     }
 
     private void drawWeather(Canvas c, RectF r, Paint fill) {

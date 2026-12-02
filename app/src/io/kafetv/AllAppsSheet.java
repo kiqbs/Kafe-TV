@@ -10,13 +10,14 @@ import android.text.TextUtils;
 
 import java.util.ArrayList;
 import java.util.List;
+import java.util.Objects;
 
 /**
- * The 5-column "All Apps" grid sheet overlay on the home screen.
+ * The 5-column "All Apps" grid sheet overlay on the home screen, grouped into named category rows.
  */
 final class AllAppsSheet {
     private static final int COLUMNS = 5, VISIBLE_ROWS = 3;
-    private static final float GRID_W = 300, GRID_H = 169, GRID_GAP = 40, GRID_ROW = 239, GRID_TOP = 196, GRID_RADIUS = 22;
+    private static final float GRID_W = 300, GRID_H = 169, GRID_GAP = 40, GRID_ROW = 239, GRID_RADIUS = 22, HEADER_H = 44;
 
     private final HomeView host;
     final Spring sheet = new Spring(0.38f, 0.9f, 0);
@@ -26,12 +27,20 @@ final class AllAppsSheet {
     List<HomeApps.Item> others = new ArrayList<>();
     private Spring[] gridFocus = new Spring[0];
     private String[] gridLabels;
+    private int[] itemRow = new int[0], itemCol = new int[0];
+    private float[] itemX = new float[0], itemY = new float[0];
+    private int rowCount;
+    private float[] rowTop = new float[0];
+    private final List<String> secTitles = new ArrayList<>();
+    private final List<Float> secY = new ArrayList<>();
+    private float contentHeight;
+
     boolean open, dirty, openOnResume;
     int index;
 
     private int w, h;
     private float k = 1;
-    private Paint sheetTitle;
+    private Paint sheetTitle, sectionTitle;
     private TextPaint gridLabel;
     private final RectF gridCell = new RectF(), cell = new RectF(), tmp = new RectF();
     private LinearGradient cardSheen;
@@ -47,9 +56,11 @@ final class AllAppsSheet {
         this.k = k;
         sheetTitle = Ui.text(Ui.displaySemibold, 40 * k, 0xFFFFFFFF);
         sheetTitle.setTextAlign(Paint.Align.CENTER);
+        sectionTitle = Ui.text(Ui.semibold, 25 * k, 0xCCFFFFFF);
         gridLabel = new TextPaint(Ui.text(Ui.medium, 24 * k, 0x99FFFFFF));
         gridLabel.setTextAlign(Paint.Align.CENTER);
         gridLabels = null;
+        rebuildLayout();
     }
 
     boolean step(float dt) {
@@ -64,13 +75,80 @@ final class AllAppsSheet {
         for (int i = 0; i < gridFocus.length; i++) gridFocus[i] = new Spring(0.3f, 0.82f, 0);
         gridLabels = null;
         index = Math.min(index, Math.max(0, list.size() - 1));
+        rebuildLayout();
         retarget(true);
         dirty = true;
     }
 
+    private void rebuildLayout() {
+        int n = others.size();
+        itemRow = new int[n];
+        itemCol = new int[n];
+        itemX = new float[n];
+        itemY = new float[n];
+        secTitles.clear();
+        secY.clear();
+        rowCount = 0;
+        contentHeight = 0;
+        if (n == 0) {
+            rowTop = new float[0];
+            return;
+        }
+        int distinct = 0;
+        String prevCat = null;
+        for (int i = 0; i < n; i++) {
+            String cat = others.get(i).category != null ? others.get(i).category : HomeApps.CAT_APPS;
+            if (!cat.equals(prevCat)) {
+                distinct++;
+                prevCat = cat;
+            }
+        }
+        boolean showHeaders = distinct >= 2;
+        float gridWidth = (COLUMNS * GRID_W + (COLUMNS - 1) * GRID_GAP) * k;
+        float left = (w - gridWidth) / 2f;
+        List<Float> rTops = new ArrayList<>();
+        float y = 0;
+        prevCat = null;
+        int col = 0;
+        for (int i = 0; i < n; i++) {
+            String cat = others.get(i).category != null ? others.get(i).category : HomeApps.CAT_APPS;
+            if (!cat.equals(prevCat)) {
+                if (i > 0 && col > 0) {
+                    y += GRID_ROW * k;
+                    col = 0;
+                }
+                if (showHeaders) {
+                    if (i > 0) y += 14 * k;
+                    secTitles.add(HomeApps.categoryLabel(cat));
+                    secY.add(y + 24 * k);
+                    y += HEADER_H * k;
+                }
+                prevCat = cat;
+            }
+            if (col == 0) rTops.add(y);
+            itemRow[i] = rTops.size() - 1;
+            itemCol[i] = col;
+            itemX[i] = left + col * (GRID_W + GRID_GAP) * k;
+            itemY[i] = y;
+            col++;
+            if (col == COLUMNS) {
+                y += GRID_ROW * k;
+                col = 0;
+            }
+        }
+        if (col > 0) y += GRID_ROW * k;
+        rowCount = rTops.size();
+        rowTop = new float[rowCount];
+        for (int r = 0; r < rowCount; r++) rowTop[r] = rTops.get(r);
+        contentHeight = y;
+    }
+
     boolean sameKeys(List<HomeApps.Item> b) {
         if (others.size() != b.size()) return false;
-        for (int i = 0; i < others.size(); i++) if (!others.get(i).key.equals(b.get(i).key)) return false;
+        for (int i = 0; i < others.size(); i++) {
+            HomeApps.Item x = others.get(i), y = b.get(i);
+            if (!x.key.equals(y.key) || !Objects.equals(x.category, y.category)) return false;
+        }
         return true;
     }
 
@@ -79,6 +157,7 @@ final class AllAppsSheet {
         others = new ArrayList<>();
         gridFocus = new Spring[0];
         gridLabels = null;
+        rowCount = 0;
     }
 
     void open() {
@@ -97,16 +176,23 @@ final class AllAppsSheet {
 
     void move(int dx, int dy) {
         int n = others.size();
-        if (n == 0) return;
-        int r = index / COLUMNS, col = index % COLUMNS;
-        int rows = (n + COLUMNS - 1) / COLUMNS;
+        if (n == 0 || itemRow.length != n) return;
+        int r = itemRow[index], col = itemCol[index];
         int next = index;
         if (dx != 0) {
             int candidate = index + dx;
-            if (candidate >= 0 && candidate < n && candidate / COLUMNS == r) next = candidate;
+            if (candidate >= 0 && candidate < n && itemRow[candidate] == r) next = candidate;
         } else {
             int targetRow = r + dy;
-            if (targetRow >= 0 && targetRow < rows) next = Math.min(n - 1, targetRow * COLUMNS + col);
+            if (targetRow >= 0 && targetRow < rowCount) {
+                int best = -1;
+                for (int i = 0; i < n; i++) {
+                    if (itemRow[i] != targetRow) continue;
+                    best = i;
+                    if (itemCol[i] == col) break;
+                }
+                if (best >= 0) next = best;
+            }
         }
         if (next == index) return;
         index = next;
@@ -120,14 +206,19 @@ final class AllAppsSheet {
             gridFocus[i].target = open && i == index ? 1 : 0;
             if (snap) gridFocus[i].snap(gridFocus[i].target);
         }
-        int rows = Math.max(1, (others.size() + COLUMNS - 1) / COLUMNS);
-        int visible = Math.min(rows, VISIBLE_ROWS);
-        int r = index / COLUMNS;
-        float target = scroll.target;
-        if (r < target) target = r;
-        else if (r > target + visible - 1) target = r - visible + 1;
-        scroll.target = Math.max(0, Math.min(rows - visible, target));
-        if (snap) scroll.snap(scroll.target);
+        if (rowCount > 0 && index < itemRow.length) {
+            int r = itemRow[index];
+            float viewH = VISIBLE_ROWS * GRID_ROW * k;
+            float top = rowTop[r];
+            float bottom = top + GRID_ROW * k;
+            float target = scroll.target;
+            if (r == 0) target = 0;
+            else if (top < target) target = top;
+            else if (bottom > target + viewH) target = bottom - viewH;
+            float maxScroll = Math.max(0, contentHeight - viewH);
+            scroll.target = Math.max(0, Math.min(maxScroll, target));
+            if (snap) scroll.snap(scroll.target);
+        }
         host.spoken.focusMoved();
     }
 
@@ -152,11 +243,10 @@ final class AllAppsSheet {
     }
 
     boolean a11yBounds(int i, RectF out) {
-        if (!open || i < 0 || i >= others.size()) return false;
-        float gridWidth = (COLUMNS * GRID_W + (COLUMNS - 1) * GRID_GAP) * k;
+        if (!open || i < 0 || i >= others.size() || i >= itemX.length) return false;
         float gridTop = (h - VISIBLE_ROWS * GRID_ROW * k) / 2f + 36 * k;
-        float x = (w - gridWidth) / 2f + (i % COLUMNS) * (GRID_W + GRID_GAP) * k;
-        float y = gridTop + (i / COLUMNS - scroll.target) * GRID_ROW * k;
+        float x = itemX[i];
+        float y = gridTop + itemY[i] - scroll.target;
         out.set(x, y, x + GRID_W * k, y + GRID_H * k);
         return true;
     }
@@ -176,7 +266,7 @@ final class AllAppsSheet {
     void draw(Canvas c, Shadows shadows, Paint shadow, Paint sheen, Paint veil, Paint border, Paint rim, float shadowBlur) {
         if (sheetTitle == null) return;
         c.drawColor(0xA8000000);
-        float shift = scroll.value * GRID_ROW * k;
+        float shift = scroll.value;
         float gridTop = (h - VISIBLE_ROWS * GRID_ROW * k) / 2f + 36 * k;
         c.drawText(Ui.tr("All Apps"), w / 2f, gridTop - 68 * k - shift, sheetTitle);
         int n = others.size();
@@ -188,12 +278,15 @@ final class AllAppsSheet {
         }
         float gridWidth = (COLUMNS * GRID_W + (COLUMNS - 1) * GRID_GAP) * k;
         float left = (w - gridWidth) / 2f;
+        for (int s = 0; s < secTitles.size(); s++) {
+            float sy = gridTop + secY.get(s) - shift;
+            if (sy < -40 * k || sy > h + 40 * k) continue;
+            c.drawText(secTitles.get(s), left, sy, sectionTitle);
+        }
         for (int i = 0; i < n; i++) {
-            int r = i / COLUMNS, col = i % COLUMNS;
-            float y = gridTop + r * GRID_ROW * k - shift;
+            float y = gridTop + itemY[i] - shift;
             if (y > h || y + GRID_ROW * k < 0) continue;
-            float x = left + col * (GRID_W + GRID_GAP) * k;
-            gridCell.set(x, y, x + GRID_W * k, y + GRID_H * k);
+            gridCell.set(itemX[i], y, itemX[i] + GRID_W * k, y + GRID_H * k);
             float f = gridFocus[i].value;
             drawCard(c, others.get(i), gridCell, GRID_RADIUS * k, f, 0.08f, shadows, shadow, sheen, veil, border, rim, shadowBlur);
             if (open && i == index) focusedCell.set(cell);
@@ -240,9 +333,12 @@ final class AllAppsSheet {
         c.drawRoundRect(cell, r, r, border);
         if (f > 0.01f) {
             rim.setShader(null);
-            rim.setColor(Ui.alpha(0xFFFFFFFF, 0.4f * fc));
-            rim.setStrokeWidth(1.5f * k);
-            c.drawRoundRect(cell, r, r, rim);
+            // Same white ring as the shelf tiles (HomeView.drawShelfTile): one focus look everywhere.
+            rim.setColor(Ui.alpha(0xFFFFFFFF, 0.95f * fc));
+            rim.setStrokeWidth(3.5f * k);
+            float g = 2 * k;
+            tmp.set(cell.left - g, cell.top - g, cell.right + g, cell.bottom + g);
+            c.drawRoundRect(tmp, r + g, r + g, rim);
             rim.setStrokeWidth(2.5f * k);
         }
     }

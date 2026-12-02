@@ -300,6 +300,18 @@ final class Prefs {
         put("shelf", sb.toString());
     }
 
+    // MARK: - App categories
+
+    static String appCategory(String pkg) {
+        if (app == null || pkg == null) return "";
+        return sp().getString("appCat_" + pkg, "");
+    }
+
+    static void setAppCategory(String pkg, String category) {
+        if (app == null || pkg == null) return;
+        put("appCat_" + pkg, category == null ? "" : category);
+    }
+
     // MARK: - Sleep timer
 
     /** When the sleep timer ends (System.currentTimeMillis); SleepTimer's alarm says whether it's still on. */

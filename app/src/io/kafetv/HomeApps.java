@@ -63,7 +63,7 @@ final class HomeApps {
 
     static final class Item {
         int kind;
-        String key, label, pkg, inputId, number;
+        String key, label, pkg, inputId, number, category;
         String uri;         // opens this address in the app instead of the app's home (a title's page)
         Intent intent;      // DEVICE: the TV maker's own screen it opens
         String symbol;      // icon for the shortcuts and special cards
@@ -532,6 +532,44 @@ final class HomeApps {
     }
 
     /** Installed, enabled TV apps (including those on the shelf and the TV's Settings), plus our own. */
+    static final String CAT_STREAMING = "streaming", CAT_GAMES = "games", CAT_APPS = "apps";
+
+    static String categoryFor(Context c, String pkg) {
+        if (pkg == null) return CAT_APPS;
+        String saved = Prefs.appCategory(pkg);
+        if (CAT_STREAMING.equals(saved) || CAT_GAMES.equals(saved) || CAT_APPS.equals(saved)) return saved;
+        try {
+            ApplicationInfo info = c.getPackageManager().getApplicationInfo(pkg, 0);
+            if ((info.flags & ApplicationInfo.FLAG_IS_GAME) != 0 || info.category == ApplicationInfo.CATEGORY_GAME) {
+                return CAT_GAMES;
+            }
+            if (known(pkg) != null || info.category == ApplicationInfo.CATEGORY_VIDEO
+                    || info.category == ApplicationInfo.CATEGORY_AUDIO) {
+                return CAT_STREAMING;
+            }
+        } catch (PackageManager.NameNotFoundException ignored) {
+        }
+        return CAT_APPS;
+    }
+
+    static String categoryLabel(String cat) {
+        if (CAT_STREAMING.equals(cat)) return Ui.tr("Streaming");
+        if (CAT_GAMES.equals(cat)) return Ui.tr("Games");
+        return Ui.tr("Apps");
+    }
+
+    static String nextCategory(String cat) {
+        if (CAT_STREAMING.equals(cat)) return CAT_GAMES;
+        if (CAT_GAMES.equals(cat)) return CAT_APPS;
+        return CAT_STREAMING;
+    }
+
+    private static int categoryRank(String cat) {
+        if (CAT_STREAMING.equals(cat)) return 0;
+        if (CAT_GAMES.equals(cat)) return 1;
+        return 2;
+    }
+
     static List<Item> others(Context c) {
         Set<String> skip = new HashSet<>();
         skip.addAll(java.util.Arrays.asList(LIVE_TV_APPS));
@@ -547,14 +585,19 @@ final class HomeApps {
             it.pkg = pkg;
             it.key = pkg;
             it.label = app[1];
+            it.category = categoryFor(c, pkg);
             it.setTile(appTile(c, null, pkg));
             items.add(it);
         }
-        Collections.sort(items, (a, b) -> a.label.toLowerCase(Locale.ROOT).compareTo(b.label.toLowerCase(Locale.ROOT)));
+        Collections.sort(items, (a, b) -> {
+            int cmp = Integer.compare(categoryRank(a.category), categoryRank(b.category));
+            return cmp != 0 ? cmp : a.label.toLowerCase(Locale.ROOT).compareTo(b.label.toLowerCase(Locale.ROOT));
+        });
         synchronized (TILES) {
             TILES.keySet().removeIf(k -> k.contains(".") && !seen.contains(k));
         }
         Item own = shortcut(SETTINGS, "kafetv-settings", "Kafe TV", null);
+        own.category = CAT_APPS;
         own.setTile(appTile(c, "kafetv-settings", c.getPackageName()));
         items.add(own);
         return items;
