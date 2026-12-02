@@ -100,7 +100,7 @@ final class HomeView extends ViewGroup implements Choreographer.FrameCallback, H
         @Override public boolean holdable(int id) { return a11yHolds(id); }
         @Override public void hold(int id) {
             if (sheet.open) a11yHold();
-            else if (canReorder()) startReorder();
+            else if (canHoldShelf()) a11yHoldShelf();
             else showMenu();
         }
     });
@@ -1634,7 +1634,7 @@ final class HomeView extends ViewGroup implements Choreographer.FrameCallback, H
                         okDown = true;
                         okHeld = false;
                         handler.removeCallbacks(holdStart);
-                        holdArmed = sheet.open ? sheet.canToggleShelf(sheet.index) : canReorder() || canHold();
+                        holdArmed = sheet.open ? sheet.canToggleShelf(sheet.index) : canHoldShelf() || canHold();
                         if (holdArmed) handler.postDelayed(holdStart, HOLD_MS);
                     } else if (okDown && holdArmed && e.isLongPress()) {
                         hold();
@@ -1824,8 +1824,12 @@ final class HomeView extends ViewGroup implements Choreographer.FrameCallback, H
             okDown = false;
             okHeld = true;
             menuPanel.showApp(sheet.currentItem(), LOADER, handler);
-        } else if (canReorder()) {
-            startReorder();
+        } else if (canHoldShelf()) {
+            handler.removeCallbacks(holdStart);
+            holdArmed = false;
+            okDown = false;
+            okHeld = true;
+            menuPanel.showShelfApp(shelf.get(shelfIndex), canReorder(), LOADER, handler);
         } else if (canHold()) {
             handler.removeCallbacks(holdStart);
             holdArmed = false;
@@ -1839,6 +1843,23 @@ final class HomeView extends ViewGroup implements Choreographer.FrameCallback, H
         if (okDown) okHeld = true;
         okDown = false;
         menuPanel.showApp(sheet.currentItem(), LOADER, handler);
+    }
+
+    private void a11yHoldShelf() {
+        if (menuPanel.open || !canHoldShelf()) return;
+        if (okDown) okHeld = true;
+        okDown = false;
+        menuPanel.showShelfApp(shelf.get(shelfIndex), canReorder(), LOADER, handler);
+    }
+
+    private boolean canHoldShelf() {
+        if (sheet.open || drawer.open || reordering || zone != Z_SHELF || shelfIndex >= shelf.size()) return false;
+        HomeApps.Item it = shelf.get(shelfIndex);
+        return it.kind == HomeApps.APP && it.pkg != null;
+    }
+
+    boolean canShowShelfMenu(HomeApps.Item app) {
+        return canHoldShelf() && shelf.get(shelfIndex) == app;
     }
 
     private boolean canHold() {
@@ -1874,6 +1895,9 @@ final class HomeView extends ViewGroup implements Choreographer.FrameCallback, H
                         showToast(Ui.trf("Couldn't open {app}.", "app", app.label));
                     }
                 }
+                break;
+            case ContextMenuPanel.ACTION_SHELF_MOVE:
+                startReorder();
                 break;
             case ContextMenuPanel.ACTION_APP_SHELF:
                 if (app != null) toggleShelf(app);
@@ -1956,7 +1980,8 @@ final class HomeView extends ViewGroup implements Choreographer.FrameCallback, H
         holdArmed = false;
         if (reordering || !canReorder()) return;
         wake();
-        reordering = reorderAnim = okHeld = true;
+        reordering = reorderAnim = true;
+        okDown = okHeld = false;
         reorderOrigin = new ArrayList<>(shelf);
         liftIndex = shelfIndex;
         reorderAt = SystemClock.uptimeMillis();
@@ -2231,7 +2256,7 @@ final class HomeView extends ViewGroup implements Choreographer.FrameCallback, H
         int group = (id - 1) / 1000, i = (id - 1) % 1000;
         if (group == GRID) return sheet.canToggleShelf(i);
         if (group == Z_SHELF) {
-            return !reordering && !menuPanel.open && !sheet.open && shelf.size() > 1 && i < shelf.size()
+            return !reordering && !menuPanel.open && !sheet.open && !drawer.open && i < shelf.size()
                     && shelf.get(i).kind == HomeApps.APP && shelf.get(i).pkg != null;
         }
         return group == Z_CARDS && !menuPanel.open && isContinueTab() && i < cards.size() && cards.get(i).watch != null;
