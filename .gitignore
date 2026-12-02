@@ -1,6 +1,11 @@
-# Your settings and signing key stay on your machine
+# Your settings, secrets and signing keys stay on your machine
 config.properties
+.env
+.env.*
 *.keystore
+*.jks
+*.p12
+*.pem
 *.idsig
 
 # Build output
@@ -8,11 +13,17 @@ out/
 *.apk
 __pycache__/
 
-# macOS / IDEs
+# OS / IDEs
 .DS_Store
+Thumbs.db
 .idea/
+.vscode/
 *.iml
 tools/.i18n-cache.json
 
-# Local notes
+# Local notes, logs and test media
 Action plan/
+plano de fundo/
+print/
+*.log
+logcat*.txt
