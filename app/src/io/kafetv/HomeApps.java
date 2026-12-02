@@ -198,15 +198,18 @@ final class HomeApps {
             it.kind = APP;
             it.pkg = pkg;
             if (d == null) {
-                // An app picked in Settings > Shelf that isn't in SHELF: its own name and TV art.
+                // An app picked in Settings > Shelf that isn't in SHELF: its own name and TV art, plus a lifted logo
+                // for dark mode (falls back to the card when the banner can't be split cleanly).
                 it.key = pkg;
                 it.label = ri != null ? String.valueOf(ri.loadLabel(pm)) : pkg;
                 it.setTile(appTile(c, null, pkg));
+                it.logo = shelfLogo(c, pkg, pkg, "tint", extract);
+                if (it.logo != null) it.logoInk = logoInk(pkg, it.logo);
             } else {
                 it.key = d[0];
                 it.label = d[1];
+                it.setTile(appTile(c, null, d[2]));
                 it.logo = shelfLogo(c, d[0], d[2], d[3], extract);
-                if (it.logo == null) it.setTile(appTile(c, d[0], d[2]));
                 if (it.logo != null) it.logoInk = logoInk(d[0], it.logo);
                 it.logoScale = Float.parseFloat(d[4]);
             }
@@ -784,7 +787,7 @@ final class HomeApps {
     // MARK: - Colored logos (shelf)
 
     /** Bump when the way logos are lifted changes (the ones saved on disk are redone). */
-    private static final int LOGO_VERSION = 3;
+    private static final int LOGO_VERSION = 4;
 
     private static Bitmap shelfLogo(Context c, String key, String pkg, String mode, boolean extract) {
         synchronized (LOGOS) {
@@ -960,8 +963,7 @@ final class HomeApps {
         float area = (float) opaque / (w * h);
         if (area < 0.01f || area > 0.6f) return null;    // couldn't split the logo from the background: keep the card
         if (holes) fillHoles(out, w, h);
-        Bitmap logo = Bitmap.createBitmap(out, w, h, Bitmap.Config.ARGB_8888);
-        return trimLogo(logo);
+        return Bitmap.createBitmap(out, w, h, Bitmap.Config.ARGB_8888);
     }
 
     private static Drawable bannerDrawable(Context c, String pkg) {
