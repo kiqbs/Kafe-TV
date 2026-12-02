@@ -16,9 +16,19 @@ Sem anúncios. Sem telemetria. Um clique para voltar à tela inicial original.
 
 <br>
 
-<img src=".github/preview.png" width="880" alt="Tela inicial do Kafe TV">
+### Tema Claro
+
+<img src=".github/light-theme01.png" width="880" alt="Tela inicial do Kafe TV — Tema Claro">
 <br><br>
-<img src=".github/preview-drawer.png" width="880" alt="Gaveta inferior do Kafe TV — atalhos, clima e calendário">
+<img src=".github/light-theme02.png" width="880" alt="Gaveta inferior do Kafe TV — Tema Claro">
+
+<br>
+
+### Tema Escuro
+
+<img src=".github/dark-theme01.png" width="880" alt="Tela inicial do Kafe TV — Tema Escuro">
+<br><br>
+<img src=".github/dark-theme02.png" width="880" alt="Gaveta inferior do Kafe TV — Tema Escuro">
 
 </div>
 
