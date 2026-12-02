@@ -227,7 +227,7 @@ final class DreamView extends View implements Choreographer.FrameCallback, HomeD
         if (!list.isEmpty()) return list;
         Recs.Pick wp = new Recs.Pick();
         wp.kind = KIND_WALLPAPER;
-        wp.id = 0;
+        wp.id = HomeData.get(getContext()).isNight(System.currentTimeMillis()) ? 1 : 0;
         return Collections.singletonList(wp);
     }
 
@@ -260,6 +260,7 @@ final class DreamView extends View implements Choreographer.FrameCallback, HomeD
             return;
         }
         final boolean wp = isWallpaper(pick);
+        final String wpAsset = wp ? Photos.defaultWallpaper(pick.id == 1) : null;
         final File file = wp ? null : (pick.photo != null ? (pick.photo.exists() ? pick.photo : null) : recs.readyImage(pick));
         if (!wp && file == null) {
             failed.add(Recs.key(pick));
@@ -274,11 +275,11 @@ final class DreamView extends View implements Choreographer.FrameCallback, HomeD
             Bitmap[] images = null;
             float[] light = new float[2];
             try {
-                images = wp ? Backdrop.photoAsset(app, Photos.DEFAULT_WALLPAPER, PW, PH, light)
+                images = wp ? Backdrop.photoAsset(app, wpAsset, PW, PH, light)
                         : Backdrop.photo(file, PW, PH, light);
                 images[0] = Backdrop.gpu(withScrims(images[0], !wp && chosen.photo == null, light[0], light[1]));
             } catch (Throwable e) {
-                AppLog.w("screensaver: photo for “" + (wp ? Photos.DEFAULT_WALLPAPER : chosen.photo != null ? chosen.photo.getName() : chosen.title) + "”: " + e.getMessage());
+                AppLog.w("screensaver: photo for “" + (wp ? wpAsset : chosen.photo != null ? chosen.photo.getName() : chosen.title) + "”: " + e.getMessage());
             }
             final Bitmap[] ready = images;
             handler.post(() -> {

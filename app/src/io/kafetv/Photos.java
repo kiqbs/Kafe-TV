@@ -119,7 +119,12 @@ final class Photos {
 
     // MARK: - The home screen's background
 
-    static final String DEFAULT_WALLPAPER = "wallpaper.jpg";
+    static final String WALLPAPER_LIGHT = "wallpaper_light.jpg";
+    static final String WALLPAPER_DARK = "wallpaper_dark.jpg";
+
+    static String defaultWallpaper(boolean dark) {
+        return dark ? WALLPAPER_DARK : WALLPAPER_LIGHT;
+    }
 
     /** Dedicated fast executor for clock backgrounds so slow inbox imports can never stall cold-start wallpapers. */
     private static final ExecutorService bgWorker = Executors.newSingleThreadExecutor();
@@ -128,11 +133,14 @@ final class Photos {
     private static File built, building;
     private static Backdrop backdrop;
     private static Backdrop defaultBg;
+    private static boolean defaultBgDark;
     private static boolean buildingDefault;
+    private static boolean buildingDefaultDark;
+    private static int defaultGen;
     private static Runnable defaultReady, photoReady;
 
-    static void warmClock(Context c) {
-        clockBackdrop(c, null);
+    static void warmClock(Context c, boolean dark) {
+        clockBackdrop(c, dark, null);
     }
 
     /** Releases cached clock wallpapers when switching away from clock mode or under memory pressure. */
@@ -147,15 +155,15 @@ final class Photos {
     }
 
     /**
-     * Same as {@link #clockBackdrop(Context, Runnable)}, waiting up to 1.2 s on cold start so the first frame in clock
-     * mode draws the wallpaper instead of gray, without ever blocking past the deadline.
+     * Same as {@link #clockBackdrop(Context, boolean, Runnable)}, waiting up to 1.2 s on cold start so the first frame
+     * in clock mode draws the wallpaper instead of gray, without ever blocking past the deadline.
      */
-    static Backdrop clockBackdropNow(Context c, Runnable ready) {
-        Backdrop b = clockBackdrop(c, ready);
+    static Backdrop clockBackdropNow(Context c, boolean dark, Runnable ready) {
+        Backdrop b = clockBackdrop(c, dark, ready);
         if (b != null) return b;
         long deadline = SystemClock.uptimeMillis() + 1200;
         synchronized (Photos.class) {
-            while (buildingDefault || (on(c) && backdrop == null && building != null)) {
+            while ((buildingDefault && buildingDefaultDark == dark) || (on(c) && backdrop == null && building != null)) {
                 long left = deadline - SystemClock.uptimeMillis();
                 if (left <= 0) break;
                 try {
@@ -165,11 +173,11 @@ final class Photos {
                     break;
                 }
             }
-            return on(c) ? backdrop : defaultBg;
+            return on(c) ? backdrop : (defaultBg != null && defaultBgDark == dark ? defaultBg : null);
         }
     }
 
-    static synchronized Backdrop clockBackdrop(Context c, Runnable ready) {
+    static synchronized Backdrop clockBackdrop(Context c, boolean dark, Runnable ready) {
         if (on(c)) {
             defaultBg = null;
             return backdrop(c, ready);
@@ -177,20 +185,28 @@ final class Photos {
         backdrop = null;
         built = null;
         if (ready != null) defaultReady = ready;
-        if (defaultBg == null && !buildingDefault) {
+        boolean matches = defaultBg != null && defaultBgDark == dark;
+        if (!matches && !(buildingDefault && buildingDefaultDark == dark)) {
+            final int gen = ++defaultGen;
             buildingDefault = true;
+            buildingDefaultDark = dark;
             Context app = c.getApplicationContext();
+            String asset = defaultWallpaper(dark);
             bgWorker.execute(() -> {
                 Backdrop b = null;
                 try {
-                    b = Backdrop.clockAsset(app, DEFAULT_WALLPAPER);
+                    b = Backdrop.clockAsset(app, asset);
                 } catch (Throwable e) {
                     AppLog.w("photos: default wallpaper: " + e.getMessage());
                 }
-                Runnable tell;
+                Runnable tell = null;
                 synchronized (Photos.class) {
+                    if (gen != defaultGen) return;
                     buildingDefault = false;
-                    if (b != null) defaultBg = b;
+                    if (b != null) {
+                        defaultBg = b;
+                        defaultBgDark = dark;
+                    }
                     tell = defaultReady;
                     defaultReady = null;
                     Photos.class.notifyAll();
@@ -198,7 +214,7 @@ final class Photos {
                 if (b != null && tell != null) main.post(tell);
             });
         }
-        return defaultBg;
+        return matches ? defaultBg : null;
     }
 
     static synchronized Backdrop backdrop(Context c, Runnable ready) {

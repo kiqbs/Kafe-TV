@@ -71,7 +71,7 @@ final class HomeDrawer {
         cardTitle = Ui.text(Ui.semibold, 25 * s, 0xB3FFFFFF);
         cardText = Ui.text(Ui.medium, 29 * s, 0xF2FFFFFF);
         cardDim = Ui.numbers(Ui.medium, 23 * s, 0xADFFFFFF);
-        bigTemp = Ui.numbers(Ui.light, 100 * s, 0xFFFFFFFF);
+        bigTemp = Ui.numbers(Ui.displaySemibold, 100 * s, 0xFFFFFFFF);
         hourPaint = Ui.numbers(Ui.medium, 22 * s, 0xADFFFFFF);
         hourPaint.setTextAlign(Paint.Align.CENTER);
         hourTemp = Ui.numbers(Ui.medium, 26 * s, 0xF2FFFFFF);

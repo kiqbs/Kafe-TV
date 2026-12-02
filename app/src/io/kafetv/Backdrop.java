@@ -49,6 +49,7 @@ final class Backdrop {
     final int[] nightFrost, nightGlass; // at night: frosted and glass maps, darkened
     final Bitmap nightImage;            // at night: the background
     final boolean photo;                // true: full-bleed clock wallpaper (white text + Liquid Glass clock)
+    final boolean themed;               // true: bundled light/dark wallpaper (already adapted to the active theme)
     final Bitmap clockFrost;            // 1/6 blurred copy of the wallpaper, for Shaders.GLASS_TEXT
     final BitmapShader clockFrostShader;
 
@@ -62,12 +63,13 @@ final class Backdrop {
         lightImage = lightBg == null ? null : Bitmap.createBitmap(lightBg, GW, GH, Bitmap.Config.ARGB_8888);
         nightImage = nightBg == null ? null : Bitmap.createBitmap(nightBg, GW, GH, Bitmap.Config.ARGB_8888);
         photo = false;
+        themed = false;
         clockFrost = null;
         clockFrostShader = null;
     }
 
     /** Full-bleed wallpaper for the home screen's clock mode (sharp photo + frosted copy for the glass clock). */
-    private Backdrop(Bitmap full, Bitmap clockFrost, int[] frost, int[] dayGlass, int[] night, int[] nightGlass) {
+    private Backdrop(Bitmap full, Bitmap clockFrost, int[] frost, int[] dayGlass, int[] night, int[] nightGlass, boolean themed) {
         this.frost = frost;
         this.wide = null;
         this.wideShader = null;
@@ -77,6 +79,7 @@ final class Backdrop {
         this.lightImage = full;
         this.nightImage = null;
         this.photo = true;
+        this.themed = themed;
         this.clockFrost = clockFrost;
         this.clockFrostShader = new BitmapShader(clockFrost, Shader.TileMode.CLAMP, Shader.TileMode.CLAMP);
         Frost.filter(this.clockFrostShader, BitmapShader.FILTER_MODE_LINEAR);
@@ -92,6 +95,7 @@ final class Backdrop {
         this.lightImage = null;
         this.nightImage = null;
         this.photo = false;
+        this.themed = false;
         this.clockFrost = null;
         this.clockFrostShader = null;
     }
@@ -133,16 +137,16 @@ final class Backdrop {
         return new Backdrop(frost, wide, lightBg, nightBg, lightGlass, night, nightGlass);
     }
 
-    /** Target width for a full-bleed clock wallpaper: 720p on Lite, UI size on legacy/low-RAM, 4K only on >= 3 GB native 4K. */
+    /** Target width for a full-bleed clock wallpaper: 720p on Lite, up to 1080p (UI size) otherwise. */
     static int clockTargetWidth() {
-        if (Config.LITE) return Math.min(W, 1280);
-        if (Ui.LEGACY || Ui.SMALL_MEMORY) return W;
-        android.util.DisplayMetrics m = android.content.res.Resources.getSystem().getDisplayMetrics();
-        int longest = Math.max(m.widthPixels, m.heightPixels);
-        return longest >= 3840 ? 3840 : W;
+        return Config.LITE ? Math.min(W, 1280) : W;
     }
 
     static Backdrop clock(Bitmap src) {
+        return clock(src, false);
+    }
+
+    static Backdrop clock(Bitmap src, boolean themed) {
         int tw = clockTargetWidth(), th = Math.round(tw * 9f / 16f);
         Bitmap crop = center(src, (float) tw / th);
         if (crop != src) src.recycle();
@@ -177,14 +181,14 @@ final class Backdrop {
         int[] dayGlass = darken(glass.clone(), 0.14f);
         int[] night = darken(frost.clone(), 0.68f);
         int[] nightGlass = darken(glass, 0.46f);
-        return new Backdrop(gpu(out), clockFrost, frost, dayGlass, night, nightGlass);
+        return new Backdrop(gpu(out), clockFrost, frost, dayGlass, night, nightGlass, themed);
     }
 
     static Backdrop clockAsset(Context c, String asset) throws IOException {
         int tw = clockTargetWidth(), th = Math.round(tw * 9f / 16f);
         Bitmap src = decodeAsset(c, asset, tw, th);
         if (src == null) throw new IOException("unreadable asset " + asset);
-        return clock(src);
+        return clock(src, true);
     }
 
     static Bitmap[] photo(File f, int w, int h, float[] light) throws IOException {
