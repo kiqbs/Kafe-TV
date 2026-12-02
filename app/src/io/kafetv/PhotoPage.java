@@ -39,10 +39,25 @@ final class PhotoPage {
 
     final String url;
     private final Context app;
-    private final String path;
+    private String path;
     private final Listener listener;
-    private final LanServer server;
+    private LanServer server;
+    private String backHref, backLabel;
     private final AtomicLong uploadSeq = new AtomicLong();
+
+    /**
+     * The photos part of {@link RemotePage}: no server of its own, it answers the requests under `base` that the
+     * phone page forwards to {@link #route}. `backHref` brings the phone back to the main page.
+     */
+    PhotoPage(Context context, Listener listener, LanServer server, String base, String backHref, String backLabel) {
+        this.app = context.getApplicationContext();
+        this.listener = listener;
+        this.server = server;
+        this.path = base;
+        this.url = null;
+        this.backHref = backHref;
+        this.backLabel = backLabel;
+    }
 
     PhotoPage(Context context, InetAddress lan, Listener listener) throws IOException {
         this.app = context.getApplicationContext();
@@ -81,7 +96,11 @@ final class PhotoPage {
             return;
         }
         server.touch();
-        String sub = target.substring(path.length());
+        route(method, target.substring(path.length()), query, in, out, head);
+    }
+
+    /** Answers one request; `sub` is what follows the page's base path ("" for the page itself). */
+    void route(String method, String sub, String query, InputStream in, OutputStream out, String head) throws IOException {
         if (sub.isEmpty() || sub.equals("/")) {
             if (method.equals("GET") || method.equals("HEAD")) {
                 LanServer.respond(out, "200 OK", "text/html; charset=utf-8", method.equals("HEAD") ? new byte[0] : page());
@@ -266,6 +285,10 @@ final class PhotoPage {
                 .append(".empty{color:#98989d;text-align:center;padding:28px 10px;background:#2c2c2e;border-radius:12px;margin-top:14px}")
                 .append(".clear{margin-top:20px;background:#3a3a3c;color:#ff8a80;display:none}")
                 .append("</style>");
+        if (backHref != null) {
+            b.append("<p><a href=\"").append(LanServer.esc(backHref)).append("\" style=\"color:#9fd3ff;text-decoration:none\">← ")
+                    .append(LanServer.esc(backLabel)).append("</a></p>");
+        }
         b.append("<div class=top><h1>").append(LanServer.esc(Ui.tr("My Photos"))).append("</h1><span id=cnt class=cnt></span></div>");
         b.append("<p class=sub>").append(LanServer.esc(Ui.tr("Photos stay on your TV. Cropped to 16:9 automatically."))).append("</p>");
         b.append("<label class=pick for=f>").append(LanServer.esc(Ui.tr("Add photos"))).append("</label>");

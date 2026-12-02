@@ -106,6 +106,7 @@ public class SettingsActivity extends Activity {
         if (view != null) {
             view.stopKeyPage();
             view.stopPhotoPage();
+            view.stopRemotePage();
         }
         super.onDestroy();
     }
@@ -151,7 +152,7 @@ public class SettingsActivity extends Activity {
     static final class SettingsView extends View implements Choreographer.FrameCallback {
         private static final int MAIN = 0, HOME_CHOICE = 1, HOME_SETTINGS = 2, PICKS = 3, SAVER = 4, WEATHER = 5,
                 SYSTEM = 6, REMOTE_KEYS = 7, POWER = 8, PICKER = 9, SHELF_EDIT = 10, TMDB_KEY = 11, PICK_FROM = 12,
-                WATCH_APPS = 13, MY_PHOTOS = 14;
+                WATCH_APPS = 13, MY_PHOTOS = 14, REMOTE_PAGE = 15;
         private static final float LIST_ROW_H = 68, LIST_ROW_GAP = 6;
         private static final int PICK_VISIBLE = 9;
         private static final float LIST_X = 1000, LIST_R = 1824, LIST_TOP = 186, ROW_GAP = 8, CHOICE_H = 104;
@@ -194,6 +195,8 @@ public class SettingsActivity extends Activity {
 
         private PhotoPage photoPage;
         private final QrPairingScreen photoQrScreen = new QrPairingScreen();
+        private RemotePage remotePage;
+        private final QrPairingScreen remoteQrScreen = new QrPairingScreen();
 
         private Paint keyHeading, keyUrl, qrPaint, qrSlot;
 
@@ -299,7 +302,7 @@ public class SettingsActivity extends Activity {
                         return Ui.trf("Home Screen, {mode}", "mode", value);
                     }
                     String[] names = {Ui.tr("Home Settings"), Ui.tr("Picks"), Ui.tr("Screensaver"),
-                            Ui.tr("System"), Ui.tr("TV Settings")};
+                            Ui.tr("System"), Ui.tr("TV Settings"), Ui.tr("Configure on phone")};
                     return id - 1 < names.length ? names[id - 1] : "";
                 }
                 case HOME_CHOICE: {
@@ -357,6 +360,8 @@ public class SettingsActivity extends Activity {
                     return keyQrScreen.talkBackText(row, SettingsView::keyLabel);
                 case MY_PHOTOS:
                     return photoQrScreen.talkBackText(row, SettingsView::photoLabel);
+                case REMOTE_PAGE:
+                    return remoteQrScreen.talkBackText(row, SettingsView::remoteLabel);
                 default:
                     return "";
             }
@@ -434,6 +439,7 @@ public class SettingsActivity extends Activity {
             if (watchGrantPending) handler.postDelayed(askWatch, WATCH_GRANT_MS);
             syncPopTargets(true);
             wake();
+            startRemotePage(false);
             spoken.readAgain();
             Photos.importInbox(getContext(), () -> {
                 refreshPhotoCount();
@@ -457,6 +463,11 @@ public class SettingsActivity extends Activity {
                 stopPhotoPage();
                 setPhotoStatus(Ui.tr("This code has expired."), false);
                 photosRowsChanged();
+            }
+            if (remotePage != null) {
+                stopRemotePage();
+                setRemoteStatus(Ui.tr("This code has expired."), false);
+                remoteRowsChanged();
             }
         }
 
@@ -503,6 +514,7 @@ public class SettingsActivity extends Activity {
             subHint.setColor(tone(0x991D1D1F, 0x8CFFFFFF));
             keyQrScreen.rebuildLayouts(notice, warnText, k);
             photoQrScreen.rebuildLayouts(notice, warnText, k);
+            remoteQrScreen.rebuildLayouts(notice, warnText, k);
             errorShown = null;
         }
 
@@ -580,6 +592,7 @@ public class SettingsActivity extends Activity {
                 case POWER: return powerRows().length;
                 case TMDB_KEY: return keyQrScreen.rowIds.length;
                 case MY_PHOTOS: return photoQrScreen.rowIds.length;
+                case REMOTE_PAGE: return remoteQrScreen.rowIds.length;
                 case PICK_FROM: return Math.min(PICK_VISIBLE, services.size());
                 case WATCH_APPS: return Math.min(PICK_VISIBLE, listSize());
                 default: return Prefs.KEYS.length;
@@ -595,16 +608,27 @@ public class SettingsActivity extends Activity {
             c.translate((w - 1920 * k) / 2f, (h - 1080 * k) / 2f);
 
             float cx = 500 * k;
+            boolean mainQr = screen == MAIN && remotePage != null && remoteQrScreen.qrBitmap() != null;
+            float iconY = (mainQr ? 245 : 400) * k, titleY = (mainQr ? 415 : 612) * k;
             if (appIcon != null) {
-                float r = 90 * k;
-                iconRect.set(cx - r, 400 * k - r, cx + r, 400 * k + r);
+                float r = (mainQr ? 80 : 90) * k;
+                iconRect.set(cx - r, iconY - r, cx + r, iconY + r);
                 c.drawBitmap(appIcon, null, iconRect, iconPaint);
             } else {
-                Symbols.draw(getContext(), c, "sparkles", cx, 400 * k, 150 * k, tone(0xEB1D1D1F, 0xEBFFFFFF));
+                Symbols.draw(getContext(), c, "sparkles", cx, iconY, (mainQr ? 132 : 150) * k, tone(0xEB1D1D1F, 0xEBFFFFFF));
             }
-            c.drawText("Kafe TV", cx, 612 * k, title);
-            c.drawText(Ui.tr("Your TV's home screen and screensaver"), cx, 660 * k, subtitle);
-            c.drawText(Config.LITE ? appVersion + " · Lite" : appVersion, cx, 704 * k, version);
+            c.drawText("Kafe TV", cx, titleY, title);
+            c.drawText(Ui.tr("Your TV's home screen and screensaver"), cx, titleY + 48 * k, subtitle);
+            c.drawText(Config.LITE ? appVersion + " · Lite" : appVersion, cx, titleY + 92 * k, version);
+            if (mainQr) {
+                remoteQrScreen.drawQrAt(c, cx, 550 * k, 224 * k, qrPaint, tmp);
+                float captionY = 812 * k;
+                Paint.Align prev = notice.getTextAlign();
+                notice.setTextAlign(Paint.Align.CENTER);
+                c.drawText(Ui.tr("Configure on phone"), cx, captionY, notice);
+                notice.setTextAlign(prev);
+                c.drawText(remotePage.url, cx, captionY + 34 * k, version);
+            }
 
             if (screen == MAIN) drawMain(c, seconds);
             else if (screen == HOME_CHOICE) drawChoice(c);
@@ -616,6 +640,9 @@ public class SettingsActivity extends Activity {
             } else if (screen == MY_PHOTOS) {
                 photoQrScreen.draw(c, k, keyHeading, rowLabel, keyUrl, notice, qrPaint, qrSlot, rowRect, tmp,
                         SettingsView::photoLabel, this::drawRowBackground, this::rowInk);
+            } else if (screen == REMOTE_PAGE) {
+                remoteQrScreen.draw(c, k, keyHeading, rowLabel, keyUrl, notice, qrPaint, qrSlot, rowRect, tmp,
+                        SettingsView::remoteLabel, this::drawRowBackground, this::rowInk);
             } else if (screen == PICK_FROM) drawServices(c);
             else if (screen == WATCH_APPS) drawWatchApps(c);
             else drawList(c);
@@ -627,7 +654,7 @@ public class SettingsActivity extends Activity {
             String busyText = busyText();
             String mode = freeActive() ? "Kafe TV" : Ui.tr("Original");
             String[] allLabels = {Ui.tr("Home Screen"), Ui.tr("Home Settings"), Ui.tr("Picks"),
-                    Ui.tr("Screensaver"), Ui.tr("System"), Ui.tr("TV Settings")};
+                    Ui.tr("Screensaver"), Ui.tr("System"), Ui.tr("TV Settings"), Ui.tr("Configure on phone")};
             int[] rows = mainRows();
             float pitch = LIST_ROW_H + LIST_ROW_GAP;
             for (int i = 0; i < rows.length; i++) {
@@ -870,6 +897,10 @@ public class SettingsActivity extends Activity {
                                 closeKeyScreen();
                             } else if (screen == MY_PHOTOS) {
                                 closePhotosScreen();
+                            } else if (screen == REMOTE_PAGE) {
+                                focus = mainFocus(M_PHONE);
+                                pickScroll = 0;
+                                screen = MAIN;
                             } else if (screen == PICK_FROM) {
                                 countServicesOff();
                                 pickScroll = 0;
@@ -914,7 +945,7 @@ public class SettingsActivity extends Activity {
         // MARK: - Category screens & Remote Buttons
 
         private static final String[] UNITS = {"auto", "C", "F"}, THEMES = {"auto", "light", "dark"};
-        private static final int M_HOME = 0, M_HOME_SETTINGS = 1, M_PICKS = 2, M_SAVER = 3, M_SYSTEM = 4, M_TV_SETTINGS = 5;
+        private static final int M_HOME = 0, M_HOME_SETTINGS = 1, M_PICKS = 2, M_SAVER = 3, M_SYSTEM = 4, M_TV_SETTINGS = 5, M_PHONE = 6;
         private static final int HS_TOP = 0, HS_SHELF = 1, HS_TOP_BTNS = 2, HS_WEATHER = 3, HS_CALENDAR = 4, HS_PLAYING = 5;
         private static final int PK_FROM = 0, PK_WATCH = 1, PK_KEY = 2;
         private static final int SV_PREVIEW = 0, SV_WATCH = 1, SV_PHOTOS = 2, SV_REMOVE = 3;
@@ -927,8 +958,8 @@ public class SettingsActivity extends Activity {
         }
 
         private static int[] mainRows() {
-            return Config.LITE ? new int[] {M_HOME, M_HOME_SETTINGS, M_SYSTEM, M_TV_SETTINGS}
-                    : new int[] {M_HOME, M_HOME_SETTINGS, M_PICKS, M_SAVER, M_SYSTEM, M_TV_SETTINGS};
+            return Config.LITE ? new int[] {M_HOME, M_HOME_SETTINGS, M_SYSTEM, M_PHONE, M_TV_SETTINGS}
+                    : new int[] {M_HOME, M_HOME_SETTINGS, M_PICKS, M_SAVER, M_SYSTEM, M_PHONE, M_TV_SETTINGS};
         }
 
         private static int mainFocus(int id) { return indexOf(mainRows(), id); }
@@ -1446,7 +1477,7 @@ public class SettingsActivity extends Activity {
         // MARK: - QR Pairing screens (TMDB key & My Photos)
 
         private void updateKeepScreenOn() {
-            if (keyPage != null || photoPage != null) {
+            if (keyPage != null || photoPage != null || (screen == REMOTE_PAGE && remotePage != null)) {
                 activity.getWindow().addFlags(WindowManager.LayoutParams.FLAG_KEEP_SCREEN_ON);
             } else {
                 activity.getWindow().clearFlags(WindowManager.LayoutParams.FLAG_KEEP_SCREEN_ON);
@@ -1747,6 +1778,109 @@ public class SettingsActivity extends Activity {
             if (focus >= photoQrScreen.rowIds.length) return;
             if (photoQrScreen.rowIds[focus] == PH_NEW) startPhotoPage();
             else askRemovePhotos();
+        }
+
+        // MARK: - Configure on phone
+
+        private static final int RM_NEW = 0;
+
+        private static String remoteLabel(int id) {
+            return Ui.tr("New code");
+        }
+
+        private void openRemoteScreen() {
+            screen = REMOTE_PAGE;
+            pickScroll = 0;
+            focus = 0;
+            String steps = "1. " + Ui.tr("Connect your phone to the same Wi-Fi network as the TV.")
+                    + "\n2. " + Ui.tr("Scan this code with your phone to configure Kafe TV.");
+            String purpose = Ui.tr("Change the shelf, city, theme and photos from your phone, without the remote.");
+            remoteQrScreen.configure(Ui.tr("Configure on phone"), purpose, steps, notice, k);
+            if (remotePage == null) {
+                startRemotePage(true);
+            } else {
+                remoteQrScreen.setPage(remotePage.url);
+                updateKeepScreenOn();
+                remoteRowsChanged();
+            }
+        }
+
+        private void startRemotePage(boolean tellErrors) {
+            stopRemotePage();
+            InetAddress lan = KeyPage.lanAddress(getContext());
+            if (lan == null) {
+                if (tellErrors) setRemoteStatus(Ui.tr("The TV isn't on a network: connect it to Wi-Fi or Ethernet."), true);
+            } else {
+                try {
+                    remotePage = new RemotePage(getContext(), lan, remoteListener);
+                    remoteQrScreen.setPage(remotePage.url);
+                    updateKeepScreenOn();
+                    remoteQrScreen.clearStatus();
+                } catch (IOException | RuntimeException e) {
+                    stopRemotePage();
+                    if (tellErrors) setRemoteStatus(Ui.trf("Error: {error}.", "error", e.getMessage()), true);
+                }
+            }
+            remoteRowsChanged();
+        }
+
+        void stopRemotePage() {
+            if (remotePage != null) remotePage.close();
+            remotePage = null;
+            remoteQrScreen.clearPage();
+            updateKeepScreenOn();
+        }
+
+        private final RemotePage.Listener remoteListener = new RemotePage.Listener() {
+            @Override public void changed() {
+                handler.post(() -> {
+                    boolean nextNight = HomeData.get(getContext()).isNight(System.currentTimeMillis());
+                    if (nextNight != night) {
+                        night = nextNight;
+                        applyTheme();
+                    }
+                    wake();
+                });
+            }
+
+            @Override public void photosChanged() {
+                handler.post(() -> {
+                    refreshPhotoCount();
+                    wake();
+                });
+            }
+
+            @Override public void photosReceiving() { }
+
+            @Override public void closed(RemotePage page, boolean expired) {
+                handler.post(() -> {
+                    if (page != remotePage) return;
+                    stopRemotePage();
+                    if (expired) setRemoteStatus(Ui.tr("This code has expired."), false);
+                    remoteRowsChanged();
+                });
+            }
+        };
+
+        private void remoteRowsChanged() {
+            int[] ids = remotePage == null ? new int[] {RM_NEW} : new int[0];
+            int nextFocus = remoteQrScreen.updateRows(ids, ids.length, focus, RM_NEW, RM_NEW);
+            if (screen != REMOTE_PAGE) return;
+            focus = nextFocus;
+            wake();
+            spoken.focusMoved();
+        }
+
+        private void setRemoteStatus(String text, boolean error) {
+            remoteQrScreen.setStatus(text, error, notice, warnText, k);
+            if (screen == REMOTE_PAGE && running) announceForAccessibility(text);
+            wake();
+        }
+
+        private void activateRemote() {
+            if (focus < remoteQrScreen.rowIds.length && remoteQrScreen.rowIds[focus] == RM_NEW) {
+                startRemotePage(true);
+            }
         }
 
         private void askRemovePhotos() {
@@ -2323,6 +2457,11 @@ public class SettingsActivity extends Activity {
                 wake();
                 spoken.focusMoved();
                 return;
+            } else if (screen == REMOTE_PAGE) {
+                activateRemote();
+                wake();
+                spoken.focusMoved();
+                return;
             } else if (screen == PICK_FROM) {
                 toggleService();
                 wake();
@@ -2428,6 +2567,8 @@ public class SettingsActivity extends Activity {
                     screen = SYSTEM;
                     focus = 0;
                     pickScroll = 0;
+                } else if (id == M_PHONE) {
+                    openRemoteScreen();
                 } else {
                     activity.startActivity(HomeApps.tvSettingsIntent(c).addFlags(Intent.FLAG_ACTIVITY_NEW_TASK));
                 }
