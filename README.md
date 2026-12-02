@@ -29,7 +29,7 @@ No ads. No telemetry. One click to return to the stock launcher.
 Kafe TV started as a fork of [free-my-tv](https://github.com/simbasjungles/free-my-tv) and introduces a new identity (`io.kafetv`, v1.0) along with major features and visual refinements:
 
 - **Native AirPlay Receiver (iPhone & iPad)** — Mirror screen and audio from iOS/iPadOS directly to your Android TV without paid third-party apps. Built natively in Java + C/JNI (`libairplay.so` with `mdnsd`, FairPlay, Ed25519, and Curve25519), featuring low-latency H.264 `MediaCodec` video, AAC-ELD audio, automatic portrait/landscape scaling, automatic mDNS recovery on boot or Wi-Fi reconnect, and a toggle in *System → AirPlay*.
-- **Liquid Glass Clock Screen & Bundled 4K Wallpaper** — Refractive AGSL Liquid Glass clock paired with a bundled 4K mountain wallpaper, zero gray flash on startup, and unified screensaver on Android TV.
+- **Liquid Glass Clock Screen & Dynamic 1080p Wallpapers** — Refractive AGSL Liquid Glass clock paired with bundled 1080p light and dark wallpapers that switch automatically with the theme, zero gray flash on startup, and unified screensaver on Android TV.
 - **QR Code Phone Photo Manager** — Upload and delete your own screensaver/home photos straight from your phone over local Wi-Fi by scanning a QR code on the TV (*Screensaver → My Photos*), with no computer or ADB required.
 - **Reorganized Apple tvOS-Style Settings** — Clean, focused settings categories (*Home Screen, Home Settings, Picks, Screensaver, Weather, System, TV Settings*) with solid light/dark tvOS-inspired presentation.
 - **Long-Press App Context Menu** — Hold **OK** on any app in the shelf or *All Apps* to reorder, pin/unpin, inspect, or uninstall; pinned shelf apps remain accessible inside *All Apps*.

@@ -18,7 +18,6 @@ import android.graphics.Matrix;
 import android.graphics.Paint;
 import android.graphics.Rect;
 import android.graphics.RectF;
-import android.graphics.RuntimeShader;
 import android.graphics.Shader;
 import android.media.tv.TvInputManager;
 import android.os.Handler;
@@ -153,13 +152,7 @@ final class HomeView extends ViewGroup implements Choreographer.FrameCallback, H
     private Paint lTitle, lHeaderClock, lTab, lTabOn, lCardTitle, lCardMeta, lQuote, lTip, lDate, lClock, lWeather, lWeatherTemp, lClockQuote;
     private TextPaint lCardOverview;
     private Shader lightGradient;
-    private final RuntimeShader clockGlassShader;
-    private final Paint clockGlassPaint = new Paint();
-    private final Paint clockShadowPaint = new Paint(Paint.FILTER_BITMAP_FLAG);
     private final Rect clockInk = new Rect();
-    private GlassClock clockGlass;
-    private String clockGlassFor = "";
-    private int clockGlassGen;
     private String weatherTempText = "";
 
     // Shelf
@@ -313,9 +306,6 @@ final class HomeView extends ViewGroup implements Choreographer.FrameCallback, H
         recs = Recs.get(a);
         playing = new NowPlaying.Watch(a, this::onPlaying);
         click = new Click(a);
-        clockGlassShader = GlassClock.shader();
-        if (clockGlassShader != null) clockGlassPaint.setShader(clockGlassShader);
-        clockShadowPaint.setColor(0xFF000000);
         shelfVisible = HomeApps.shelfVisible(a);
         SharedPreferences ui = a.getSharedPreferences("home-ui", Context.MODE_PRIVATE);
         tvInputs = (TvInputManager) a.getSystemService(Context.TV_INPUT_SERVICE);
@@ -367,7 +357,7 @@ final class HomeView extends ViewGroup implements Choreographer.FrameCallback, H
             watching = WatchNext.cached(a);
             if (!watching.isEmpty()) recs.setWatching(watching);
         } else {
-            Photos.warmClock(a);
+            Photos.warmClock(a, data.isNight(System.currentTimeMillis()));
         }
         watchArt = new WatchArt(a, () -> {
             heroDirty = true;
@@ -457,12 +447,6 @@ final class HomeView extends ViewGroup implements Choreographer.FrameCallback, H
             if (launcherApps != null) launcherApps.unregisterCallback(packages);
         } catch (RuntimeException ignored) {
         }
-        if (clockGlass != null) {
-            final GlassClock old = clockGlass;
-            clockGlass = null;
-            clockGlassFor = "";
-            handler.postDelayed(old::recycle, 1000);
-        }
         click.release();
         watchArt.close();
     }
@@ -482,13 +466,6 @@ final class HomeView extends ViewGroup implements Choreographer.FrameCallback, H
                 appsStale = true;
             }
             HomeApps.trim(keep);
-            if (clockGlass != null) {
-                final GlassClock old = clockGlass;
-                clockGlass = null;
-                clockGlassFor = "";
-                clockGlassGen++;
-                handler.postDelayed(old::recycle, 1000);
-            }
         }
     }
 
@@ -672,18 +649,14 @@ final class HomeView extends ViewGroup implements Choreographer.FrameCallback, H
         lQuote = Ui.numbers(Ui.regular, 21 * s, L_FAINT);
         lTip = Ui.text(Ui.semibold, 25 * s, L_INK);
         lTip.setTextAlign(Paint.Align.CENTER);
-        lDate = Ui.text(Ui.semibold, 34 * s, 0xEBFFFFFF);
-        lClock = Ui.numbers(Ui.displaySemibold, 200 * s, 0xF2FFFFFF);
-        Shader clockFallbackSheen = new LinearGradient(0, L_CLOCK_TOP * k, 0, L_CLOCK_TOP * k + 150 * s,
-                0xFAFFFFFF, 0xC8FFFFFF, Shader.TileMode.CLAMP);
-        lClock.setShader(clockFallbackSheen);
-        lWeatherTemp = Ui.numbers(Ui.semibold, 36 * s, 0xF2FFFFFF);
-        lWeather = Ui.text(Ui.medium, 32 * s, 0xCCFFFFFF);
-        lClockQuote = Ui.numbers(Ui.medium, 28 * s, 0xC7FFFFFF);
+        lDate = Ui.numbers(Ui.displaySemibold, 34 * s, 0xEBFFFFFF);
+        lClock = Ui.numbers(Ui.displaySemibold, 200 * s, 0xFFFFFFFF);
+        lWeatherTemp = Ui.numbers(Ui.displaySemibold, 34 * s, 0xFFFFFFFF);
+        lWeather = Ui.numbers(Ui.displayMedium, 32 * s, 0xD9FFFFFF);
+        lClockQuote = Ui.numbers(Ui.displayMedium, 28 * s, 0xC7FFFFFF);
         for (Paint p : new Paint[] {lDate, lClock, lWeatherTemp, lWeather, lClockQuote}) {
             p.setShadowLayer(18 * s, 0, 2 * s, 0x66000000);
         }
-        clockGlassFor = "";
         lightGradient = null;
         nightGradient = null;
         java.util.Arrays.fill(fittedCardPick, null);
@@ -862,7 +835,6 @@ final class HomeView extends ViewGroup implements Choreographer.FrameCallback, H
         bgTo = b;
         bgFadeAt = (bgFrom == null && b != null && (b.photo || !drawnOnce)) ? 0 : up;
         nightPair = false;
-        bindClockGlassPhotos();
         if (b == null || glassOf(b) == null) return;
         if (bgFrom == null || glassOf(bgFrom) == null) {
             scene.setFrost(frostOf(b));
@@ -916,6 +888,15 @@ final class HomeView extends ViewGroup implements Choreographer.FrameCallback, H
             night = want ? 1 : 0;
             nightAt = 0;
             nightChanged();
+        }
+        if (clockMode() && !Photos.on(getContext())) {
+            Backdrop b = Photos.clockBackdrop(getContext(), nightTarget, ownReady);
+            if (b != null && b != bgTo) {
+                showBackdrop(b);
+                wake();
+                sky.invalidate();
+                platter.invalidate();
+            }
         }
     }
 
@@ -975,16 +956,15 @@ final class HomeView extends ViewGroup implements Choreographer.FrameCallback, H
         lQuote.setColor(tone(L_FAINT, 0xB8FFFFFF));
         lTip.setColor(tone(L_INK, WHITE));
         lDate.setColor(0xEBFFFFFF);
-        lClock.setColor(0xF2FFFFFF);
-        lWeatherTemp.setColor(0xF2FFFFFF);
-        lWeather.setColor(0xCCFFFFFF);
+        lClock.setColor(0xFFFFFFFF);
+        lWeatherTemp.setColor(0xFFFFFFFF);
+        lWeather.setColor(0xD9FFFFFF);
         lClockQuote.setColor(0xC7FFFFFF);
     }
 
     private boolean tickBackgroundFade(long up) {
         if (bgFadeAt == 0) return false;
         float e = fadeEase(bgFadeAt, up);
-        if (clockMode() && clockGlassShader != null) heroDirty = true;
         if (bgTo != null && bgFrom != null && glassOf(bgFrom) != null && glassOf(bgTo) != null) {
             if (drawerLayer.getVisibility() == VISIBLE || toast != null) {
                 int[] from = frostOf(bgFrom), to = frostOf(bgTo);
@@ -996,7 +976,6 @@ final class HomeView extends ViewGroup implements Choreographer.FrameCallback, H
         if (e >= 1) {
             bgFadeAt = 0;
             bgFrom = null;
-            bindClockGlassPhotos();
             if (bgTo == null) {
                 neutralGlass();
             } else {
@@ -1208,7 +1187,7 @@ final class HomeView extends ViewGroup implements Choreographer.FrameCallback, H
         String line = clock ? playingClock : playingTab;
         if (line != null) {
             float cap = clock ? playingClockCap : playingTabCap, gap = cap * 0.6f;
-            float base = clock ? (L_CLOCK_TOP * k + 239 * s) : L_TABBAR_TOP * k + (L_TABBAR_H * s) / 2 + cap / 2;
+            float base = clock ? (L_CLOCK_TOP * k + 265 * s) : L_TABBAR_TOP * k + (L_TABBAR_H * s) / 2 + cap / 2;
             float x = clock ? MARGIN * k : right - playingTabWidth - gap - NowPlaying.barsWidth(cap);
             NowPlaying.drawBars(c, x, base, cap, text, SystemClock.uptimeMillis() < barsUntil, barRect);
             c.drawText(line, x + NowPlaying.barsWidth(cap) + gap, base, text);
@@ -2404,9 +2383,14 @@ final class HomeView extends ViewGroup implements Choreographer.FrameCallback, H
             cardBgPending = false;
             lastBackdropPick = null;
             if (!cards.isEmpty()) cards = new ArrayList<>();
-            Backdrop b = bgTo == null ? Photos.clockBackdropNow(getContext(), ownReady)
-                    : Photos.clockBackdrop(getContext(), ownReady);
-            if (b != null) showBackdrop(b);
+            Backdrop b = bgTo == null ? Photos.clockBackdropNow(getContext(), nightTarget, ownReady)
+                    : Photos.clockBackdrop(getContext(), nightTarget, ownReady);
+            if (b != null && b != bgTo) {
+                showBackdrop(b);
+                wake();
+                sky.invalidate();
+                platter.invalidate();
+            }
             heroDirty = true;
             return;
         }
@@ -2662,7 +2646,7 @@ final class HomeView extends ViewGroup implements Choreographer.FrameCallback, H
     private void drawLightImage(Canvas c, Backdrop b, float alpha) {
         if (b.photo) {
             drawImage(c, b.lightImage, alpha);
-            if (night > 0.001f) {
+            if (!b.themed && night > 0.001f) {
                 fill.setShader(null);
                 fill.setColorFilter(null);
                 fill.setColor(Ui.alpha(0xFF0A0A12, 0.36f * night * alpha));
@@ -2754,33 +2738,12 @@ final class HomeView extends ViewGroup implements Choreographer.FrameCallback, H
 
     private void drawClock(Canvas c) {
         float x = MARGIN * k;
-        if (!clockText.isEmpty() && !clockText.equals(clockGlassFor)) buildClockGlass(clockText);
         c.drawText(dateText, x - Ui.leftBearing(lDate, dateText), L_DATE_BASE * k, lDate);
-        GlassClock g = clockGlass;
-        if (g != null && clockGlassShader != null && bgTo != null && bgTo.clockFrost != null) {
-            clockShadowPaint.setAlpha(140);
-            c.drawBitmap(g.shadow, g.x, g.y + 6 * s, clockShadowPaint);
-            float scaleTo = (float) w / bgTo.clockFrost.getWidth();
-            if (bgFadeAt != 0 && bgFrom != null && bgFrom.clockFrost != null) {
-                float e = fadeEase(bgFadeAt, SystemClock.uptimeMillis());
-                float scaleFrom = (float) w / bgFrom.clockFrost.getWidth();
-                clockGlassShader.setFloatUniform("placeA", 0, 0, scaleFrom);
-                clockGlassShader.setFloatUniform("placeB", 0, 0, scaleTo);
-                clockGlassShader.setFloatUniform("mixB", e);
-            } else {
-                clockGlassShader.setFloatUniform("placeA", 0, 0, scaleTo);
-                clockGlassShader.setFloatUniform("placeB", 0, 0, scaleTo);
-                clockGlassShader.setFloatUniform("mixB", 0);
-            }
-            clockGlassShader.setFloatUniform("origin", g.x, g.y);
-            clockGlassShader.setFloatUniform("ink", g.inkTop, g.inkHeight);
-            clockGlassShader.setFloatUniform("refraction", 14 * s);
-            clockGlassShader.setFloatUniform("specular", 1);
-            clockGlassShader.setFloatUniform("alpha", 1);
-            c.drawRect(g.x, g.y, g.x + g.cover.getWidth(), g.y + g.cover.getHeight(), clockGlassPaint);
-        } else if (!clockText.isEmpty()) {
+        float clockBottom = L_CLOCK_TOP * k;
+        if (!clockText.isEmpty()) {
             lClock.getTextBounds(clockText, 0, clockText.length(), clockInk);
             c.drawText(clockText, x - clockInk.left, L_CLOCK_TOP * k - clockInk.top, lClock);
+            clockBottom += clockInk.height();
         }
         HomeData.Weather wx = data.weather;
         if (!Prefs.weather() || Double.isNaN(wx.temp)) return;
@@ -2791,58 +2754,14 @@ final class HomeView extends ViewGroup implements Choreographer.FrameCallback, H
             weatherTempText = HomeData.degrees(wx.temp);
             weatherLine = HomeData.condition(wx.code, wx.isDay) + "   " + HomeData.highLow(wx, "  ");
         }
-        float size = 40 * s, base = L_CLOCK_TOP * k + 185 * s;
+        float gap = (L_CLOCK_TOP - L_DATE_BASE) * k;
+        float size = 40 * s, base = clockBottom + gap + Ui.cap(lWeatherTemp);
         String symbol = Symbols.weather(wx.code, wx.isDay);
         float sw = Symbols.width(getContext(), symbol, size);
         Symbols.draw(getContext(), c, symbol, x + sw / 2, base - Ui.halfCap(lWeatherTemp), size, 0xEBFFFFFF);
         float tx = x + sw + 16 * s;
         c.drawText(weatherTempText, tx, base, lWeatherTemp);
         c.drawText(weatherLine, tx + lWeatherTemp.measureText(weatherTempText) + 18 * s, base, lWeather);
-    }
-
-    private void bindClockGlassPhotos() {
-        if (clockGlassShader == null || bgTo == null || bgTo.clockFrostShader == null) return;
-        if (bgFadeAt != 0 && bgFrom != null && bgFrom.clockFrostShader != null) {
-            clockGlassShader.setInputShader("imageA", bgFrom.clockFrostShader);
-            clockGlassShader.setInputShader("imageB", bgTo.clockFrostShader);
-        } else {
-            clockGlassShader.setInputShader("imageA", bgTo.clockFrostShader);
-            clockGlassShader.setInputShader("imageB", bgTo.clockFrostShader);
-        }
-    }
-
-    /** Always builds Liquid Glass clock bitmaps off the main thread; falls back to `lClock` for the first frame. */
-    private void buildClockGlass(String text) {
-        clockGlassFor = text;
-        if (clockGlassShader == null || text.isEmpty() || w == 0) return;
-        final Paint paint = new Paint(lClock);
-        paint.setShader(null);
-        paint.clearShadowLayer();
-        paint.setColor(0xFFFFFFFF);
-        final float left = MARGIN * k, top = L_CLOCK_TOP * k, scale = s;
-        final int gen = ++clockGlassGen;
-        LOADER.execute(() -> {
-            try {
-                final GlassClock g = GlassClock.make(text, paint, left, top, scale, false);
-                handler.post(() -> {
-                    if (gen != clockGlassGen || !text.equals(clockGlassFor)) {
-                        g.recycle();
-                        return;
-                    }
-                    final GlassClock old = clockGlass;
-                    clockGlass = g;
-                    clockGlassShader.setInputShader("slope", GlassClock.nearest(g.slope));
-                    clockGlassShader.setInputShader("cover", GlassClock.nearest(g.cover));
-                    bindClockGlassPhotos();
-                    heroDirty = true;
-                    heroLayer.invalidate();
-                    wake();
-                    if (old != null) handler.postDelayed(old::recycle, 1000);
-                });
-            } catch (Throwable t) {
-                AppLog.w("clock glass: " + t.getMessage());
-            }
-        });
     }
 
     private void drawLightCard(Canvas c, int i) {
