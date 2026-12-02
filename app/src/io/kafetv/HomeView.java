@@ -1925,6 +1925,9 @@ final class HomeView extends ViewGroup implements Choreographer.FrameCallback, H
             case ContextMenuPanel.ACTION_APP_SHELF:
                 if (app != null) toggleShelf(app);
                 break;
+            case ContextMenuPanel.ACTION_APP_CATEGORY:
+                if (app != null && app.pkg != null) cycleAppCategory(app);
+                break;
             case ContextMenuPanel.ACTION_APP_INFO:
                 if (app != null && app.pkg != null) {
                     click.open();
@@ -1949,6 +1952,34 @@ final class HomeView extends ViewGroup implements Choreographer.FrameCallback, H
                 click.move();
                 break;
         }
+    }
+
+    private void cycleAppCategory(final HomeApps.Item it) {
+        if (it == null || it.pkg == null) return;
+        final Context c = getContext().getApplicationContext();
+        String next = HomeApps.nextCategory(HomeApps.categoryFor(c, it.pkg));
+        Prefs.setAppCategory(it.pkg, next);
+        click.open();
+        showToast(HomeApps.categoryLabel(next));
+        LOADER.execute(() -> {
+            try {
+                final List<HomeApps.Item> o = HomeApps.others(c);
+                handler.post(() -> {
+                    int keep = 0;
+                    for (int i = 0; i < o.size(); i++) {
+                        if (it.pkg.equals(o.get(i).pkg)) { keep = i; break; }
+                    }
+                    sheet.setItems(o);
+                    if (sheet.open) {
+                        sheet.index = keep;
+                        sheet.retarget(false);
+                    }
+                    wake();
+                });
+            } catch (Throwable t) {
+                AppLog.w("category reload: " + t.getMessage());
+            }
+        });
     }
 
     private void toggleShelf(final HomeApps.Item it) {

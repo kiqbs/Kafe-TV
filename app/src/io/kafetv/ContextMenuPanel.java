@@ -20,8 +20,8 @@ final class ContextMenuPanel {
     private static final float W = 720, PAD = 44, INSET = 16, ROW = 76, STEP = 80, R = 36;
     static final int ACTION_CANCEL = 0, ACTION_WATCH_HIDE = 1, ACTION_WATCH_OPEN = 2,
             ACTION_APP_OPEN = 3, ACTION_APP_SHELF = 4, ACTION_APP_INFO = 5, ACTION_APP_UNINSTALL = 6,
-            ACTION_SHELF_MOVE = 7;
-    private static final int MAX_OPTIONS = 5;
+            ACTION_SHELF_MOVE = 7, ACTION_APP_CATEGORY = 8;
+    private static final int MAX_OPTIONS = 6;
 
     private final HomeView host;
     private final View layer;
@@ -126,6 +126,10 @@ final class ContextMenuPanel {
                     count = 0;
                     addOption(Ui.tr("Open the app"), ACTION_APP_OPEN, false);
                     addOption(onShelf ? Ui.tr("Remove from shelf") : Ui.tr("Add to shelf"), ACTION_APP_SHELF, false);
+                    if (app.pkg != null) {
+                        addOption(Ui.tr("Category") + ": " + HomeApps.categoryLabel(HomeApps.categoryFor(c, app.pkg)),
+                                ACTION_APP_CATEGORY, false);
+                    }
                     if (hasInfo) addOption(Ui.tr("App info"), ACTION_APP_INFO, false);
                     if (canUninstall) addOption(Ui.tr("Uninstall"), ACTION_APP_UNINSTALL, true);
                     addOption(Ui.tr("Cancel"), ACTION_CANCEL, false);
