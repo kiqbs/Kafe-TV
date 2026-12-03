@@ -12,8 +12,11 @@ public class App extends Application {
         Prefs.init(this);
         Place.init(this);
         if (!isHomeProcess()) return;
-        if (Prefs.topContent().equals(Prefs.TOP_NONE) || !Recs.hasKey(this)) Photos.warmClock(this);
-        else Recs.get(this).warmInitial();
+        if (Prefs.topContent().equals(Prefs.TOP_NONE) || !Recs.hasKey(this)) {
+            Photos.warmClock(this, HomeData.get(this).isNight(System.currentTimeMillis()));
+        } else {
+            Recs.get(this).warmInitial();
+        }
     }
 
     /** True only in the :home process so :keys, :sleep and ModeJob don't warm UI bitmaps. */

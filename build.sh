@@ -3,10 +3,27 @@
 # Needs a JDK (17+) and the Android SDK command-line tools (build-tools 34+, platform android-34). See README.md.
 #   ./build.sh             with config.properties (your city, your TMDB key)
 #   ./build.sh --generic   without it, as the APK on GitHub's releases: no key, and the TV's time zone gives the city
+#   ./build.sh --lite      lightweight build (clock + default wallpaper + apps only, no TMDB/weather/AirPlay)
+#   ./build.sh --all       builds both KafeTV.apk and KafeTV-Lite.apk
 set -euo pipefail
 cd "$(dirname "$0")"
 GENERIC=false
-for arg in "$@"; do [ "$arg" = "--generic" ] && GENERIC=true; done
+LITE=false
+ALL=false
+for arg in "$@"; do
+  case "$arg" in
+    --generic) GENERIC=true ;;
+    --lite) LITE=true ;;
+    --all) ALL=true ;;
+  esac
+done
+
+if $ALL; then
+  EXTRA=(); $GENERIC && EXTRA+=(--generic)
+  "$0" "${EXTRA[@]}"
+  "$0" "${EXTRA[@]}" --lite
+  exit 0
+fi
 
 # --- Tools
 SDK="${ANDROID_HOME:-${ANDROID_SDK_ROOT:-}}"
@@ -47,7 +64,7 @@ number() {
   [[ "$v" =~ ^-?[0-9]+(\.[0-9]+)?$ ]] || { echo "config.properties: $1 must be a number (got \"$v\")" >&2; exit 1; }
   printf '%s' "$v"
 }
-if $GENERIC; then
+if $GENERIC || $LITE; then
   LAT=""; LON=""; REGION=""
 else
   LAT="$(number latitude 40.7128)"
@@ -55,8 +72,9 @@ else
   REGION="$(prop tmdb_region '')"
 fi
 ASSIST=false; [ "$(prop disable_assistant false)" = "true" ] && ASSIST=true
-ANIMATION=false; [ "$(prop hide_animation false)" = "true" ] && ANIMATION=true
-SAVER=true; [ "$(prop screensaver true)" = "false" ] && SAVER=false
+ANIMATION=false; ! $LITE && [ "$(prop hide_animation false)" = "true" ] && ANIMATION=true
+SAVER=true; { $LITE || [ "$(prop screensaver true)" = "false" ]; } && SAVER=false
+OUT_APK="KafeTV.apk"; $LITE && OUT_APK="KafeTV-Lite.apk"
 
 rm -rf out && mkdir -p out/gen/io/kafetv out/classes
 cat > out/gen/io/kafetv/Config.java <<EOF
@@ -66,17 +84,18 @@ package io.kafetv;
 final class Config {
     private Config() {}
 
-    static final String TMDB_KEY = "$(prop tmdb_key '')";
-    static final String WATCHMODE_KEY = "$(prop watchmode_key '')";
-    static final String PLEX_URL = "$(prop plex_url '')";
-    static final String PLEX_TOKEN = "$(prop plex_token '')";
+    static final boolean LITE = $LITE;
+    static final String TMDB_KEY = "$( $LITE && printf '' || prop tmdb_key '' )";
+    static final String WATCHMODE_KEY = "$( $LITE && printf '' || prop watchmode_key '' )";
+    static final String PLEX_URL = "$( $LITE && printf '' || prop plex_url '' )";
+    static final String PLEX_TOKEN = "$( $LITE && printf '' || prop plex_token '' )";
     static final String TMDB_REGION = "$REGION";
     static final String LATITUDE = "$LAT";
     static final String LONGITUDE = "$LON";
-    static final String CITY = "$(prop city '')";
+    static final String CITY = "$( $LITE && printf '' || prop city '' )";
     static final String LANGUAGE = "$(prop language auto)";
     static final String TEMPERATURE = "$(prop temperature auto)";
-    static final String HIDE_SERVICES = "$(prop hide_services '')";
+    static final String HIDE_SERVICES = "$( $LITE && printf '' || prop hide_services '' )";
     static final String THEME = "$(prop theme auto)";
     static final boolean DISABLE_ASSISTANT = $ASSIST;
     static final boolean HIDE_ANIMATION = $ANIMATION;
@@ -85,10 +104,11 @@ final class Config {
 EOF
 
 # --- Build
+MIN_SDK=26; $LITE && MIN_SDK=25
 "$BT/aapt2" compile --dir app/res -o out/res.zip
 # Fonts uncompressed: Android reads them straight from the APK.
 "$BT/aapt2" link -o out/base.apk -I "$AJ" --manifest app/AndroidManifest.xml --java out/gen out/res.zip \
-  --min-sdk-version 26 --target-sdk-version 33 -A app/assets -0 ttf
+  --min-sdk-version "$MIN_SDK" --target-sdk-version 33 -A app/assets -0 ttf
 # Windows aapt2 packs assets with backslash separators ("assets/symbols\x.png") and Android
 # cannot find them: the home screen loses its icons and fonts. Rename the zip entries to "/".
 case "$(uname -s 2>/dev/null)" in
@@ -133,7 +153,7 @@ EOF
 esac
 # On Windows javac separates paths with ";", and d8, apksigner and NDK clang are .bat/.cmd files.
 CPSEP=:; BAT=; CMD=; case "$(uname -s 2>/dev/null)" in MINGW*|MSYS*|CYGWIN*) CPSEP=";"; BAT=.bat; CMD=.cmd; AJ="$(cygpath -m "$AJ")"; BT="$(cygpath -m "$BT")" ;; esac
-if [ -d "$SDK/ndk" ] && [ -d app/jni ]; then
+if ! $LITE && [ -d "$SDK/ndk" ] && [ -d app/jni ]; then
   NDK_VER="$(ls "$SDK/ndk" | sort -V | tail -1)"
   NDK_BIN="$(ls -d "$SDK/ndk/$NDK_VER"/toolchains/llvm/prebuilt/*/bin 2>/dev/null | head -1 || true)"
   if [ -n "$NDK_BIN" ]; then
@@ -146,7 +166,7 @@ if [ -d "$SDK/ndk" ] && [ -d app/jni ]; then
 fi
 "$JAVAC" -nowarn -Xlint:-options -source 8 -target 8 -bootclasspath "$AJ$CPSEP$BT/core-lambda-stubs.jar" -classpath "$AJ" \
   -encoding UTF-8 -d out/classes $(find app/src out/gen -name '*.java')
-"$BT/d8$BAT" --release --min-api 26 --lib "$AJ" --output out $(find out/classes -name '*.class')
+"$BT/d8$BAT" --release --min-api "$MIN_SDK" --lib "$AJ" --output out $(find out/classes -name '*.class')
 if command -v zip >/dev/null; then
   (cd out && zip -qj base.apk classes.dex && { [ ! -d lib ] || zip -qr0 base.apk lib; })
 else
@@ -163,12 +183,12 @@ fi # Git Bash has no zip
 if [ -n "${KAFETV_KEYSTORE:-}" ]; then
   [ -n "${KAFETV_KEYSTORE_PASS:-}" ] || { echo "KAFETV_KEYSTORE_PASS is empty"; exit 1; }
   "$BT/apksigner$BAT" sign --ks "$KAFETV_KEYSTORE" --ks-pass env:KAFETV_KEYSTORE_PASS --key-pass env:KAFETV_KEYSTORE_PASS \
-    --out KafeTV.apk out/aligned.apk
+    --out "$OUT_APK" out/aligned.apk
 else
   if [ ! -f kafetv.keystore ]; then
     "$KEYTOOL" -genkeypair -keystore kafetv.keystore -alias kafetv -keyalg RSA -keysize 2048 -validity 20000 \
       -storepass kafetv -keypass kafetv -dname "CN=Kafe TV" >/dev/null 2>&1
   fi
-  "$BT/apksigner$BAT" sign --ks kafetv.keystore --ks-pass pass:kafetv --key-pass pass:kafetv --out KafeTV.apk out/aligned.apk
+  "$BT/apksigner$BAT" sign --ks kafetv.keystore --ks-pass pass:kafetv --key-pass pass:kafetv --out "$OUT_APK" out/aligned.apk
 fi
-echo "Built KafeTV.apk ($(du -h KafeTV.apk | cut -f1)). Install: adb install -r KafeTV.apk"
+echo "Built $OUT_APK ($(du -h "$OUT_APK" | cut -f1)). Install: adb install -r $OUT_APK"

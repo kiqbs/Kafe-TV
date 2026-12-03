@@ -63,7 +63,7 @@ final class HomeApps {
 
     static final class Item {
         int kind;
-        String key, label, pkg, inputId, number;
+        String key, label, pkg, inputId, number, category;
         String uri;         // opens this address in the app instead of the app's home (a title's page)
         Intent intent;      // DEVICE: the TV maker's own screen it opens
         String symbol;      // icon for the shortcuts and special cards
@@ -198,15 +198,18 @@ final class HomeApps {
             it.kind = APP;
             it.pkg = pkg;
             if (d == null) {
-                // An app picked in Settings > Shelf that isn't in SHELF: its own name and TV art.
+                // An app picked in Settings > Shelf that isn't in SHELF: its own name and TV art, plus a lifted logo
+                // for dark mode (falls back to the card when the banner can't be split cleanly).
                 it.key = pkg;
                 it.label = ri != null ? String.valueOf(ri.loadLabel(pm)) : pkg;
                 it.setTile(appTile(c, null, pkg));
+                it.logo = shelfLogo(c, pkg, pkg, "tint", extract);
+                if (it.logo != null) it.logoInk = logoInk(pkg, it.logo);
             } else {
                 it.key = d[0];
                 it.label = d[1];
+                it.setTile(appTile(c, null, d[2]));
                 it.logo = shelfLogo(c, d[0], d[2], d[3], extract);
-                if (it.logo == null) it.setTile(appTile(c, d[0], d[2]));
                 if (it.logo != null) it.logoInk = logoInk(d[0], it.logo);
                 it.logoScale = Float.parseFloat(d[4]);
             }
@@ -529,6 +532,44 @@ final class HomeApps {
     }
 
     /** Installed, enabled TV apps (including those on the shelf and the TV's Settings), plus our own. */
+    static final String CAT_STREAMING = "streaming", CAT_GAMES = "games", CAT_APPS = "apps";
+
+    static String categoryFor(Context c, String pkg) {
+        if (pkg == null) return CAT_APPS;
+        String saved = Prefs.appCategory(pkg);
+        if (CAT_STREAMING.equals(saved) || CAT_GAMES.equals(saved) || CAT_APPS.equals(saved)) return saved;
+        try {
+            ApplicationInfo info = c.getPackageManager().getApplicationInfo(pkg, 0);
+            if ((info.flags & ApplicationInfo.FLAG_IS_GAME) != 0 || info.category == ApplicationInfo.CATEGORY_GAME) {
+                return CAT_GAMES;
+            }
+            if (known(pkg) != null || info.category == ApplicationInfo.CATEGORY_VIDEO
+                    || info.category == ApplicationInfo.CATEGORY_AUDIO) {
+                return CAT_STREAMING;
+            }
+        } catch (PackageManager.NameNotFoundException ignored) {
+        }
+        return CAT_APPS;
+    }
+
+    static String categoryLabel(String cat) {
+        if (CAT_STREAMING.equals(cat)) return Ui.tr("Streaming");
+        if (CAT_GAMES.equals(cat)) return Ui.tr("Games");
+        return Ui.tr("Apps");
+    }
+
+    static String nextCategory(String cat) {
+        if (CAT_STREAMING.equals(cat)) return CAT_GAMES;
+        if (CAT_GAMES.equals(cat)) return CAT_APPS;
+        return CAT_STREAMING;
+    }
+
+    private static int categoryRank(String cat) {
+        if (CAT_STREAMING.equals(cat)) return 0;
+        if (CAT_GAMES.equals(cat)) return 1;
+        return 2;
+    }
+
     static List<Item> others(Context c) {
         Set<String> skip = new HashSet<>();
         skip.addAll(java.util.Arrays.asList(LIVE_TV_APPS));
@@ -544,14 +585,19 @@ final class HomeApps {
             it.pkg = pkg;
             it.key = pkg;
             it.label = app[1];
+            it.category = categoryFor(c, pkg);
             it.setTile(appTile(c, null, pkg));
             items.add(it);
         }
-        Collections.sort(items, (a, b) -> a.label.toLowerCase(Locale.ROOT).compareTo(b.label.toLowerCase(Locale.ROOT)));
+        Collections.sort(items, (a, b) -> {
+            int cmp = Integer.compare(categoryRank(a.category), categoryRank(b.category));
+            return cmp != 0 ? cmp : a.label.toLowerCase(Locale.ROOT).compareTo(b.label.toLowerCase(Locale.ROOT));
+        });
         synchronized (TILES) {
             TILES.keySet().removeIf(k -> k.contains(".") && !seen.contains(k));
         }
         Item own = shortcut(SETTINGS, "kafetv-settings", "Kafe TV", null);
+        own.category = CAT_APPS;
         own.setTile(appTile(c, "kafetv-settings", c.getPackageName()));
         items.add(own);
         return items;
@@ -620,7 +666,7 @@ final class HomeApps {
                 intent = new Intent().setComponent(new ComponentName(a, SettingsActivity.class));
                 break;
             case ANDROID_SETTINGS:
-                intent = new Intent(Settings.ACTION_SETTINGS);
+                intent = tvSettingsIntent(a);
                 break;
             case DEVICE:
                 // A fresh task: else Back walks through whatever the maker's settings app had open before
@@ -784,7 +830,7 @@ final class HomeApps {
     // MARK: - Colored logos (shelf)
 
     /** Bump when the way logos are lifted changes (the ones saved on disk are redone). */
-    private static final int LOGO_VERSION = 3;
+    private static final int LOGO_VERSION = 4;
 
     private static Bitmap shelfLogo(Context c, String key, String pkg, String mode, boolean extract) {
         synchronized (LOGOS) {
@@ -960,8 +1006,7 @@ final class HomeApps {
         float area = (float) opaque / (w * h);
         if (area < 0.01f || area > 0.6f) return null;    // couldn't split the logo from the background: keep the card
         if (holes) fillHoles(out, w, h);
-        Bitmap logo = Bitmap.createBitmap(out, w, h, Bitmap.Config.ARGB_8888);
-        return trimLogo(logo);
+        return Bitmap.createBitmap(out, w, h, Bitmap.Config.ARGB_8888);
     }
 
     private static Drawable bannerDrawable(Context c, String pkg) {
@@ -1185,7 +1230,7 @@ final class HomeApps {
         } catch (PackageManager.NameNotFoundException | RuntimeException ignored) {
         }
         if (icon == null) return darkTile(TILE_W, TILE_H);
-        boolean adaptive = icon instanceof AdaptiveIconDrawable;
+        boolean adaptive = android.os.Build.VERSION.SDK_INT >= 26 && icon instanceof AdaptiveIconDrawable;
         // Drawn at the icon's own resolution (the whole tile, so the squircle's edge is smooth too), then filtered down.
         float drawn = TILE_H * (adaptive ? 0.56f * 1.5f : 0.46f);
         float k = detail(icon, drawn, drawn);
@@ -1195,8 +1240,26 @@ final class HomeApps {
         int size = Math.round(th * 0.56f);
         float left = (tw - size) / 2f, top = (th - size) / 2f;
         if (adaptive) {
-            // Adaptive icon: the layers in a squircle, like an Apple icon. Drawn apart, then filling an anti-aliased
-            // rounded rectangle (clipPath leaves stair-stepped corners).
+            Adaptive.draw(icon, canvas, size, left, top);
+        } else {
+            // Legacy icon (a free-form drawing with transparency): smaller, no frame.
+            int s = Math.round(th * 0.46f);
+            icon.setBounds((tw - s) / 2, (th - s) / 2, (tw + s) / 2, (th + s) / 2);
+            icon.draw(canvas);
+        }
+        return shrink(b, TILE_W, TILE_H);
+    }
+
+    /** Opens TV Settings (`com.android.tv.settings`) when present, else falls back to the system Settings intent. */
+    static Intent tvSettingsIntent(Context c) {
+        Intent tv = new Intent(Settings.ACTION_SETTINGS).setPackage("com.android.tv.settings");
+        if (tv.resolveActivity(c.getPackageManager()) != null) return tv;
+        return new Intent(Settings.ACTION_SETTINGS);
+    }
+
+    /** Only this class touches AdaptiveIconDrawable (API 26), so HomeApps still verifies on Android 7.1. */
+    private static final class Adaptive {
+        static void draw(Drawable icon, Canvas canvas, int size, float left, float top) {
             AdaptiveIconDrawable a = (AdaptiveIconDrawable) icon;
             Bitmap layers = Bitmap.createBitmap(size, size, Bitmap.Config.ARGB_8888);
             Canvas lc = new Canvas(layers);
@@ -1216,13 +1279,7 @@ final class HomeApps {
             canvas.drawRoundRect(x, y, x + size, y + size, size * 0.2237f, size * 0.2237f, p);
             p.setShader(null);
             layers.recycle();
-        } else {
-            // Legacy icon (a free-form drawing with transparency): smaller, no frame.
-            int s = Math.round(th * 0.46f);
-            icon.setBounds((tw - s) / 2, (th - s) / 2, (tw + s) / 2, (th + s) / 2);
-            icon.draw(canvas);
         }
-        return shrink(b, TILE_W, TILE_H);
     }
 
     /**

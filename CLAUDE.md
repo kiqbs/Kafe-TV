@@ -96,16 +96,14 @@ before you do it, and let them do the taps on the TV.
 ## Releases
 
 Every release carries `KafeTV.apk` for Google TV and Android TV, built with `./build.sh --generic` (no
-config.properties: no key, and `Place` takes the city, the currency and the region from the TV's time zone through
-`app/assets/zones.json`) and signed with the project's release key, which lives only on the owner's Mac
-(`~/.kafetv/release.keystore`, its password in the login Keychain as `kafetv-release-apk`):
-`KAFETV_KEYSTORE=~/.kafetv/release.keystore KAFETV_KEYSTORE_PASS="$(security find-generic-password -s
-kafetv-release-apk -w)" ./build.sh --generic`. Sign every release with that key: Android refuses an update signed
-by another, and people who built their own must uninstall it before installing the release.
+`config.properties`: no keys, and `Place` takes the city, currency and region from the TV's time zone through
+`app/assets/zones.json`) and signed with your release keystore kept outside the repository:
+`KAFETV_KEYSTORE=/path/to/release.keystore KAFETV_KEYSTORE_PASS="<password>" ./build.sh --generic`.
+Sign every release with the same key: Android refuses an update signed by another key, and people who built their own
+must uninstall it before installing a release.
 
-Keep the Android release asset named `KafeTV.apk`, sign it with the project's key, and raise `versionName` and `versionCode` (Android
-refuses a lower one). Before uploading, `apksigner verify --print-certs KafeTV.apk` must show the release certificate
-(`b85d4ff69cb42bfb1837ee0279506363954470b16402a4165f2f095886d19204`).
+Keep the Android release asset named `KafeTV.apk`, raise `versionName` and `versionCode` (Android refuses a lower one),
+and verify the signature with `apksigner verify --print-certs KafeTV.apk` before uploading.
 
 ## Adapting it to another TV
 

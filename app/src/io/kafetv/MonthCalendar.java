@@ -90,13 +90,13 @@ final class MonthCalendar {
 
     void makePaints(float k) {
         this.k = k;
-        dayPaint = Ui.numbers(Ui.medium, 21 * k, 0xEBFFFFFF);
+        dayPaint = Ui.numbers(Ui.medium, 23 * k, 0xEBFFFFFF);
         dayPaint.setTextAlign(Paint.Align.CENTER);
-        weekPaint = Ui.text(Ui.semibold, 17 * k, 0xADFFFFFF);
+        weekPaint = Ui.text(Ui.semibold, 20 * k, 0xADFFFFFF);
         weekPaint.setTextAlign(Paint.Align.CENTER);
-        holidayDayPaint = Ui.numbers(Ui.semibold, 20 * k, 0xF2FFFFFF);
-        holidayNamePaint = Ui.text(Ui.medium, 20 * k, 0xCCFFFFFF);
-        todayTextPaint = Ui.numbers(Ui.semibold, 21 * k, HomeView.INK);
+        holidayDayPaint = Ui.numbers(Ui.semibold, 23 * k, 0xF2FFFFFF);
+        holidayNamePaint = Ui.text(Ui.medium, 23 * k, 0xCCFFFFFF);
+        todayTextPaint = Ui.numbers(Ui.semibold, 23 * k, HomeView.INK);
         todayTextPaint.setTextAlign(Paint.Align.CENTER);
         dotPaint = new Paint(Paint.ANTI_ALIAS_FLAG);
     }

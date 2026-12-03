@@ -355,6 +355,7 @@ final class Recs {
     private static volatile int keyVersion = -1;
 
     static String key() {
+        if (Config.LITE) return "";
         int version = Prefs.version;
         if (version != keyVersion) {
             String given = Prefs.tmdbKey();
@@ -606,7 +607,7 @@ final class Recs {
     }
 
     void refreshIfStale() {
-        if (!hasKey(context) || fetching) return;
+        if (Config.LITE || !hasKey(context) || fetching) return;
         long now = System.currentTimeMillis();
         long stamp = sourceStamp();
         boolean newKey = stamp != keyStamp;
@@ -704,6 +705,21 @@ final class Recs {
     private int imageCacheLimit(int activeCount) {
         int base = Ui.SMALL_MEMORY ? Prefs.cards() * 2 + 4 : Prefs.cards() * 4 + 6;
         return Math.max(activeCount, base);
+    }
+
+    /** Caps how many cached entries retain full background/glass arrays; older ones downgrade to card-only. */
+    private void trimFullBackdrops(String keepKey) {
+        int maxFull = Ui.SMALL_MEMORY ? 2 : 3;
+        int full = 0;
+        for (Backdrop b : images.values()) if (b.hasBackground()) full++;
+        if (full <= maxFull) return;
+        for (Map.Entry<String, Backdrop> e : images.entrySet()) {
+            if (full <= maxFull) break;
+            if (!e.getKey().equals(keepKey) && e.getValue().hasBackground()) {
+                e.setValue(e.getValue().withoutBackground());
+                full--;
+            }
+        }
     }
 
     private void retainActiveImages() {
@@ -980,9 +996,12 @@ final class Recs {
         if (genres != null && genres.length() > 0) {
             parts.add(genre(genres.getJSONObject(0).optString("name")));
         }
+        String date = o.optString(p.kind.equals("movie") ? "release_date" : "first_air_date", "");
+        if (date.length() >= 4) parts.add(date.substring(0, 4));
         String length = p.kind.equals("movie") ? runtime(o.optInt("runtime")) : seasons(o.optInt("number_of_seasons"));
         if (length != null) parts.add(length);
-        String date = o.optString(p.kind.equals("movie") ? "release_date" : "first_air_date", "");
+        String rating = ratingText(o.optDouble("vote_average", 0));
+        if (rating != null) parts.add(rating);
         boolean released = !date.isEmpty() && date.compareTo(day(0)) <= 0
                 && (!p.kind.equals("movie") || "Released".equals(o.optString("status", "Released")));
         JSONObject wp = o.optJSONObject("watch/providers");
@@ -1006,9 +1025,17 @@ final class Recs {
         }
         if (p.app != null) parts.add(SERVICE_NAME.get(p.app));
         p.meta = String.join(" · ", parts);
-        String ov = o.optString("overview", "").trim();
-        if (!ov.isEmpty()) p.overview = ov;
+        p.overview = cleanOverview(o.optString("overview", ""));
         p.detailed = true;
+    }
+
+    static String ratingText(double voteAverage) {
+        return voteAverage > 0.05 ? String.format(Locale.US, "★ %.1f", voteAverage) : null;
+    }
+
+    static String cleanOverview(String s) {
+        if (s == null || s.isEmpty()) return "";
+        return s.replace('\n', ' ').replace('\r', ' ').replaceAll("\\s+", " ").trim();
     }
 
     String localizedTitle(Pick p, JSONObject o) {
@@ -1285,6 +1312,7 @@ final class Recs {
                 if (current == null || !current.hasBackground() || backdrop.hasBackground()) {
                     images.put(key, backdrop);
                 }
+                if (backdrop.hasBackground()) trimFullBackdrops(key);
                 if (poster != null) posters.put(key, poster);
                 int maxImages = imageCacheLimit(0);
                 while (images.size() > maxImages) images.remove(images.keySet().iterator().next());
