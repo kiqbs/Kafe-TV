@@ -279,6 +279,7 @@ final class WatchEnricher {
         String length = kind.equals("movie") ? Recs.runtime(o.optInt("runtime")) : Recs.seasons(o.optInt("number_of_seasons"));
         if (length != null) parts.add(length);
         p.meta = String.join(" · ", parts);
+        p.overview = o.optString("overview", "").trim();
         p.detailed = true;
         return p;
     }
@@ -302,6 +303,7 @@ final class WatchEnricher {
             p.backdrop = back.isEmpty() ? null : back;
             p.poster = o.optString("poster", "");
             p.meta = o.optString("meta", "");
+            p.overview = o.optString("overview", "");
             p.detailed = true;
             return p.title.isEmpty() ? null : p;
         } catch (Exception e) {
@@ -317,7 +319,8 @@ final class WatchEnricher {
                     .put("title", p.title)
                     .put("backdrop", p.backdrop == null ? "" : p.backdrop)
                     .put("poster", p.poster == null ? "" : p.poster)
-                    .put("meta", p.meta == null ? "" : p.meta);
+                    .put("meta", p.meta == null ? "" : p.meta)
+                    .put("overview", p.overview == null ? "" : p.overview);
             SharedPreferences.Editor e = cache.edit().putString("cw:" + lookupKey, o.toString());
             int cwCount = 0;
             Map<String, ?> all = cache.getAll();

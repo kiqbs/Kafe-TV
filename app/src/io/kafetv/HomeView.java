@@ -73,8 +73,8 @@ final class HomeView extends ViewGroup implements Choreographer.FrameCallback, H
     /** Dedicated thread for Continue Watching queries so they never wait behind HomeApps / PackageManager scans. */
     private static final ExecutorService WATCH_LOADER = Executors.newSingleThreadExecutor();
 
-    private static final float L_TITLE_BASE = 114, L_TABBAR_TOP = 142, L_TABBAR_H = 68, L_CARDS_TOP = 252, L_CARD_H = 450;
-    private static final float L_TALL_W = 320, L_CARD_GAP = 40, L_BUTTON = 68, L_BUTTON_GAP = 20, L_BUTTON_CY = 90;
+    private static final float L_TITLE_BASE = 114, L_TABBAR_TOP = 142, L_TABBAR_H = 68, L_CARDS_TOP = 252, L_CARD_H = 460;
+    private static final float L_CARD_GAP = 40, L_BUTTON = 68, L_BUTTON_GAP = 20, L_BUTTON_CY = 90;
     private static final float L_PLATTER_BOTTOM = 1020, L_TILE_H = 126;
     private static final float L_DATE_BASE = 90, L_CLOCK_TOP = 122;
     private static final int MAX_TABS = 4, TOP_SEARCH = MAX_TABS + HomeApps.MAX_TOP;
@@ -143,12 +143,15 @@ final class HomeView extends ViewGroup implements Choreographer.FrameCallback, H
     // Cached card text & shader matrices so settled cards never allocate or recompute in onDraw
     private final Recs.Pick[] fittedCardPick = new Recs.Pick[Recs.MAX_CARDS];
     private final String[] fittedCardMetaSrc = new String[Recs.MAX_CARDS];
+    private final String[] fittedCardOverviewSrc = new String[Recs.MAX_CARDS];
     private final int[] fittedCardW = new int[Recs.MAX_CARDS];
     private final String[] fittedCardTitle = new String[Recs.MAX_CARDS];
     private final String[] fittedCardMeta = new String[Recs.MAX_CARDS];
+    private final StaticLayout[] fittedCardSynopsis = new StaticLayout[Recs.MAX_CARDS];
     private float[] sheenW = new float[Recs.MAX_CARDS], sheenH = new float[Recs.MAX_CARDS];
 
     private Paint lTitle, lHeaderClock, lTab, lTabOn, lCardTitle, lCardMeta, lQuote, lTip, lDate, lClock, lWeather, lWeatherTemp, lClockQuote;
+    private TextPaint lCardSynopsis;
     private Shader lightGradient;
     private final RuntimeShader clockGlassShader;
     private final Paint clockGlassPaint = new Paint();
@@ -598,7 +601,7 @@ final class HomeView extends ViewGroup implements Choreographer.FrameCallback, H
         int width = MeasureSpec.getSize(widthSpec), height = MeasureSpec.getSize(heightSpec);
         float kk = width / 1920f;
         measure(sky, width, height);
-        measure(heroLayer, width, Math.round(790 * kk));
+        measure(heroLayer, width, Math.round(850 * kk));
         measure(status, Math.round(1160 * kk), Math.round(240 * kk));
         measure(platter, width, Math.round(320 * kk));
         measure(tiles, width, Math.round(270 * kk));
@@ -642,7 +645,7 @@ final class HomeView extends ViewGroup implements Choreographer.FrameCallback, H
         s = k * Ui.SCALE;
         screen.set(0, 0, w, h);
         scene.setSize(w, h);
-        watchArt.setScale(s);
+        watchArt.setScale(k);
         makePaints();
         clockMinute = -1;
         updateClock();
@@ -666,6 +669,7 @@ final class HomeView extends ViewGroup implements Choreographer.FrameCallback, H
         lCardTitle = Ui.text(Ui.semibold, 31 * s, L_INK);
         lCardTitle.setLetterSpacing(0.012f);
         lCardMeta = Ui.text(Ui.medium, 25 * s, L_DIM);
+        lCardSynopsis = new TextPaint(Ui.text(Ui.regular, 20 * s, L_DIM));
         lQuote = Ui.numbers(Ui.regular, 21 * s, L_FAINT);
         lTip = Ui.text(Ui.semibold, 25 * s, L_INK);
         lTip.setTextAlign(Paint.Align.CENTER);
@@ -844,6 +848,7 @@ final class HomeView extends ViewGroup implements Choreographer.FrameCallback, H
                     || !Objects.equals(x.title, y.title)
                     || !Objects.equals(x.backdrop, y.backdrop)
                     || !Objects.equals(x.meta, y.meta)
+                    || !Objects.equals(x.overview, y.overview)
                     || (x.watch == null) != (y.watch == null)) return false;
             if (x.watch != null && (!x.watch.pkg.equals(y.watch.pkg)
                     || !Objects.equals(x.watch.intent, y.watch.intent))) return false;
@@ -967,6 +972,7 @@ final class HomeView extends ViewGroup implements Choreographer.FrameCallback, H
         lTabOn.setColor(tone(L_INK, WHITE));
         lCardTitle.setColor(tone(L_INK, WHITE));
         lCardMeta.setColor(tone(L_DIM, 0xFF98989D));
+        lCardSynopsis.setColor(tone(L_DIM, 0xFF98989D));
         lQuote.setColor(tone(L_FAINT, 0xB8FFFFFF));
         lTip.setColor(tone(L_INK, WHITE));
         lDate.setColor(0xEBFFFFFF);
@@ -1412,7 +1418,7 @@ final class HomeView extends ViewGroup implements Choreographer.FrameCallback, H
         boolean topChanged = aim(topFocus, !openSheet && zone == Z_TOP ? topIndex : -1, snap);
         boolean heroChanged = aim(cardFocus, !openSheet && zone == Z_CARDS ? cardIndex : -1, snap) | topChanged;
         heroChanged |= aim(cardOpen, cardIndex, snap);
-        float scrollTo = Math.max(0, cardIndex - 3);
+        float scrollTo = Math.max(0, cardIndex - 2);
         heroChanged |= cardScroll.target != scrollTo;
         cardScroll.target = scrollTo;
         if (snap) cardScroll.snap(scrollTo);
@@ -2362,8 +2368,9 @@ final class HomeView extends ViewGroup implements Choreographer.FrameCallback, H
     }
 
     private void layoutCards() {
-        float top = L_CARDS_TOP * k, ch = L_CARD_H * s, g = L_CARD_GAP * s, tall = L_TALL_W * s;
-        float wide = (CONTENT_R - MARGIN) * k - 3 * tall - 3 * g, x = MARGIN * k - cardScroll.value * (tall + g);
+        float top = L_CARDS_TOP * k, ch = L_CARD_H * k, g = L_CARD_GAP * s;
+        float tall = ch * 2f / 3f, wide = ch * 16f / 9f;
+        float x = MARGIN * k - cardScroll.value * (tall + g);
         for (int i = 0; i < Recs.MAX_CARDS; i++) {
             float cw = Math.max(tall * 0.5f, tall + (wide - tall) * cardOpen[i].value);
             cardRects[i].set(x, top, x + cw, top + ch);
@@ -2859,34 +2866,55 @@ final class HomeView extends ViewGroup implements Choreographer.FrameCallback, H
             rim.setAlpha(255);
             c.restore();
         }
-        if (p == null || base.left < 0 || base.left > (CONTENT_R - 100) * k) return;
-        int intW = Math.round(bw);
-        if (fittedCardPick[i] != p || fittedCardW[i] != intW || !Objects.equals(fittedCardMetaSrc[i], p.meta)) {
+        float maxTextW = Math.min(bw, CONTENT_R * k - base.left);
+        if (p == null || base.left < 0 || maxTextW < 40 * s) return;
+        int intW = Math.round(maxTextW);
+        if (fittedCardPick[i] != p || fittedCardW[i] != intW || !Objects.equals(fittedCardMetaSrc[i], p.meta)
+                || !Objects.equals(fittedCardOverviewSrc[i], p.overview)) {
             fittedCardPick[i] = p;
             fittedCardMetaSrc[i] = p.meta;
+            fittedCardOverviewSrc[i] = p.overview;
             fittedCardW[i] = intW;
             fitPaint.set(lCardTitle);
             String rawTitle = p.title == null ? "" : p.title;
-            fittedCardTitle[i] = TextUtils.ellipsize(rawTitle, fitPaint, bw, TextUtils.TruncateAt.END).toString();
+            fittedCardTitle[i] = TextUtils.ellipsize(rawTitle, fitPaint, maxTextW, TextUtils.TruncateAt.END).toString();
             if (p.meta != null && !p.meta.isEmpty()) {
                 fitPaint.set(lCardMeta);
-                fittedCardMeta[i] = TextUtils.ellipsize(p.meta, fitPaint, bw, TextUtils.TruncateAt.END).toString();
+                fittedCardMeta[i] = TextUtils.ellipsize(p.meta, fitPaint, maxTextW, TextUtils.TruncateAt.END).toString();
             } else {
                 fittedCardMeta[i] = "";
+            }
+            if (p.overview != null && !p.overview.isEmpty() && intW > 0) {
+                fittedCardSynopsis[i] = StaticLayout.Builder.obtain(p.overview, 0, p.overview.length(), lCardSynopsis, intW)
+                        .setMaxLines(2)
+                        .setEllipsize(TextUtils.TruncateAt.END)
+                        .setLineSpacing(0f, 1.15f)
+                        .build();
+            } else {
+                fittedCardSynopsis[i] = null;
             }
         }
         Paint titleP = f > 0.5f ? lCardTitle : lTab;
         int origTitleColor = titleP.getColor();
         if (f > 0.01f && f < 0.99f) titleP.setColor(Ui.blend(lTab.getColor(), lCardTitle.getColor(), f));
         else if (f <= 0.01f) titleP.setColor(Ui.blend(lTab.getColor(), lCardTitle.getColor(), 0.55f));
-        c.drawText(fittedCardTitle[i], base.left, base.bottom + 46 * s, titleP);
+        c.drawText(fittedCardTitle[i], base.left, base.bottom + 42 * s, titleP);
         titleP.setColor(origTitleColor);
         if (!fittedCardMeta[i].isEmpty()) {
             float metaAlpha = Math.max(0.55f, open);
             int a = lCardMeta.getAlpha();
             lCardMeta.setAlpha(Math.round(a * metaAlpha));
-            c.drawText(fittedCardMeta[i], base.left, base.bottom + 80 * s, lCardMeta);
+            c.drawText(fittedCardMeta[i], base.left, base.bottom + 72 * s, lCardMeta);
             lCardMeta.setAlpha(a);
+        }
+        if (fittedCardSynopsis[i] != null && open > 0.01f) {
+            int a = lCardSynopsis.getAlpha();
+            lCardSynopsis.setAlpha(Math.round(a * open * 0.85f));
+            c.save();
+            c.translate(base.left, base.bottom + 82 * s);
+            fittedCardSynopsis[i].draw(c);
+            c.restore();
+            lCardSynopsis.setAlpha(a);
         }
     }
 

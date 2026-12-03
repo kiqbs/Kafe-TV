@@ -50,7 +50,7 @@ final class Recs {
     static final class Pick {
         int id;
         String kind;            // "movie" or "tv"
-        String title, backdrop, poster, meta = "", app, pkg;
+        String title, backdrop, poster, meta = "", overview = "", app, pkg;
         String link;
         String imdb;
         boolean detailed;
@@ -65,6 +65,7 @@ final class Recs {
             c.backdrop = backdrop;
             c.poster = poster;
             c.meta = meta;
+            c.overview = overview;
             c.app = app;
             c.pkg = pkg;
             c.link = link;
@@ -103,7 +104,7 @@ final class Recs {
     private static final String POSTERS = "https://image.tmdb.org/t/p/w500";
     private static final int ANIMATION = 16;
     private static final long LIST_EVERY = 6 * 3600_000L;
-    private static final int CACHE_VERSION = 6;
+    private static final int CACHE_VERSION = 7;
     private static final int MANHA = 0, TARDE = 1, NOITE = 2;
 
     private static final String[][] SERVICES = {
@@ -933,6 +934,7 @@ final class Recs {
         p.title = o.optString(kind.equals("movie") ? "title" : "name");
         p.backdrop = backdrop;
         p.poster = o.isNull("poster_path") ? "" : o.optString("poster_path");
+        p.overview = o.optString("overview", "").trim();
         list.add(p);
     }
 
@@ -1004,6 +1006,8 @@ final class Recs {
         }
         if (p.app != null) parts.add(SERVICE_NAME.get(p.app));
         p.meta = String.join(" · ", parts);
+        String ov = o.optString("overview", "").trim();
+        if (!ov.isEmpty()) p.overview = ov;
         p.detailed = true;
     }
 
@@ -1383,7 +1387,8 @@ final class Recs {
                 a.put(new JSONObject().put("id", p.id).put("kind", p.kind).put("title", p.title).put("backdrop", p.backdrop)
                         .put("poster", p.poster == null ? "" : p.poster).put("imdb", p.imdb == null ? "" : p.imdb)
                         .put("link", p.link == null ? "" : p.link)
-                        .put("meta", p.meta).put("app", p.app == null ? "" : p.app).put("pkg", p.pkg == null ? "" : p.pkg)
+                        .put("meta", p.meta).put("overview", p.overview == null ? "" : p.overview)
+                        .put("app", p.app == null ? "" : p.app).put("pkg", p.pkg == null ? "" : p.pkg)
                         .put("detailed", p.detailed));
             }
             SharedPreferences.Editor e = cache.edit().putString("picks", a.toString()).putInt("period", period).putLong("listAt", listAt)
@@ -1413,6 +1418,7 @@ final class Recs {
             p.imdb = o.optString("imdb").isEmpty() ? null : o.optString("imdb");
             p.link = o.optString("link").isEmpty() ? null : o.optString("link");
             p.meta = o.optString("meta");
+            p.overview = o.optString("overview", "");
             p.app = o.optString("app").isEmpty() ? null : o.optString("app");
             p.pkg = o.optString("pkg").isEmpty() ? null : o.optString("pkg");
             p.detailed = o.optBoolean("detailed");

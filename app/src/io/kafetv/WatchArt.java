@@ -32,8 +32,8 @@ import java.util.concurrent.Executors;
  * instead, and isn't tried again for a while.
  */
 final class WatchArt {
-    /** The card in the 1920×1080 layout; the pictures are made at this times the UI's scale (setScale). */
-    static final int W = 520, H = 292;
+    /** The card in the 1920×1080 layout (1.05× focused 16:9 size; smaller on <3 GB TVs), scaled by k. */
+    static final int W = Ui.SMALL_MEMORY ? 520 : 859, H = Ui.SMALL_MEMORY ? 292 : 483;
     private static final int MAX_BYTES = 8 << 20;
     /** At most this many pixels decoded (~8 MB): a 60000×300 picture is sampled down before it's decoded. */
     private static final long MAX_PIXELS = 2_000_000;
