@@ -26,8 +26,8 @@ final class Backdrop {
     /** The UI's size against 1920×1080 (at most 1): nothing is built bigger than the screen can show. */
     static final float UI_SCALE = uiScale();
     static final int W = ui(1920), H = ui(1080), FW = 192, FH = 108, GW = 480, GH = 270;
-    /** The card at its focused size (1.05×) and the narrow one (from the poster). */
-    static final int WIDE_W = ui(895), WIDE_H = ui(397), TALL_W = ui(282), TALL_H = ui(397);
+    /** The card at its focused size (1.05×) with exact 16:9 banner and 2:3 poster ratios. */
+    static final int WIDE_W = ui(859), WIDE_H = ui(483), TALL_W = ui(322), TALL_H = ui(483);
     /** How many times smaller the screensaver/clock photo's frosted version is. */
     static final int PHOTO_FROST = 6;
 

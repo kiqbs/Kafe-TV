@@ -950,6 +950,7 @@ final class Recs {
         p.title = o.optString(kind.equals("movie") ? "title" : "name");
         p.backdrop = backdrop;
         p.poster = o.isNull("poster_path") ? "" : o.optString("poster_path");
+        p.overview = o.optString("overview", "").trim();
         list.add(p);
     }
 
@@ -1445,7 +1446,7 @@ final class Recs {
             p.imdb = o.optString("imdb").isEmpty() ? null : o.optString("imdb");
             p.link = o.optString("link").isEmpty() ? null : o.optString("link");
             p.meta = o.optString("meta");
-            p.overview = o.optString("overview");
+            p.overview = o.optString("overview", "");
             p.app = o.optString("app").isEmpty() ? null : o.optString("app");
             p.pkg = o.optString("pkg").isEmpty() ? null : o.optString("pkg");
             p.detailed = o.optBoolean("detailed");

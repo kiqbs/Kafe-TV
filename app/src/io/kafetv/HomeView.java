@@ -72,8 +72,8 @@ final class HomeView extends ViewGroup implements Choreographer.FrameCallback, H
     /** Dedicated thread for Continue Watching queries so they never wait behind HomeApps / PackageManager scans. */
     private static final ExecutorService WATCH_LOADER = Executors.newSingleThreadExecutor();
 
-    private static final float L_TITLE_BASE = 114, L_TABBAR_TOP = 142, L_TABBAR_H = 68, L_CARDS_TOP = 228, L_CARD_H = 432;
-    private static final float L_TALL_W = 320, L_CARD_GAP = 40, L_BUTTON = 68, L_BUTTON_GAP = 20, L_BUTTON_CY = 90;
+    private static final float L_TITLE_BASE = 114, L_TABBAR_TOP = 142, L_TABBAR_H = 68, L_CARDS_TOP = 228, L_CARD_H = 460;
+    private static final float L_CARD_GAP = 40, L_BUTTON = 68, L_BUTTON_GAP = 20, L_BUTTON_CY = 90;
     private static final float L_PLATTER_BOTTOM = 1020, L_TILE_H = 126;
     private static final float L_DATE_BASE = 90, L_CLOCK_TOP = 122;
     private static final int MAX_TABS = 4, TOP_SEARCH = MAX_TABS + HomeApps.MAX_TOP;
@@ -577,7 +577,7 @@ final class HomeView extends ViewGroup implements Choreographer.FrameCallback, H
         int width = MeasureSpec.getSize(widthSpec), height = MeasureSpec.getSize(heightSpec);
         float kk = width / 1920f;
         measure(sky, width, height);
-        measure(heroLayer, width, Math.round(835 * kk));
+        measure(heroLayer, width, Math.round(850 * kk));
         measure(status, Math.round(1160 * kk), Math.round(240 * kk));
         measure(platter, width, height - Math.round(750 * kk));
         measure(tiles, width, Math.round(270 * kk));
@@ -621,7 +621,7 @@ final class HomeView extends ViewGroup implements Choreographer.FrameCallback, H
         s = k * Ui.SCALE;
         screen.set(0, 0, w, h);
         scene.setSize(w, h);
-        watchArt.setScale(s);
+        watchArt.setScale(k);
         makePaints();
         clockMinute = -1;
         updateClock();
@@ -824,6 +824,7 @@ final class HomeView extends ViewGroup implements Choreographer.FrameCallback, H
                     || !Objects.equals(x.title, y.title)
                     || !Objects.equals(x.backdrop, y.backdrop)
                     || !Objects.equals(x.meta, y.meta)
+                    || !Objects.equals(x.overview, y.overview)
                     || (x.watch == null) != (y.watch == null)) return false;
             if (x.watch != null && (!x.watch.pkg.equals(y.watch.pkg)
                     || !Objects.equals(x.watch.intent, y.watch.intent))) return false;
@@ -1421,7 +1422,7 @@ final class HomeView extends ViewGroup implements Choreographer.FrameCallback, H
         boolean topChanged = aim(topFocus, !openSheet && zone == Z_TOP ? topIndex : -1, snap);
         boolean heroChanged = aim(cardFocus, !openSheet && zone == Z_CARDS ? cardIndex : -1, snap) | topChanged;
         heroChanged |= aim(cardOpen, cardIndex, snap);
-        float scrollTo = Math.max(0, cardIndex - 3);
+        float scrollTo = Math.max(0, cardIndex - 2);
         heroChanged |= cardScroll.target != scrollTo;
         cardScroll.target = scrollTo;
         if (snap) cardScroll.snap(scrollTo);
@@ -2431,8 +2432,9 @@ final class HomeView extends ViewGroup implements Choreographer.FrameCallback, H
     }
 
     private void layoutCards() {
-        float top = L_CARDS_TOP * k, ch = L_CARD_H * s, g = L_CARD_GAP * s, tall = L_TALL_W * s;
-        float wide = (CONTENT_R - MARGIN) * k - 3 * tall - 3 * g, x = MARGIN * k - cardScroll.value * (tall + g);
+        float top = L_CARDS_TOP * k, ch = L_CARD_H * k, g = L_CARD_GAP * s;
+        float tall = ch * 2f / 3f, wide = ch * 16f / 9f;
+        float x = MARGIN * k - cardScroll.value * (tall + g);
         for (int i = 0; i < Recs.MAX_CARDS; i++) {
             float cw = Math.max(tall * 0.5f, tall + (wide - tall) * cardOpen[i].value);
             cardRects[i].set(x, top, x + cw, top + ch);
@@ -2906,8 +2908,9 @@ final class HomeView extends ViewGroup implements Choreographer.FrameCallback, H
             rim.setAlpha(255);
             c.restore();
         }
-        if (p == null || base.left < 0 || base.left > (CONTENT_R - 100) * k) return;
-        int intW = Math.round(bw);
+        float maxTextW = Math.min(bw, CONTENT_R * k - base.left);
+        if (p == null || base.left < 0 || maxTextW < 40 * s) return;
+        int intW = Math.round(maxTextW);
         if (fittedCardPick[i] != p || fittedCardW[i] != intW
                 || !Objects.equals(fittedCardMetaSrc[i], p.meta)
                 || !Objects.equals(fittedCardOverviewSrc[i], p.overview)) {
@@ -2917,10 +2920,10 @@ final class HomeView extends ViewGroup implements Choreographer.FrameCallback, H
             fittedCardW[i] = intW;
             fitPaint.set(lCardTitle);
             String rawTitle = p.title == null ? "" : p.title;
-            fittedCardTitle[i] = TextUtils.ellipsize(rawTitle, fitPaint, bw, TextUtils.TruncateAt.END).toString();
+            fittedCardTitle[i] = TextUtils.ellipsize(rawTitle, fitPaint, maxTextW, TextUtils.TruncateAt.END).toString();
             if (p.meta != null && !p.meta.isEmpty()) {
                 fitPaint.set(lCardMeta);
-                fittedCardMeta[i] = TextUtils.ellipsize(p.meta, fitPaint, bw, TextUtils.TruncateAt.END).toString();
+                fittedCardMeta[i] = TextUtils.ellipsize(p.meta, fitPaint, maxTextW, TextUtils.TruncateAt.END).toString();
             } else {
                 fittedCardMeta[i] = "";
             }
