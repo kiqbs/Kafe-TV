@@ -107,6 +107,7 @@ public class SettingsActivity extends Activity {
             view.stopKeyPage();
             view.stopPhotoPage();
             view.stopRemotePage();
+            view.release();
         }
         super.onDestroy();
     }
@@ -215,6 +216,7 @@ public class SettingsActivity extends Activity {
         private int whyState = -1;
         private String errorShown;
         private final Spoken spoken;
+        private final Click click;
         private long startedAt, lastNanos, pendingAt;
         private int w, h;
         private float k = 1;
@@ -257,6 +259,7 @@ public class SettingsActivity extends Activity {
         SettingsView(SettingsActivity a) {
             super(a);
             activity = a;
+            click = new Click(a);
             appVersion = versionName(a);
             appIcon = BitmapFactory.decodeResource(a.getResources(), R.drawable.icon);
             for (int i = 0; i < pop.length; i++) pop[i] = new Spring(0.28f, 0.85f, 0);
@@ -275,12 +278,15 @@ public class SettingsActivity extends Activity {
                 @Override public int focused() { return focus + 1; }
                 @Override public void focus(int id) {
                     if (screen == HOME_SETTINGS && focus == HS_TOP && id - 1 != focus) commitWatch();
+                    if (id - 1 != focus) click.move();
                     focus = id - 1;
                     wake();
                 }
                 @Override public void click(int id) { activate(); }
             });
         }
+
+        void release() { click.release(); }
 
         @Override public AccessibilityNodeProvider getAccessibilityNodeProvider() {
             return spoken;
@@ -830,15 +836,25 @@ public class SettingsActivity extends Activity {
             switch (e.getKeyCode()) {
                 case KeyEvent.KEYCODE_DPAD_UP:
                     if (down && screen == HOME_SETTINGS && focus == HS_TOP) commitWatch();
-                    if (down && focus > 0) focus--;
-                    else if (down && scrolling() && pickScroll > 0) pickScroll--;
+                    if (down && focus > 0) {
+                        focus--;
+                        click.move();
+                    } else if (down && scrolling() && pickScroll > 0) {
+                        pickScroll--;
+                        click.move();
+                    }
                     wake();
                     spoken.focusMoved();
                     return true;
                 case KeyEvent.KEYCODE_DPAD_DOWN:
                     if (down && screen == HOME_SETTINGS && focus == HS_TOP) commitWatch();
-                    if (down && focus < rowCount() - 1) focus++;
-                    else if (down && scrolling() && pickScroll + rowCount() < listSize()) pickScroll++;
+                    if (down && focus < rowCount() - 1) {
+                        focus++;
+                        click.move();
+                    } else if (down && scrolling() && pickScroll + rowCount() < listSize()) {
+                        pickScroll++;
+                        click.move();
+                    }
                     wake();
                     spoken.focusMoved();
                     return true;
@@ -931,6 +947,7 @@ public class SettingsActivity extends Activity {
                                 screen = MAIN;
                             }
                             syncPopTargets(true);
+                            click.move();
                         }
                         backDown = false;
                     }
@@ -1209,10 +1226,12 @@ public class SettingsActivity extends Activity {
                     }
                     int left = SleepTimer.minutesLeft(c);
                     openChoices(PICK_SLEEP, list, String.valueOf(left));
+                    click.open();
                     return;
                 case P_WHERE:
                     for (int i = 0; i < SleepOverlay.PLACES; i++) list.add(new String[] {String.valueOf(i), SleepOverlay.placeName(i)});
                     openChoices(PICK_PLACE, list, String.valueOf(Prefs.sleepPlace()));
+                    click.open();
                     return;
                 default:
                     adjust(1);
@@ -1337,8 +1356,12 @@ public class SettingsActivity extends Activity {
         }
 
         private void adjust(int dir) {
+            if (adjustSetting(dir)) click.open();
+        }
+
+        private boolean adjustSetting(int dir) {
             boolean turnOff = screen == HOME_SETTINGS && homeSettingRows()[focus] == HS_PLAYING && Prefs.nowPlaying();
-            if (unavailable(focus) != null && !turnOff) return;
+            if (unavailable(focus) != null && !turnOff) return false;
             if (screen == HOME_SETTINGS) {
                 switch (homeSettingRows()[focus]) {
                     case HS_TOP: {
@@ -1347,7 +1370,7 @@ public class SettingsActivity extends Activity {
                         if (next.equals(Prefs.TOP_PICKS) && Recs.key().isEmpty()) {
                             Toast.makeText(getContext(), Ui.tr("Add your TMDB key to show Content."), Toast.LENGTH_LONG).show();
                             openKeyScreen(HOME_SETTINGS, HS_TOP, true);
-                            return;
+                            return true;
                         }
                         Prefs.setTopContent(next);
                         handler.removeCallbacks(askWatch);
@@ -1363,22 +1386,25 @@ public class SettingsActivity extends Activity {
                         HomeMode.nowPlayingAccess(getContext());
                         break;
                     default:
-                        return;
+                        return false;
                 }
                 HomeData.get(getContext()).settingsChanged();
-                return;
+                return true;
             }
             if (screen == PICKS) {
-                return;
+                return false;
             }
             if (screen == SAVER) {
                 if (focus == SV_WATCH) {
                     Prefs.setSaverWatch(!Prefs.saverWatch());
                     HomeData.get(getContext()).settingsChanged();
-                } else if (focus == SV_PHOTOS && cachedPhotoCount > 0) {
-                    Prefs.setPhotos(!Prefs.photos());
+                    return true;
                 }
-                return;
+                if (focus == SV_PHOTOS && cachedPhotoCount > 0) {
+                    Prefs.setPhotos(!Prefs.photos());
+                    return true;
+                }
+                return false;
             }
             if (screen == WEATHER) {
                 switch (focus) {
@@ -1391,14 +1417,14 @@ public class SettingsActivity extends Activity {
                         break;
                     }
                     case WX_FORECAST:
-                        if (!Prefs.weather()) return;
+                        if (!Prefs.weather()) return false;
                         Prefs.setForecast(Prefs.forecast().equals("days") ? "hours" : "days");
-                        return;
+                        return true;
                     default:
-                        return;
+                        return false;
                 }
                 HomeData.get(getContext()).settingsChanged();
-                return;
+                return true;
             }
             if (screen == SYSTEM) {
                 switch (systemRows()[focus]) {
@@ -1419,10 +1445,10 @@ public class SettingsActivity extends Activity {
                         AirPlayServer.startIfEnabled(getContext());
                         break;
                     default:
-                        return;
+                        return false;
                 }
                 HomeData.get(getContext()).settingsChanged();
-                return;
+                return true;
             }
             if (screen == POWER) {
                 int row = powerRow();
@@ -1435,27 +1461,31 @@ public class SettingsActivity extends Activity {
                 } else if (row == P_WHERE) {
                     Prefs.setSleepPlace((Prefs.sleepPlace() + dir + SleepOverlay.PLACES) % SleepOverlay.PLACES);
                     SleepOverlay.update(getContext());
+                } else {
+                    return false;
                 }
                 focus = powerFocus(row);
-                return;
+                return true;
             }
             if (screen == PICK_FROM) {
-                toggleService();
-                return;
+                return toggleService();
             }
             if (screen == REMOTE_KEYS) {
-                if (appsLoading || appPkgs.isEmpty()) return;
+                if (appsLoading || appPkgs.isEmpty()) return false;
                 int n = appPkgs.size();
                 int at = appPkgs.indexOf(Prefs.keyApp(Prefs.KEYS[focus]));
                 int next = at < 0 ? (dir > 0 ? 0 : n - 1) : (at + dir + n) % n;
                 Prefs.setKeyApp(Prefs.KEYS[focus], appPkgs.get(next));
                 refreshKeyValues();
                 HomeMode.ensureRemoteService(getContext(), 3_000);
+                return true;
             }
+            return false;
         }
 
         private void askCity() {
             if (Ui.tr("Searching…").equals(cityStatus)) return;
+            click.open();
             EditText field = new EditText(activity);
             field.setSingleLine(true);
             field.setHint(Ui.tr("Type the city's name"));
@@ -1608,7 +1638,7 @@ public class SettingsActivity extends Activity {
         private void activateKey() {
             if (focus >= keyQrScreen.rowIds.length) return;
             switch (keyQrScreen.rowIds[focus]) {
-                case K_NEW: startKeyPage(); break;
+                case K_NEW: startKeyPage(); click.open(); break;
                 case K_TYPE: askKey(); break;
                 default: askRemoveKey();
             }
@@ -1616,6 +1646,7 @@ public class SettingsActivity extends Activity {
 
         private void askKey() {
             if (keyChecking) return;
+            click.open();
             EditText field = new EditText(activity);
             field.setSingleLine(true);
             field.setHint(Ui.tr("API Read Access Token or API Key"));
@@ -1651,6 +1682,7 @@ public class SettingsActivity extends Activity {
         }
 
         private void askRemoveKey() {
+            click.open();
             AlertDialog dialog = new AlertDialog.Builder(activity, android.R.style.Theme_DeviceDefault_Dialog_Alert)
                     .setTitle(Ui.tr("Remove the TMDB key?"))
                     .setPositiveButton(Ui.tr("Remove"), (d, which) -> {
@@ -1776,8 +1808,12 @@ public class SettingsActivity extends Activity {
 
         private void activatePhotos() {
             if (focus >= photoQrScreen.rowIds.length) return;
-            if (photoQrScreen.rowIds[focus] == PH_NEW) startPhotoPage();
-            else askRemovePhotos();
+            if (photoQrScreen.rowIds[focus] == PH_NEW) {
+                startPhotoPage();
+                click.open();
+            } else {
+                askRemovePhotos();
+            }
         }
 
         // MARK: - Configure on phone
@@ -1880,12 +1916,14 @@ public class SettingsActivity extends Activity {
         private void activateRemote() {
             if (focus < remoteQrScreen.rowIds.length && remoteQrScreen.rowIds[focus] == RM_NEW) {
                 startRemotePage(true);
+                click.open();
             }
         }
 
         private void askRemovePhotos() {
             int n = cachedPhotoCount;
             if (n == 0) return;
+            click.open();
             final Context appCtx = getContext().getApplicationContext();
             AlertDialog dialog = new AlertDialog.Builder(activity, android.R.style.Theme_DeviceDefault_Dialog_Alert)
                     .setTitle(Ui.plural("plural|one:Remove {n} photo?|other:Remove {n} photos?", n))
@@ -2035,6 +2073,7 @@ public class SettingsActivity extends Activity {
         private void toggleWatchApp() {
             int at = pickScroll + focus;
             if (watchApps == null || at >= listSize()) return;
+            click.open();
             if (at == watchApps.size()) {
                 Prefs.setWatchHidden(new HashSet<>());
                 watchHiddenCount = 0;
@@ -2156,6 +2195,7 @@ public class SettingsActivity extends Activity {
             else if (editingTop || shelfOrder.size() < HomeApps.maxShelf(getContext())) shelfOrder.add(pkg);
             else return;
             refreshShelfRows(pkg);
+            click.open();
         }
 
         private void moveShelfApp(int dir) {
@@ -2166,6 +2206,7 @@ public class SettingsActivity extends Activity {
             shelfOrder.remove(at);
             shelfOrder.add(to, pkg);
             refreshShelfRows(pkg);
+            click.move();
         }
 
         private void drawShelfEditor(Canvas c) {
@@ -2288,11 +2329,12 @@ public class SettingsActivity extends Activity {
             for (String[] service : installed) if (!Prefs.serviceOff(service[0])) servicesOn++;
         }
 
-        private void toggleService() {
+        private boolean toggleService() {
             int at = pickScroll + focus;
-            if (at >= services.size()) return;
+            if (at >= services.size()) return false;
             String key = services.get(at)[0];
             Prefs.setServiceOff(key, !Prefs.serviceOff(key));
+            return true;
         }
 
         private void drawServices(Canvas c) {
@@ -2463,7 +2505,7 @@ public class SettingsActivity extends Activity {
                 spoken.focusMoved();
                 return;
             } else if (screen == PICK_FROM) {
-                toggleService();
+                if (toggleService()) click.open();
                 wake();
                 return;
             } else if (screen == POWER) {
@@ -2575,6 +2617,7 @@ public class SettingsActivity extends Activity {
             }
             syncPopTargets(true);
             wake();
+            click.open();
             spoken.focusMoved();
         }
     }
