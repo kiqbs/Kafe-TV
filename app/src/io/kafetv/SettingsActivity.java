@@ -445,7 +445,7 @@ public class SettingsActivity extends Activity {
             if (watchGrantPending) handler.postDelayed(askWatch, WATCH_GRANT_MS);
             syncPopTargets(true);
             wake();
-            startRemotePage(false);
+            if (!Config.LITE) startRemotePage(false);
             spoken.readAgain();
             Photos.importInbox(getContext(), () -> {
                 refreshPhotoCount();
@@ -975,7 +975,7 @@ public class SettingsActivity extends Activity {
         }
 
         private static int[] mainRows() {
-            return Config.LITE ? new int[] {M_HOME, M_HOME_SETTINGS, M_SYSTEM, M_PHONE, M_TV_SETTINGS}
+            return Config.LITE ? new int[] {M_HOME, M_HOME_SETTINGS, M_SYSTEM, M_TV_SETTINGS}
                     : new int[] {M_HOME, M_HOME_SETTINGS, M_PICKS, M_SAVER, M_SYSTEM, M_PHONE, M_TV_SETTINGS};
         }
 
@@ -1842,6 +1842,7 @@ public class SettingsActivity extends Activity {
         }
 
         private void startRemotePage(boolean tellErrors) {
+            if (Config.LITE) return;
             stopRemotePage();
             InetAddress lan = KeyPage.lanAddress(getContext());
             if (lan == null) {
