@@ -58,6 +58,8 @@ final class HomeApps {
     static final int INPUTS = 7;
     /** The "Notifications" button: opens the notification center overlay on the home screen. */
     static final int NOTIFICATIONS = 8;
+    /** The "Close Apps" shortcut in the bottom drawer: stops running user apps to free RAM. */
+    static final int CLOSE_APPS = 9;
     /** Image size of each card (16:9; on screen it shows up to ~330 px wide). */
     static final int TILE_W = 384, TILE_H = 216;
 
@@ -344,11 +346,71 @@ final class HomeApps {
         return shortcut(ANDROID_SETTINGS, "tv-settings", Ui.tr("TV Settings"), "tv_settings");
     }
 
+    /**
+     * Closes running user-launchable apps to free memory. Uses local ADB (`am force-stop` + `am kill-all`) when
+     * available, falling back to `ActivityManager.killBackgroundProcesses` otherwise. Never touches Kafe TV, Live TV,
+     * TV Settings, or persistent system processes. Returns the number of running apps stopped via ADB (0 on fallback).
+     */
+    static int closeOpenApps(Context c) {
+        Context app = c.getApplicationContext();
+        PackageManager pm = app.getPackageManager();
+        Set<String> skip = new HashSet<>();
+        skip.add(app.getPackageName());
+        skip.addAll(java.util.Arrays.asList(LIVE_TV_APPS));
+        skip.add("com.android.tv.settings");
+        skip.add("com.android.settings");
+        List<String> pkgs = new ArrayList<>();
+        Set<String> seen = new HashSet<>();
+        for (String[] entry : launchable(app)) {
+            String pkg = entry[0];
+            if (pkg == null || skip.contains(pkg) || !seen.add(pkg)) continue;
+            if (!pkg.matches("[A-Za-z0-9._]+")) continue;
+            try {
+                ApplicationInfo ai = pm.getApplicationInfo(pkg, 0);
+                if ((ai.flags & ApplicationInfo.FLAG_PERSISTENT) != 0) continue;
+            } catch (PackageManager.NameNotFoundException ignored) {
+                continue;
+            }
+            pkgs.add(pkg);
+        }
+        if (Capabilities.adb(app)) {
+            try (Adb adb = Adb.connect(app, 3_000, null)) {
+                StringBuilder cmd = new StringBuilder();
+                if (!pkgs.isEmpty()) {
+                    cmd.append("for p in");
+                    for (String pkg : pkgs) cmd.append(' ').append(pkg);
+                    cmd.append("; do pidof \"$p\" >/dev/null 2>&1 && am force-stop \"$p\" && echo \"STOP:$p\"; done; ");
+                }
+                cmd.append("am kill-all");
+                String out = adb.shell(cmd.toString());
+                int count = 0;
+                for (String line : out.split("\n")) {
+                    if (line.trim().startsWith("STOP:")) count++;
+                }
+                AppLog.w("closeOpenApps: stopped " + count + " running app(s) via ADB");
+                return count;
+            } catch (Throwable e) {
+                AppLog.w("closeOpenApps via ADB failed, using fallback: " + e.getMessage());
+            }
+        }
+        android.app.ActivityManager am = (android.app.ActivityManager) app.getSystemService(Context.ACTIVITY_SERVICE);
+        if (am != null) {
+            for (String pkg : pkgs) {
+                try {
+                    am.killBackgroundProcesses(pkg);
+                } catch (RuntimeException ignored) {
+                }
+            }
+        }
+        return 0;
+    }
+
     /** Shortcuts in the bottom drawer. */
     static List<Item> drawerShortcuts(Context c) {
         List<Item> items = new ArrayList<>();
         items.add(shortcut(ALL_APPS, "all", Ui.tr("All Apps"), "apps"));
         items.add(shortcut(SETTINGS, "settings", Ui.tr("Home Settings"), "settings"));
+        items.add(shortcut(CLOSE_APPS, "close-apps", Ui.tr("Close Apps"), "sparkles"));
         // HY300 projectors (Hotack, Allwinner H713): keystone and focus live in the maker's settings app, and the
         // stock home screen was the only way to its Miracast receiver. Each shows only where the TV has it.
         // The Amlogic ones (txhd2) carry the HTC app too, but its keystone crashes there (SurfaceFlinger refuses code
@@ -830,7 +892,7 @@ final class HomeApps {
     // MARK: - Colored logos (shelf)
 
     /** Bump when the way logos are lifted changes (the ones saved on disk are redone). */
-    private static final int LOGO_VERSION = 4;
+    private static final int LOGO_VERSION = 5;
 
     private static Bitmap shelfLogo(Context c, String key, String pkg, String mode, boolean extract) {
         synchronized (LOGOS) {
@@ -993,7 +1055,7 @@ final class HomeApps {
                     background(bg, x, y, w, h, top, bottom, left, right);
                     for (int i = 0; i < 3; i++) col[i] = Ui.clamp((col[i] - (1 - a) * bg[i]) / a);   // no background halo
                     float l = lum(col), s = sat(col);
-                    if (bgLum > 0.6f && l < 0.42f && s < 0.3f) {
+                    if (bgLum > 0.6f && darkOnLight(col, bg, l)) {
                         col[0] = col[1] = col[2] = 1f;                  // black text on a light background → white
                     } else if (tint && bgLum <= 0.6f && bgLum > 0.1f && bgSat > 0.35f && l > 0.7f && s < 0.25f) {
                         vivid(bg, col);                                 // white logo on brand color → that color, vivid
@@ -1153,6 +1215,19 @@ final class HomeApps {
     private static float sat(float[] c) {
         float max = Math.max(c[0], Math.max(c[1], c[2])), min = Math.min(c[0], Math.min(c[1], c[2]));
         return max <= 0 ? 0 : (max - min) / max;
+    }
+
+    /** Dark ink on a light background (including black anti-aliased against a bright colored background like yellow). */
+    private static boolean darkOnLight(float[] col, float[] bg, float l) {
+        float max = Math.max(col[0], Math.max(col[1], col[2]));
+        float min = Math.min(col[0], Math.min(col[1], col[2]));
+        if (l < 0.42f && (max - min) < 0.18f) return true;
+        float bg2 = bg[0] * bg[0] + bg[1] * bg[1] + bg[2] * bg[2];
+        if (bg2 <= 0.01f) return false;
+        float t = (col[0] * bg[0] + col[1] * bg[1] + col[2] * bg[2]) / bg2;
+        if (t < 0f || t > 0.65f) return false;
+        float dr = col[0] - t * bg[0], dg = col[1] - t * bg[1], db = col[2] - t * bg[2];
+        return dr * dr + dg * dg + db * db < 0.015f;
     }
 
     /** The local background color (gradients included), vivid and bright: the logo stands out on the dark card. */
