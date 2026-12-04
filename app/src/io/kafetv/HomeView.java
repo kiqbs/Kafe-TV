@@ -196,7 +196,7 @@ final class HomeView extends ViewGroup implements Choreographer.FrameCallback, H
 
     // Frames
     private boolean running, tilesDirty, statusDirty, heroDirty, motionDirty = true;
-    private boolean drawerWasMoving, idle, initialCardWait, drawnOnce;
+    private boolean drawerWasMoving, idle, initialCardWait, drawnOnce, closingApps;
     private volatile boolean watchNeedsRetry;
     private long lastNanos, resumedAt;
     private static final long BURST_MS = 1500;
@@ -1802,6 +1802,10 @@ final class HomeView extends ViewGroup implements Choreographer.FrameCallback, H
             notifPanel.open();
             return;
         }
+        if (it.kind == HomeApps.CLOSE_APPS) {
+            closeOpenApps();
+            return;
+        }
         if (it.kind == HomeApps.INPUTS) {
             boolean hasInput = false;
             for (HomeApps.Item d : drawer.items) if (d.kind == HomeApps.INPUT) { hasInput = true; break; }
@@ -1822,6 +1826,21 @@ final class HomeView extends ViewGroup implements Choreographer.FrameCallback, H
         boolean opened = HomeApps.open(activity, it, this, Math.round(r.left), Math.round(r.top),
                 Math.round(r.width()), Math.round(r.height()));
         if (!opened) showToast(Ui.trf("Couldn't open {app}.", "app", it.label));
+    }
+
+    private void closeOpenApps() {
+        if (closingApps) return;
+        closingApps = true;
+        closeDrawer();
+        final Context app = getContext().getApplicationContext();
+        LOADER.execute(() -> {
+            final int count = HomeApps.closeOpenApps(app);
+            handler.post(() -> {
+                closingApps = false;
+                showToast(count > 0 ? Ui.trf("Closed {n} app(s).", "n", String.valueOf(count))
+                        : Ui.tr("Background apps closed."));
+            });
+        });
     }
 
     // MARK: - Holding OK & Context menu callbacks
