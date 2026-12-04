@@ -14,9 +14,9 @@ import java.nio.ByteBuffer;
 import java.nio.ByteOrder;
 
 /**
- * Soft click for the home screen (moving focus and opening). The app synthesizes the sound itself (a short, low
- * "tock"), writes it once as a WAV in the cache and plays it quietly through SoundPool. It only plays on the home
- * screen, never inside apps.
+ * Soft click for Kafe TV (moving focus and opening). The app synthesizes the sound itself (a short, low
+ * "tock"), writes it once as a WAV in the cache and plays it quietly through SoundPool. It only plays inside
+ * Kafe TV, never inside other apps.
  * SoundPool.play is a call to the audio server (5 to 16 ms on a KTC TV's MediaTek, Android 11), once per key: played
  * on the UI thread it made the first frames of a focus move stutter, so it plays from a thread of its own.
  */
