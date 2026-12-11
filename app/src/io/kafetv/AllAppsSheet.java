@@ -20,7 +20,7 @@ final class AllAppsSheet {
     private static final float GRID_W = 300, GRID_H = 169, GRID_GAP = 40, GRID_ROW = 239, GRID_RADIUS = 22, HEADER_H = 44;
 
     private final HomeView host;
-    final Spring sheet = new Spring(0.38f, 0.9f, 0);
+    final Spring sheet = new Spring(0.48f, 0.92f, 0);
     final Spring scroll = new Spring(0.34f, 1f, 0);
     final RectF focusedCell = new RectF();
 
@@ -266,10 +266,19 @@ final class AllAppsSheet {
 
     void draw(Canvas c, Shadows shadows, Paint shadow, Paint sheen, Paint veil, Paint border, Paint rim, float shadowBlur) {
         if (sheetTitle == null) return;
-        c.drawColor(Ui.reduceTransparency() ? 0xF0000000 : 0xA8000000);
+        host.drawSheetBackdrop(c);
+        float openProgress = Ui.clamp(sheet.value);
+        boolean animating = openProgress < 0.999f;
+        if (animating) {
+            float contentScale = 0.92f + 0.08f * openProgress;
+            c.save();
+            c.translate(w / 2f, h / 2f + (1f - openProgress) * 48f * k);
+            c.scale(contentScale, contentScale);
+            c.translate(-w / 2f, -h / 2f);
+        }
         float shift = scroll.value;
         float gridTop = (h - VISIBLE_ROWS * GRID_ROW * k) / 2f + 36 * k;
-        c.drawText(Ui.tr("All Apps"), w / 2f, gridTop - 68 * k - shift, sheetTitle);
+        c.drawText(Ui.tr("sheet|All Apps"), w / 2f, gridTop - 68 * k - shift, sheetTitle);
         int n = others.size();
         if (gridLabels == null || gridLabels.length != n) {
             gridLabels = new String[n];
@@ -294,6 +303,7 @@ final class AllAppsSheet {
             gridLabel.setColor(Ui.blend(Ui.highContrast() ? 0xD9FFFFFF : 0x99FFFFFF, 0xFFFFFFFF, Ui.clamp(f)));
             c.drawText(gridLabels[i], gridCell.centerX(), gridCell.bottom + (40 + 6 * f) * k, gridLabel);
         }
+        if (animating) c.restore();
     }
 
     private void drawCard(Canvas c, HomeApps.Item it, RectF base, float radius, float f, float grow,

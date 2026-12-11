@@ -329,6 +329,7 @@
  "plural|one:{n} unread|other:{n} unread": "one:{n} não lida|other:{n} não lidas",
  "services|All": "Todos",
  "services|Some": "Alguns",
+ "sheet|All Apps": "Todos os Aplicativos",
  "shelf|Off": "Fora",
  "talkback|Sunrise {time}": "Nascer do sol {time}",
  "the TV asked for TLS (wireless debugging); use USB debugging": "a TV pediu TLS (depuração sem fio); use a depuração USB",

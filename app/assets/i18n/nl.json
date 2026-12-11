@@ -329,6 +329,7 @@
  "plural|one:{n} unread|other:{n} unread": "one:{n} ongelezen|other:{n} ongelezen",
  "services|All": "Alle",
  "services|Some": "Sommige",
+ "sheet|All Apps": "Alle apps",
  "shelf|Off": "Uit",
  "talkback|Sunrise {time}": "Zonsopkomst {time}",
  "the TV asked for TLS (wireless debugging); use USB debugging": "de tv vroeg om TLS (draadloze foutopsporing); gebruik USB-foutopsporing",

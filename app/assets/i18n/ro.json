@@ -329,6 +329,7 @@
  "plural|one:{n} unread|other:{n} unread": "one:{n} necitită|few:{n} necitite|other:{n} necitite",
  "services|All": "Toate",
  "services|Some": "Unele",
+ "sheet|All Apps": "Toate aplicațiile",
  "shelf|Off": "Dezactivat",
  "talkback|Sunrise {time}": "Răsărit {time}",
  "the TV asked for TLS (wireless debugging); use USB debugging": "televizorul a cerut TLS (depanare wireless); folosește depanarea USB",

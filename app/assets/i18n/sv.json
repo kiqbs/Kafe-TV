@@ -329,6 +329,7 @@
  "plural|one:{n} unread|other:{n} unread": "one:{n} oläst|other:{n} olästa",
  "services|All": "Alla",
  "services|Some": "Vissa",
+ "sheet|All Apps": "Alla appar",
  "shelf|Off": "Av",
  "talkback|Sunrise {time}": "Soluppgång {time}",
  "the TV asked for TLS (wireless debugging); use USB debugging": "tv:n bad om TLS (trådlös felsökning); använd USB-felsökning",

@@ -329,6 +329,7 @@
  "plural|one:{n} unread|other:{n} unread": "one:{n} okunmamış|other:{n} okunmamış",
  "services|All": "Tümü",
  "services|Some": "Bazıları",
+ "sheet|All Apps": "Tüm Uygulamalar",
  "shelf|Off": "Kapalı",
  "talkback|Sunrise {time}": "Gün doğumu {time}",
  "the TV asked for TLS (wireless debugging); use USB debugging": "TV TLS istedi (kablosuz hata ayıklama); USB hata ayıklamayı kullanın",

@@ -329,6 +329,7 @@
  "plural|one:{n} unread|other:{n} unread": "one:{n} nepřečtené|few:{n} nepřečtená|many:{n} nepřečtených|other:{n} nepřečtených",
  "services|All": "Všechny",
  "services|Some": "Některé",
+ "sheet|All Apps": "Všechny aplikace",
  "shelf|Off": "Vypnuto",
  "talkback|Sunrise {time}": "Východ {time}",
  "the TV asked for TLS (wireless debugging); use USB debugging": "televizor požádal o TLS (bezdrátové ladění); použijte ladění přes USB",
