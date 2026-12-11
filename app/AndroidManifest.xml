@@ -102,7 +102,7 @@
     <application
         android:name=".App"
         android:label="Kafe TV"
-        android:icon="@drawable/icon"
+        android:icon="@mipmap/ic_launcher"
         android:banner="@drawable/banner"
         android:allowBackup="false"
         android:usesCleartextTraffic="false">
