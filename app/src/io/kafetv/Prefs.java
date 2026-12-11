@@ -283,6 +283,16 @@ final class Prefs {
         version++;
     }
 
+    /** Generic player package for opening TMDB picks (e.g. Nuvio, Stremio), or "" for the original streaming apps. */
+    static String openWith() {
+        return Config.LITE || app == null ? "" : sp().getString("openWith", "").trim();
+    }
+
+    static void setOpenWith(String pkg) {   // committed: ScreensaverAlone reads it from the main process
+        sp().edit().putString("openWith", pkg == null ? "" : pkg.trim()).commit();
+        version++;
+    }
+
     // MARK: - Shelf
 
     /** Packages on the home shelf, in order; null until the user edits it (then the built-in list applies). */
