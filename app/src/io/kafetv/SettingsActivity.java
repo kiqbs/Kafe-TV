@@ -9,9 +9,11 @@ import android.graphics.Bitmap;
 import android.graphics.BitmapFactory;
 import android.graphics.BlurMaskFilter;
 import android.graphics.Canvas;
+import android.graphics.LinearGradient;
 import android.graphics.Paint;
 import android.graphics.Rect;
 import android.graphics.RectF;
+import android.graphics.Shader;
 import android.os.Bundle;
 import android.os.Handler;
 import android.os.Looper;
@@ -157,14 +159,15 @@ public class SettingsActivity extends Activity {
         private static final float LIST_ROW_H = 68, LIST_ROW_GAP = 6;
         private static final int PICK_VISIBLE = 9;
         private static final float LIST_X = 1000, LIST_R = 1824, LIST_TOP = 186, ROW_GAP = 8, CHOICE_H = 104;
-        private static final int AMBER_DARK = 0xFFFFC266, AMBER_LIGHT = 0xFFB25000;
-        private static final int LIGHT_BG = 0xFFEBEBF0, DARK_BG = 0xFF1C1C1E;
+        private static final int AMBER_DARK = 0xFFF47D42, AMBER_LIGHT = 0xFFC8551E;
+        private static final int LIGHT_BG = 0xFFEBEBF0, DARK_BG = 0xFF141933, DARK_SURFACE = 0xFF23284D;
+        private static final int ACCENT_CYAN = 0xFF48BFE3, ACCENT_CYAN_LIGHT = 0xFF0E7FA8, ACCENT_VIOLET = 0xFF6B7BB8;
 
         private final SettingsActivity activity;
         private final String appVersion;
         private boolean night = true;
         private int a11yMask = -1;
-        private Paint focusBorder;
+        private Paint bgPaint, focusBorder, focusGlow;
         private TextPaint subHintText;
         private StaticLayout hintLayout;
         private String hintShown;
@@ -504,29 +507,36 @@ public class SettingsActivity extends Activity {
         }
 
         private int rowInk(int restAlpha, int focusAlpha, float f) {
-            int restRgb = night ? 0xFFFFFF : 0x1C1C1E;
-            return Ui.blend((restAlpha << 24) | restRgb, (focusAlpha << 24) | 0x1C1C1E, f);
+            int rgb = night ? 0xFFFFFF : 0x1C1C1E;
+            return Ui.blend((restAlpha << 24) | rgb, (focusAlpha << 24) | rgb, f);
+        }
+
+        private int activeInk() {
+            return tone(ACCENT_CYAN_LIGHT, ACCENT_CYAN);
         }
 
         private void applyTheme() {
             if (title == null) return;
             boolean hc = Ui.highContrast();
             title.setColor(tone(0xFF1D1D1F, 0xFFFFFFFF));
-            subtitle.setColor(tone(hc ? 0xD91D1D1F : 0x991D1D1F, hc ? 0xE6FFFFFF : 0x99FFFFFF));
-            version.setColor(tone(hc ? 0xB31D1D1F : 0x801D1D1F, hc ? 0xB3FFFFFF : 0x66FFFFFF));
-            header.setColor(tone(hc ? 0xCC1D1D1F : 0x801D1D1F, hc ? 0xCCFFFFFF : 0x73FFFFFF));
-            cellLabel.setColor(tone(hc ? 0xFF1D1D1F : 0xD91D1D1F, hc ? 0xFFFFFFFF : 0xD9FFFFFF));
-            cellValue.setColor(tone(hc ? 0xFF1D1D1F : 0xD91D1D1F, hc ? 0xFFFFFFFF : 0xD9FFFFFF));
+            subtitle.setColor(tone(hc ? 0xD91D1D1F : 0x991D1D1F, hc ? 0xE6FFFFFF : 0xCCB8C1E0));
+            version.setColor(tone(hc ? 0xB31D1D1F : 0x801D1D1F, hc ? 0xCCB8C1E0 : 0x99B8C1E0));
+            header.setColor(tone(hc ? 0xCC1D1D1F : 0x801D1D1F, hc ? 0xE6B8C1E0 : 0xA6B8C1E0));
+            cellLabel.setColor(tone(hc ? 0xFF1D1D1F : 0xD91D1D1F, hc ? 0xFFFFFFFF : 0xE6FFFFFF));
+            cellValue.setColor(tone(hc ? 0xFF1D1D1F : 0xD91D1D1F, hc ? 0xFFFFFFFF : 0xE6FFFFFF));
             warn.setColor(tone(AMBER_LIGHT, AMBER_DARK));
             warnText.setColor(tone(AMBER_LIGHT, AMBER_DARK));
-            notice.setColor(tone(hc ? 0xE61D1D1F : 0xB31D1D1F, hc ? 0xE6FFFFFF : 0xB3FFFFFF));
-            white.setColor(tone(0xFFFFFFFF, 0xFFF5F5F7));
-            if (focusBorder != null) focusBorder.setColor(tone(0xFF1D1D1F, 0xFFFFFFFF));
+            notice.setColor(tone(hc ? 0xE61D1D1F : 0xB31D1D1F, hc ? 0xE6FFFFFF : 0xCCB8C1E0));
+            white.setColor(tone(0xFFFFFFFF, DARK_SURFACE));
+            if (focusBorder != null) {
+                focusBorder.setColor(tone(hc ? 0xFF141933 : Ui.alpha(ACCENT_VIOLET, 0.45f), ACCENT_CYAN));
+                focusBorder.setStrokeWidth((hc ? 4.0f : 2.5f) * k);
+            }
             keyHeading.setColor(tone(0xFF1D1D1F, 0xFFFFFFFF));
             keyUrl.setColor(tone(0xF21D1D1F, 0xF2FFFFFF));
-            qrSlot.setColor(tone(0x14000000, 0x14FFFFFF));
+            qrSlot.setColor(tone(0x14141933, 0xCC23284D));
             subHeading.setColor(tone(0xFF1D1D1F, 0xFFFFFFFF));
-            subHint.setColor(tone(hc ? 0xD91D1D1F : 0x991D1D1F, hc ? 0xD9FFFFFF : 0x8CFFFFFF));
+            subHint.setColor(tone(hc ? 0xD91D1D1F : 0x991D1D1F, hc ? 0xE6FFFFFF : 0xCCB8C1E0));
             if (subHintText != null) subHintText.setColor(subHint.getColor());
             keyQrScreen.rebuildLayouts(notice, warnText, k);
             photoQrScreen.rebuildLayouts(notice, warnText, k);
@@ -564,11 +574,15 @@ public class SettingsActivity extends Activity {
             spinner.setStyle(Paint.Style.STROKE);
             spinner.setStrokeCap(Paint.Cap.ROUND);
             spinner.setStrokeWidth(3.5f * k);
+            bgPaint = new Paint();
+            bgPaint.setShader(new LinearGradient(0, 0, w, h, DARK_BG, DARK_SURFACE, Shader.TileMode.CLAMP));
             white = new Paint(Paint.ANTI_ALIAS_FLAG);
-            white.setColor(0xFFF5F5F7);
+            white.setColor(DARK_SURFACE);
             focusBorder = new Paint(Paint.ANTI_ALIAS_FLAG);
             focusBorder.setStyle(Paint.Style.STROKE);
-            focusBorder.setStrokeWidth(3.5f * k);
+            focusBorder.setStrokeWidth(2.5f * k);
+            focusGlow = new Paint(Paint.ANTI_ALIAS_FLAG);
+            focusGlow.setMaskFilter(new BlurMaskFilter(20 * k, BlurMaskFilter.Blur.NORMAL));
             shadow = new Paint(Paint.ANTI_ALIAS_FLAG);
             shadow.setMaskFilter(new BlurMaskFilter(22 * k, BlurMaskFilter.Blur.NORMAL));
             keyHeading = Ui.text(Ui.displaySemibold, 34 * k * ts, 0xFFFFFFFF);
@@ -634,15 +648,16 @@ public class SettingsActivity extends Activity {
             if (w == 0) return;
             long up = SystemClock.uptimeMillis();
             float seconds = (up - startedAt) / 1000f;
-            c.drawColor(night ? DARK_BG : LIGHT_BG);
+            if (night && bgPaint != null) c.drawRect(0, 0, w, h, bgPaint);
+            else c.drawColor(LIGHT_BG);
             c.save();
             c.translate((w - 1920 * k) / 2f, (h - 1080 * k) / 2f);
 
             float cx = 500 * k;
             boolean mainQr = screen == MAIN && remotePage != null && remoteQrScreen.qrBitmap() != null;
-            float iconY = (mainQr ? 245 : 400) * k, titleY = (mainQr ? 415 : 612) * k;
+            float iconY = (mainQr ? 230 : 390) * k, titleY = (mainQr ? 462 : 660) * k;
             if (appIcon != null) {
-                float r = (mainQr ? 80 : 90) * k;
+                float r = (mainQr ? 160 : 180) * k;
                 iconRect.set(cx - r, iconY - r, cx + r, iconY + r);
                 c.drawBitmap(appIcon, null, iconRect, iconPaint);
             } else {
@@ -652,8 +667,8 @@ public class SettingsActivity extends Activity {
             c.drawText(Ui.tr("Your TV's home screen and screensaver"), cx, titleY + 48 * k, subtitle);
             c.drawText(Config.LITE ? appVersion + " · Lite" : appVersion, cx, titleY + 92 * k, version);
             if (mainQr) {
-                remoteQrScreen.drawQrAt(c, cx, 550 * k, 224 * k, qrPaint, tmp);
-                float captionY = 812 * k;
+                remoteQrScreen.drawQrAt(c, cx, 592 * k, 224 * k, qrPaint, tmp);
+                float captionY = 856 * k;
                 Paint.Align prev = notice.getTextAlign();
                 notice.setTextAlign(Paint.Align.CENTER);
                 c.drawText(Ui.tr("Configure on phone"), cx, captionY, notice);
@@ -710,7 +725,7 @@ public class SettingsActivity extends Activity {
                     String shown = TextUtils.ellipsize(text, rowValueFit, 470 * k, TextUtils.TruncateAt.END).toString();
                     c.drawText(shown, right, base, rowValue);
                     float sx = right - rowValue.measureText(shown) - 26 * k;
-                    spinner.setColor(rowInk(0xFF, 0xFF, f));
+                    spinner.setColor(activeInk());
                     Ui.spinner(c, sx, rowRect.centerY(), 12 * k, seconds * 1.3f, spinner);
                 } else {
                     float cw = Symbols.width(getContext(), "chevron_right", 22 * k);
@@ -770,14 +785,18 @@ public class SettingsActivity extends Activity {
                 float cx = rowRect.centerX(), cy = rowRect.centerY();
                 tmp.set(cx - rowRect.width() * s / 2, cy - rowRect.height() * s / 2, cx + rowRect.width() * s / 2, cy + rowRect.height() * s / 2);
                 float r = 18 * k * s;
+                if (night && focusGlow != null) {
+                    focusGlow.setColor(Ui.alpha(ACCENT_CYAN, 0.28f * f));
+                    c.drawRoundRect(tmp, r, r, focusGlow);
+                }
                 tmp.offset(0, 10 * k * f);
-                shadow.setColor(Ui.alpha(0xFF000000, (night ? 0.4f : 0.18f) * f));
+                shadow.setColor(Ui.alpha(0xFF000000, (night ? 0.42f : 0.18f) * f));
                 c.drawRoundRect(tmp, r, r, shadow);
                 tmp.offset(0, -10 * k * f);
                 white.setAlpha(Math.round(255 * f));
                 c.drawRoundRect(tmp, r, r, white);
-                if (Ui.highContrast() && focusBorder != null) {
-                    focusBorder.setAlpha(Math.round(255 * f));
+                if (focusBorder != null) {
+                    focusBorder.setAlpha(Math.round((Ui.highContrast() ? 255 : (night ? 215 : 140)) * f));
                     c.drawRoundRect(tmp, r, r, focusBorder);
                 }
                 rowRect.set(tmp);
@@ -788,10 +807,10 @@ public class SettingsActivity extends Activity {
         private float drawComparison(Canvas c, float y) {
             float x = LIST_X * k + 30 * k, colA = LIST_R * k - 220 * k, colB = LIST_R * k - 30 * k;
             c.drawText(Ui.tr("COMPARISON"), x, y, header);
-            cellValue.setColor(tone(0x801D1D1F, 0x73FFFFFF));
+            cellValue.setColor(header.getColor());
             c.drawText(Ui.tr("Original"), colA, y, cellValue);
             c.drawText("Kafe TV", colB, y, cellValue);
-            cellValue.setColor(tone(0xD91D1D1F, 0xD9FFFFFF));
+            cellValue.setColor(cellLabel.getColor());
             JSONObject metrics = state.optJSONObject("metrics");
             JSONObject a = metrics == null ? null : metrics.optJSONObject(HomeMode.ORIGINAL);
             JSONObject b = metrics == null ? null : metrics.optJSONObject(HomeMode.FREE);
@@ -836,7 +855,7 @@ public class SettingsActivity extends Activity {
                 c.drawText(options[i][1], rowRect.left + 30 * k, rowRect.top + 80 * k, rowSub);
                 if (i == current) {
                     float cw = Symbols.width(getContext(), "check", 26 * k);
-                    Symbols.draw(getContext(), c, "check", rowRect.right - 30 * k - cw / 2, rowRect.centerY(), 26 * k, rowInk(0xFF, 0xFF, f));
+                    Symbols.draw(getContext(), c, "check", rowRect.right - 30 * k - cw / 2, rowRect.centerY(), 26 * k, activeInk());
                 }
             }
             float hy = (LIST_TOP + 20 + 2 * (CHOICE_H + ROW_GAP) + 36) * k;
@@ -2339,7 +2358,7 @@ public class SettingsActivity extends Activity {
                 float right = rowRect.right - 30 * k;
                 if (place >= 0 && !off) {
                     float cw = Symbols.width(getContext(), "check", 26 * k);
-                    Symbols.draw(getContext(), c, "check", right - cw / 2, rowRect.centerY(), 26 * k, rowInk(0xFF, 0xFF, f));
+                    Symbols.draw(getContext(), c, "check", right - cw / 2, rowRect.centerY(), 26 * k, activeInk());
                     right -= cw + 16 * k;
                 }
                 c.drawText(off ? Ui.tr("Unavailable") : place >= 0 ? "#" + (place + 1) : Ui.tr("shelf|Off"), right, base, rowValue);
@@ -2421,7 +2440,7 @@ public class SettingsActivity extends Activity {
                     c.drawText(Ui.tr("Unavailable"), rowRect.right - 30 * k, rowRect.centerY() + Ui.halfCap(rowLabel), rowValue);
                 } else if (at == pickCurrent) {
                     float cw = Symbols.width(getContext(), "check", 26 * k);
-                    Symbols.draw(getContext(), c, "check", rowRect.right - 30 * k - cw / 2, rowRect.centerY(), 26 * k, rowInk(0xFF, 0xFF, f));
+                    Symbols.draw(getContext(), c, "check", rowRect.right - 30 * k - cw / 2, rowRect.centerY(), 26 * k, activeInk());
                 }
             }
             float hy = (LIST_TOP + 20 + rows * (LIST_ROW_H + LIST_ROW_GAP) + 36) * k;
