@@ -153,7 +153,7 @@ public class SettingsActivity extends Activity {
     static final class SettingsView extends View implements Choreographer.FrameCallback {
         private static final int MAIN = 0, HOME_CHOICE = 1, HOME_SETTINGS = 2, PICKS = 3, SAVER = 4, WEATHER = 5,
                 SYSTEM = 6, REMOTE_KEYS = 7, POWER = 8, PICKER = 9, SHELF_EDIT = 10, TMDB_KEY = 11, PICK_FROM = 12,
-                WATCH_APPS = 13, MY_PHOTOS = 14, REMOTE_PAGE = 15;
+                WATCH_APPS = 13, MY_PHOTOS = 14, REMOTE_PAGE = 15, ACCESSIBILITY = 16;
         private static final float LIST_ROW_H = 68, LIST_ROW_GAP = 6;
         private static final int PICK_VISIBLE = 9;
         private static final float LIST_X = 1000, LIST_R = 1824, LIST_TOP = 186, ROW_GAP = 8, CHOICE_H = 104;
@@ -163,6 +163,11 @@ public class SettingsActivity extends Activity {
         private final SettingsActivity activity;
         private final String appVersion;
         private boolean night = true;
+        private int a11yMask = -1;
+        private Paint focusBorder;
+        private TextPaint subHintText;
+        private StaticLayout hintLayout;
+        private String hintShown;
         private final Handler handler = new Handler(Looper.getMainLooper());
         private final Spring[] pop = new Spring[12];
         private final List<String> appPkgs = new ArrayList<>(), appLabels = new ArrayList<>();
@@ -308,7 +313,7 @@ public class SettingsActivity extends Activity {
                         return Ui.trf("Home Screen, {mode}", "mode", value);
                     }
                     String[] names = {Ui.tr("Home Settings"), Ui.tr("Picks"), Ui.tr("Screensaver"),
-                            Ui.tr("System"), Ui.tr("TV Settings"), Ui.tr("Configure on phone")};
+                            Ui.tr("System"), Ui.tr("TV Settings"), Ui.tr("Configure on phone"), Ui.tr("Accessibility")};
                     return id - 1 < names.length ? names[id - 1] : "";
                 }
                 case HOME_CHOICE: {
@@ -324,6 +329,7 @@ public class SettingsActivity extends Activity {
                 case PICKS:
                 case WEATHER:
                 case SYSTEM:
+                case ACCESSIBILITY:
                 case REMOTE_KEYS:
                 case POWER: {
                     boolean keys = screen == REMOTE_KEYS;
@@ -435,6 +441,7 @@ public class SettingsActivity extends Activity {
             running = true;
             animating = false;
             night = HomeData.get(getContext()).isNight(System.currentTimeMillis());
+            if (w > 0 && Prefs.accessibilityMask() != a11yMask) rebuildPaints();
             applyTheme();
             refreshAirPlayName();
             refreshPhotoCount();
@@ -503,25 +510,77 @@ public class SettingsActivity extends Activity {
 
         private void applyTheme() {
             if (title == null) return;
+            boolean hc = Ui.highContrast();
             title.setColor(tone(0xFF1D1D1F, 0xFFFFFFFF));
-            subtitle.setColor(tone(0x991D1D1F, 0x99FFFFFF));
-            version.setColor(tone(0x801D1D1F, 0x66FFFFFF));
-            header.setColor(tone(0x801D1D1F, 0x73FFFFFF));
-            cellLabel.setColor(tone(0xD91D1D1F, 0xD9FFFFFF));
-            cellValue.setColor(tone(0xD91D1D1F, 0xD9FFFFFF));
+            subtitle.setColor(tone(hc ? 0xD91D1D1F : 0x991D1D1F, hc ? 0xE6FFFFFF : 0x99FFFFFF));
+            version.setColor(tone(hc ? 0xB31D1D1F : 0x801D1D1F, hc ? 0xB3FFFFFF : 0x66FFFFFF));
+            header.setColor(tone(hc ? 0xCC1D1D1F : 0x801D1D1F, hc ? 0xCCFFFFFF : 0x73FFFFFF));
+            cellLabel.setColor(tone(hc ? 0xFF1D1D1F : 0xD91D1D1F, hc ? 0xFFFFFFFF : 0xD9FFFFFF));
+            cellValue.setColor(tone(hc ? 0xFF1D1D1F : 0xD91D1D1F, hc ? 0xFFFFFFFF : 0xD9FFFFFF));
             warn.setColor(tone(AMBER_LIGHT, AMBER_DARK));
             warnText.setColor(tone(AMBER_LIGHT, AMBER_DARK));
-            notice.setColor(tone(0xB31D1D1F, 0xB3FFFFFF));
+            notice.setColor(tone(hc ? 0xE61D1D1F : 0xB31D1D1F, hc ? 0xE6FFFFFF : 0xB3FFFFFF));
             white.setColor(tone(0xFFFFFFFF, 0xFFF5F5F7));
+            if (focusBorder != null) focusBorder.setColor(tone(0xFF1D1D1F, 0xFFFFFFFF));
             keyHeading.setColor(tone(0xFF1D1D1F, 0xFFFFFFFF));
             keyUrl.setColor(tone(0xF21D1D1F, 0xF2FFFFFF));
             qrSlot.setColor(tone(0x14000000, 0x14FFFFFF));
             subHeading.setColor(tone(0xFF1D1D1F, 0xFFFFFFFF));
-            subHint.setColor(tone(0x991D1D1F, 0x8CFFFFFF));
+            subHint.setColor(tone(hc ? 0xD91D1D1F : 0x991D1D1F, hc ? 0xD9FFFFFF : 0x8CFFFFFF));
+            if (subHintText != null) subHintText.setColor(subHint.getColor());
             keyQrScreen.rebuildLayouts(notice, warnText, k);
             photoQrScreen.rebuildLayouts(notice, warnText, k);
             remoteQrScreen.rebuildLayouts(notice, warnText, k);
             errorShown = null;
+            hintShown = null;
+        }
+
+        private void rebuildPaints() {
+            if (w == 0) return;
+            a11yMask = Prefs.accessibilityMask();
+            float ts = Ui.textScale();
+            float titleScale = Prefs.largeText() ? 1.10f : 1f;
+            title = Ui.text(Ui.displaySemibold, 50 * k * titleScale, 0xFFFFFFFF);
+            title.setTextAlign(Paint.Align.CENTER);
+            subtitle = Ui.text(Ui.regular, 26 * k * ts, 0x99FFFFFF);
+            subtitle.setTextAlign(Paint.Align.CENTER);
+            version = Ui.text(Ui.regular, 22 * k * ts, 0x66FFFFFF);
+            version.setTextAlign(Paint.Align.CENTER);
+            rowLabel = Ui.text(Ui.medium, 30 * k * ts, 0xF2FFFFFF);
+            rowLabelFit = new TextPaint(rowLabel);
+            rowValue = Ui.text(Ui.regular, 28 * k * ts, 0x8CFFFFFF);
+            rowValue.setTextAlign(Paint.Align.RIGHT);
+            rowValueFit = new TextPaint(rowValue);
+            rowSub = Ui.text(Ui.regular, 23 * k * ts, 0x8CFFFFFF);
+            header = Ui.text(Ui.semibold, 21 * k * ts, 0x73FFFFFF);
+            header.setLetterSpacing(0.06f);
+            cellLabel = Ui.text(Ui.regular, 25 * k * ts, 0xD9FFFFFF);
+            cellValue = Ui.numbers(Ui.regular, 25 * k * ts, 0xD9FFFFFF);
+            cellValue.setTextAlign(Paint.Align.RIGHT);
+            warn = Ui.text(Ui.regular, 23 * k * ts, AMBER_DARK);
+            warnText = new TextPaint(warn);
+            notice = new TextPaint(Ui.text(Ui.regular, 23 * k * ts, 0xB3FFFFFF));
+            spinner = new Paint(Paint.ANTI_ALIAS_FLAG);
+            spinner.setStyle(Paint.Style.STROKE);
+            spinner.setStrokeCap(Paint.Cap.ROUND);
+            spinner.setStrokeWidth(3.5f * k);
+            white = new Paint(Paint.ANTI_ALIAS_FLAG);
+            white.setColor(0xFFF5F5F7);
+            focusBorder = new Paint(Paint.ANTI_ALIAS_FLAG);
+            focusBorder.setStyle(Paint.Style.STROKE);
+            focusBorder.setStrokeWidth(3.5f * k);
+            shadow = new Paint(Paint.ANTI_ALIAS_FLAG);
+            shadow.setMaskFilter(new BlurMaskFilter(22 * k, BlurMaskFilter.Blur.NORMAL));
+            keyHeading = Ui.text(Ui.displaySemibold, 34 * k * ts, 0xFFFFFFFF);
+            keyUrl = Ui.text(Ui.medium, 27 * k * ts, 0xF2FFFFFF);
+            qrPaint = new Paint();
+            qrPaint.setFilterBitmap(false);
+            qrSlot = new Paint(Paint.ANTI_ALIAS_FLAG);
+            qrSlot.setColor(0x14FFFFFF);
+            subHeading = Ui.text(Ui.displaySemibold, 34 * k * ts, 0xFFFFFFFF);
+            subHint = Ui.text(Ui.regular, 23 * k * ts, 0x8CFFFFFF);
+            subHintText = new TextPaint(subHint);
+            hintShown = null;
         }
 
         @Override protected void onSizeChanged(int width, int height, int oldWidth, int oldHeight) {
@@ -531,42 +590,7 @@ public class SettingsActivity extends Activity {
             Symbols.warm(getContext(), "sparkles", 150 * k);
             Symbols.warm(getContext(), "chevron_right", 22 * k);
             Symbols.warm(getContext(), "check", 26 * k);
-            title = Ui.text(Ui.displaySemibold, 50 * k, 0xFFFFFFFF);
-            title.setTextAlign(Paint.Align.CENTER);
-            subtitle = Ui.text(Ui.regular, 26 * k, 0x99FFFFFF);
-            subtitle.setTextAlign(Paint.Align.CENTER);
-            version = Ui.text(Ui.regular, 22 * k, 0x66FFFFFF);
-            version.setTextAlign(Paint.Align.CENTER);
-            rowLabel = Ui.text(Ui.medium, 30 * k, 0xF2FFFFFF);
-            rowLabelFit = new TextPaint(rowLabel);
-            rowValue = Ui.text(Ui.regular, 28 * k, 0x8CFFFFFF);
-            rowValue.setTextAlign(Paint.Align.RIGHT);
-            rowValueFit = new TextPaint(rowValue);
-            rowSub = Ui.text(Ui.regular, 23 * k, 0x8CFFFFFF);
-            header = Ui.text(Ui.semibold, 21 * k, 0x73FFFFFF);
-            header.setLetterSpacing(0.06f);
-            cellLabel = Ui.text(Ui.regular, 25 * k, 0xD9FFFFFF);
-            cellValue = Ui.numbers(Ui.regular, 25 * k, 0xD9FFFFFF);
-            cellValue.setTextAlign(Paint.Align.RIGHT);
-            warn = Ui.text(Ui.regular, 23 * k, AMBER_DARK);
-            warnText = new TextPaint(warn);
-            notice = new TextPaint(Ui.text(Ui.regular, 23 * k, 0xB3FFFFFF));
-            spinner = new Paint(Paint.ANTI_ALIAS_FLAG);
-            spinner.setStyle(Paint.Style.STROKE);
-            spinner.setStrokeCap(Paint.Cap.ROUND);
-            spinner.setStrokeWidth(3.5f * k);
-            white = new Paint(Paint.ANTI_ALIAS_FLAG);
-            white.setColor(0xFFF5F5F7);
-            shadow = new Paint(Paint.ANTI_ALIAS_FLAG);
-            shadow.setMaskFilter(new BlurMaskFilter(22 * k, BlurMaskFilter.Blur.NORMAL));
-            keyHeading = Ui.text(Ui.displaySemibold, 34 * k, 0xFFFFFFFF);
-            keyUrl = Ui.text(Ui.medium, 27 * k, 0xF2FFFFFF);
-            qrPaint = new Paint();
-            qrPaint.setFilterBitmap(false);
-            qrSlot = new Paint(Paint.ANTI_ALIAS_FLAG);
-            qrSlot.setColor(0x14FFFFFF);
-            subHeading = Ui.text(Ui.displaySemibold, 34 * k, 0xFFFFFFFF);
-            subHint = Ui.text(Ui.regular, 23 * k, 0x8CFFFFFF);
+            rebuildPaints();
             applyTheme();
         }
 
@@ -593,6 +617,7 @@ public class SettingsActivity extends Activity {
                 case SAVER: return saverLabels().length;
                 case WEATHER: return weatherLabels().length;
                 case SYSTEM: return systemLabels().length;
+                case ACCESSIBILITY: return 4;
                 case PICKER: return Math.min(PICK_VISIBLE, pickLabels.size());
                 case SHELF_EDIT: return Math.min(PICK_VISIBLE, shelfRows.size());
                 case POWER: return powerRows().length;
@@ -660,7 +685,8 @@ public class SettingsActivity extends Activity {
             String busyText = busyText();
             String mode = freeActive() ? "Kafe TV" : Ui.tr("Original");
             String[] allLabels = {Ui.tr("Home Screen"), Ui.tr("Home Settings"), Ui.tr("Picks"),
-                    Ui.tr("Screensaver"), Ui.tr("System"), Ui.tr("TV Settings"), Ui.tr("Configure on phone")};
+                    Ui.tr("Screensaver"), Ui.tr("System"), Ui.tr("TV Settings"), Ui.tr("Configure on phone"),
+                    Ui.tr("Accessibility")};
             int[] rows = mainRows();
             float pitch = LIST_ROW_H + LIST_ROW_GAP;
             for (int i = 0; i < rows.length; i++) {
@@ -750,6 +776,10 @@ public class SettingsActivity extends Activity {
                 tmp.offset(0, -10 * k * f);
                 white.setAlpha(Math.round(255 * f));
                 c.drawRoundRect(tmp, r, r, white);
+                if (Ui.highContrast() && focusBorder != null) {
+                    focusBorder.setAlpha(Math.round(255 * f));
+                    c.drawRoundRect(tmp, r, r, focusBorder);
+                }
                 rowRect.set(tmp);
             }
             return f;
@@ -863,7 +893,7 @@ public class SettingsActivity extends Activity {
                     if (down && screen == SHELF_EDIT) {
                         moveShelfApp(e.getKeyCode() == KeyEvent.KEYCODE_DPAD_RIGHT ? 1 : -1);
                     } else if (down && (screen == HOME_SETTINGS || screen == PICKS || screen == SAVER || screen == WEATHER
-                            || screen == SYSTEM || screen == REMOTE_KEYS || screen == POWER || screen == PICK_FROM)) {
+                            || screen == SYSTEM || screen == ACCESSIBILITY || screen == REMOTE_KEYS || screen == POWER || screen == PICK_FROM)) {
                         adjust(e.getKeyCode() == KeyEvent.KEYCODE_DPAD_RIGHT ? 1 : -1);
                     }
                     whyRows = null;
@@ -942,7 +972,8 @@ public class SettingsActivity extends Activity {
                             } else {
                                 focus = mainFocus(screen == HOME_SETTINGS ? M_HOME_SETTINGS
                                         : screen == PICKS ? M_PICKS : screen == SAVER ? M_SAVER
-                                        : screen == SYSTEM ? M_SYSTEM : M_HOME);
+                                        : screen == SYSTEM ? M_SYSTEM
+                                        : screen == ACCESSIBILITY ? M_ACCESSIBILITY : M_HOME);
                                 pickScroll = 0;
                                 screen = MAIN;
                             }
@@ -962,12 +993,13 @@ public class SettingsActivity extends Activity {
         // MARK: - Category screens & Remote Buttons
 
         private static final String[] UNITS = {"auto", "C", "F"}, THEMES = {"auto", "light", "dark"};
-        private static final int M_HOME = 0, M_HOME_SETTINGS = 1, M_PICKS = 2, M_SAVER = 3, M_SYSTEM = 4, M_TV_SETTINGS = 5, M_PHONE = 6;
+        private static final int M_HOME = 0, M_HOME_SETTINGS = 1, M_PICKS = 2, M_SAVER = 3, M_SYSTEM = 4, M_TV_SETTINGS = 5, M_PHONE = 6, M_ACCESSIBILITY = 7;
         private static final int HS_TOP = 0, HS_SHELF = 1, HS_TOP_BTNS = 2, HS_WEATHER = 3, HS_CALENDAR = 4, HS_PLAYING = 5;
         private static final int PK_FROM = 0, PK_WATCH = 1, PK_KEY = 2;
         private static final int SV_PREVIEW = 0, SV_WATCH = 1, SV_PHOTOS = 2, SV_REMOVE = 3;
         private static final int WX_WIDGET = 0, WX_CITY = 1, WX_TEMP = 2, WX_FORECAST = 3;
         private static final int SYS_LANG = 0, SYS_THEME = 1, SYS_SOUNDS = 2, SYS_REMOTE = 3, SYS_POWER = 4, SYS_AIRPLAY = 5;
+        private static final int ACC_LARGE_TEXT = 0, ACC_REDUCE_TRANSPARENCY = 1, ACC_HIGH_CONTRAST = 2, ACC_REDUCE_MOTION = 3;
 
         private static int indexOf(int[] rows, int id) {
             for (int i = 0; i < rows.length; i++) if (rows[i] == id) return i;
@@ -975,8 +1007,18 @@ public class SettingsActivity extends Activity {
         }
 
         private static int[] mainRows() {
-            return Config.LITE ? new int[] {M_HOME, M_HOME_SETTINGS, M_SYSTEM, M_TV_SETTINGS}
-                    : new int[] {M_HOME, M_HOME_SETTINGS, M_PICKS, M_SAVER, M_SYSTEM, M_PHONE, M_TV_SETTINGS};
+            return Config.LITE ? new int[] {M_HOME, M_HOME_SETTINGS, M_SYSTEM, M_ACCESSIBILITY, M_TV_SETTINGS}
+                    : new int[] {M_HOME, M_HOME_SETTINGS, M_PICKS, M_SAVER, M_SYSTEM, M_ACCESSIBILITY, M_PHONE, M_TV_SETTINGS};
+        }
+
+        private static String[] accessibilityLabels() {
+            return new String[] {Ui.tr("Large text"), Ui.tr("Reduce transparency"),
+                    Ui.tr("High-contrast focus"), Ui.tr("Reduce motion")};
+        }
+
+        private static String[] accessibilityValues() {
+            return new String[] {onOff(Prefs.largeText()), onOff(Prefs.reduceTransparency()),
+                    onOff(Prefs.highContrastFocus()), onOff(Prefs.reduceMotion())};
         }
 
         private static int mainFocus(int id) { return indexOf(mainRows(), id); }
@@ -1269,6 +1311,7 @@ public class SettingsActivity extends Activity {
                 case SAVER: return saverLabels();
                 case WEATHER: return weatherLabels();
                 case SYSTEM: return systemLabels();
+                case ACCESSIBILITY: return accessibilityLabels();
                 default: return homeSettingLabels();
             }
         }
@@ -1283,6 +1326,7 @@ public class SettingsActivity extends Activity {
                 case SAVER: return saverValues();
                 case WEATHER: return weatherValues();
                 case SYSTEM: return systemValues();
+                case ACCESSIBILITY: return accessibilityValues();
                 default: return homeSettingValues();
             }
         }
@@ -1447,6 +1491,28 @@ public class SettingsActivity extends Activity {
                     default:
                         return false;
                 }
+                HomeData.get(getContext()).settingsChanged();
+                return true;
+            }
+            if (screen == ACCESSIBILITY) {
+                switch (focus) {
+                    case ACC_LARGE_TEXT:
+                        Prefs.setLargeText(!Prefs.largeText());
+                        break;
+                    case ACC_REDUCE_TRANSPARENCY:
+                        Prefs.setReduceTransparency(!Prefs.reduceTransparency());
+                        break;
+                    case ACC_HIGH_CONTRAST:
+                        Prefs.setHighContrastFocus(!Prefs.highContrastFocus());
+                        break;
+                    case ACC_REDUCE_MOTION:
+                        Prefs.setReduceMotion(!Prefs.reduceMotion());
+                        break;
+                    default:
+                        return false;
+                }
+                rebuildPaints();
+                applyTheme();
                 HomeData.get(getContext()).settingsChanged();
                 return true;
             }
@@ -1872,7 +1938,9 @@ public class SettingsActivity extends Activity {
             @Override public void changed() {
                 handler.post(() -> {
                     boolean nextNight = HomeData.get(getContext()).isNight(System.currentTimeMillis());
-                    if (nextNight != night) {
+                    boolean a11yChanged = Prefs.accessibilityMask() != a11yMask;
+                    if (a11yChanged && w > 0) rebuildPaints();
+                    if (nextNight != night || a11yChanged) {
                         night = nextNight;
                         applyTheme();
                     }
@@ -2366,6 +2434,7 @@ public class SettingsActivity extends Activity {
                 case SAVER: return Ui.tr("Screensaver");
                 case WEATHER: return Ui.tr("Weather");
                 case SYSTEM: return Ui.tr("System");
+                case ACCESSIBILITY: return Ui.tr("Accessibility");
                 default: return Ui.tr("Home Settings");
             }
         }
@@ -2404,7 +2473,6 @@ public class SettingsActivity extends Activity {
                 rowValue.setColor(locked || dimmed ? rowInk(0x59, 0x59, f) : rowInk(0xB3, 0xB3, f));
                 if (locked || dimmed) rowLabel.setColor(rowInk(0x73, 0x73, f));
                 float base = rowRect.centerY() + Ui.halfCap(rowLabel);
-                c.drawText(labels[idx], rowRect.left + 30 * k, base, rowLabel);
                 float right = rowRect.right - 30 * k;
                 if (!keys && !locked && rowOpensScreen(idx)) {
                     float cw = Symbols.width(getContext(), "chevron_right", 22 * k);
@@ -2413,8 +2481,14 @@ public class SettingsActivity extends Activity {
                     right -= cw + 16 * k;
                     if (values[idx].equals("›")) values[idx] = "";
                 }
+                float availW = Math.max(0, right - rowRect.left - 30 * k);
+                float labelMax = values[idx].isEmpty() ? availW
+                        : Math.max(availW * 0.58f, availW - Math.min(availW * 0.42f, rowValue.measureText(values[idx]) + 32 * k));
+                rowLabelFit.setColor(rowLabel.getColor());
+                String shownLabel = TextUtils.ellipsize(labels[idx], rowLabelFit, labelMax, TextUtils.TruncateAt.END).toString();
+                c.drawText(shownLabel, rowRect.left + 30 * k, base, rowLabel);
                 if (!values[idx].isEmpty()) {
-                    float room = right - rowRect.left - 70 * k - rowLabel.measureText(labels[idx]);
+                    float room = Math.max(0, right - rowRect.left - 62 * k - rowLabel.measureText(shownLabel));
                     rowValueFit.setColor(rowValue.getColor());
                     c.drawText(TextUtils.ellipsize(values[idx], rowValueFit, room, TextUtils.TruncateAt.END).toString(),
                             right, base, rowValue);
@@ -2426,10 +2500,21 @@ public class SettingsActivity extends Activity {
                     : Ui.tr("OK: add or remove photos; the arrows turn them on or off."))
                     : screen == POWER && powerRow() != P_SHOW && unavailable(focus) == null ? Ui.tr("OK opens the list. ← → change the value.")
                     : screen == PICKS && focus == PK_KEY ? Ui.tr("OK: send it from your phone, or type it.")
+                    : screen == ACCESSIBILITY ? Ui.tr("Adjust text size, contrast, transparency, and animations.")
                     : Ui.tr("OK or the arrows change the value.");
-            c.drawText(hint, LIST_X * k + 30 * k, hy, subHint);
+            int hintW = Math.max(1, Math.round((LIST_R - LIST_X - 60) * k));
+            if (hintLayout == null || !hint.equals(hintShown) || hintLayout.getWidth() != hintW) {
+                hintShown = hint;
+                hintLayout = StaticLayout.Builder.obtain(hint, 0, hint.length(), subHintText, hintW)
+                        .setMaxLines(2).setEllipsize(TextUtils.TruncateAt.END).build();
+            }
+            c.save();
+            c.translate(LIST_X * k + 30 * k, hy - hintLayout.getLineBaseline(0));
+            hintLayout.draw(c);
+            c.restore();
+            float afterHint = hy + (hintLayout.getLineCount() > 1 ? hintLayout.getHeight() - hintLayout.getLineBaseline(0) : 0);
             if (screen == PICKS) {
-                drawRecs(c, hy + 56 * k);
+                drawRecs(c, afterHint + 56 * k);
             } else if (keys) {
                 c.drawText(RemoteKeys.VESTEL ? Ui.tr("YouTube, Prime Video and Google Play: the TV itself controls those buttons.")
                         : RemoteKeys.KTC ? Ui.tr("Netflix, YouTube and Prime Video: the TV itself controls those buttons.")
@@ -2438,9 +2523,9 @@ public class SettingsActivity extends Activity {
                         : RemoteKeys.XIAOMI ? Ui.tr("Xiaomi default: the button opens what it always did.")
                         : RemoteKeys.HISENSE ? Ui.tr("Netflix: the TV itself controls that button.")
                         : RemoteKeys.supported() ? Ui.tr("Disney and Globoplay: the TV itself controls those buttons.")
-                        : Ui.tr("TCL remote buttons: on this TV they work as always."), LIST_X * k + 30 * k, hy + 38 * k, subHint);
+                        : Ui.tr("TCL remote buttons: on this TV they work as always."), LIST_X * k + 30 * k, afterHint + 38 * k, subHint);
                 if (!RemoteKeys.FILTER_SAFE) c.drawText(Ui.tr("On this TV they work on Kafe TV's home screen only."),
-                        LIST_X * k + 30 * k, hy + 76 * k, subHint);
+                        LIST_X * k + 30 * k, afterHint + 76 * k, subHint);
             }
         }
 
@@ -2583,6 +2668,10 @@ public class SettingsActivity extends Activity {
                     wake();
                     return;
                 }
+            } else if (screen == ACCESSIBILITY) {
+                adjust(1);
+                wake();
+                return;
             } else {
                 int id = mainRows()[focus];
                 if (id == M_HOME) {
@@ -2608,6 +2697,10 @@ public class SettingsActivity extends Activity {
                 } else if (id == M_SYSTEM) {
                     refreshAirPlayName();
                     screen = SYSTEM;
+                    focus = 0;
+                    pickScroll = 0;
+                } else if (id == M_ACCESSIBILITY) {
+                    screen = ACCESSIBILITY;
                     focus = 0;
                     pickScroll = 0;
                 } else if (id == M_PHONE) {

@@ -90,15 +90,20 @@ final class MonthCalendar {
 
     void makePaints(float k) {
         this.k = k;
-        dayPaint = Ui.numbers(Ui.medium, 23 * k, 0xEBFFFFFF);
+        boolean large = Prefs.largeText();
+        float dayTs = large ? 1.08f : 1f;
+        float weekTs = large ? 1.04f : 1f;
+        float holTs = large ? 1.14f : 1f;
+        dayPaint = Ui.numbers(Ui.medium, 23 * k * dayTs, 0xEBFFFFFF);
         dayPaint.setTextAlign(Paint.Align.CENTER);
-        weekPaint = Ui.text(Ui.semibold, 20 * k, 0xADFFFFFF);
+        weekPaint = Ui.text(Ui.semibold, 20 * k * weekTs, 0xADFFFFFF);
         weekPaint.setTextAlign(Paint.Align.CENTER);
-        holidayDayPaint = Ui.numbers(Ui.semibold, 23 * k, 0xF2FFFFFF);
-        holidayNamePaint = Ui.text(Ui.medium, 23 * k, 0xCCFFFFFF);
-        todayTextPaint = Ui.numbers(Ui.semibold, 23 * k, HomeView.INK);
+        holidayDayPaint = Ui.numbers(Ui.semibold, 23 * k * holTs, 0xF2FFFFFF);
+        holidayNamePaint = Ui.text(Ui.medium, 23 * k * holTs, 0xCCFFFFFF);
+        todayTextPaint = Ui.numbers(Ui.semibold, 23 * k * dayTs, HomeView.INK);
         todayTextPaint.setTextAlign(Paint.Align.CENTER);
         dotPaint = new Paint(Paint.ANTI_ALIAS_FLAG);
+        layoutMaxW = -1;
     }
 
     void refreshHolidays(Context c, Runnable onUpdated) {
@@ -289,16 +294,17 @@ final class MonthCalendar {
         float maxW = r.right - 24 * k - hx;
         ensureDrawCache(year, month, maxW, cardDim);
 
+        boolean hc = Ui.highContrast();
         int ink = host.tone(HomeView.L_INK, 0xFFFFFFFF);
-        int dim = host.tone(HomeView.L_DIM, 0xADFFFFFF);
+        int dim = hc ? host.tone(HomeView.L_INK, 0xE6FFFFFF) : host.tone(HomeView.L_DIM, 0xADFFFFFF);
         int todayBg = Ui.alpha(ink, 0.95f);
         int todayFg = host.tone(HomeView.WHITE, HomeView.INK);
         int accent = host.tone(0xFFD94A38, 0xFFFF826E);
 
-        dayPaint.setColor(Ui.alpha(ink, 0.92f));
+        dayPaint.setColor(Ui.alpha(ink, hc ? 1f : 0.92f));
         weekPaint.setColor(dim);
         holidayDayPaint.setColor(accent);
-        holidayNamePaint.setColor(Ui.alpha(ink, 0.88f));
+        holidayNamePaint.setColor(Ui.alpha(ink, hc ? 1f : 0.88f));
         todayTextPaint.setColor(todayFg);
         dotPaint.setColor(accent);
 
@@ -316,7 +322,8 @@ final class MonthCalendar {
         // Day grid (6 rows)
         float gridTop = r.top + 114 * k;
         float rowH = 30 * k;
-        float pillR = 16 * k;
+        float pillR = (Prefs.largeText() ? 17.5f : 16f) * k;
+        float dotY = (Prefs.largeText() ? 13.5f : 12f) * k;
 
         for (int day = 1; day <= cachedMaxDay; day++) {
             int idx = cachedOffset + day - 1;
@@ -340,7 +347,7 @@ final class MonthCalendar {
                 dayPaint.setColor(isWeekend ? dim : Ui.alpha(ink, 0.92f));
                 c.drawText(DAY_LABELS[day], cx, textY, dayPaint);
                 if (isHoliday) {
-                    c.drawCircle(cx, cy + 12 * k, 2.5f * k, dotPaint);
+                    c.drawCircle(cx, cy + dotY, 2.5f * k, dotPaint);
                 }
             }
         }

@@ -57,13 +57,14 @@ final class NotificationPanel {
         this.h = h;
         this.k = s;
         this.m = MARGIN * screenK;
-        titlePaint = Ui.text(Ui.displaySemibold, 36 * k, HomeView.L_INK);
-        subPaint = Ui.text(Ui.regular, 24 * k, HomeView.L_DIM);
-        textPaint = new TextPaint(Ui.text(Ui.semibold, 25 * k, HomeView.L_INK));
-        timePaint = Ui.text(Ui.regular, 21 * k, HomeView.L_DIM);
-        btnPaint = Ui.text(Ui.medium, 22 * k, HomeView.L_INK);
+        float ts = Ui.textScale();
+        titlePaint = Ui.text(Ui.displaySemibold, 36 * k * ts, HomeView.L_INK);
+        subPaint = Ui.text(Ui.regular, 24 * k * ts, HomeView.L_DIM);
+        textPaint = new TextPaint(Ui.text(Ui.semibold, 25 * k * ts, HomeView.L_INK));
+        timePaint = Ui.text(Ui.regular, 21 * k * ts, HomeView.L_DIM);
+        btnPaint = Ui.text(Ui.medium, 22 * k * ts, HomeView.L_INK);
         btnPaint.setTextAlign(Paint.Align.CENTER);
-        hintPaint = Ui.text(Ui.medium, 21 * k, HomeView.L_DIM);
+        hintPaint = Ui.text(Ui.medium, 21 * k * ts, HomeView.L_DIM);
         if (open) layout();
     }
 
@@ -174,7 +175,7 @@ final class NotificationPanel {
                     .build();
             layouts[i] = sl;
             times[i] = Ui.ago(e.at);
-            float ih = ITEM_PAD * k + sl.getHeight() + 12 * k + 22 * k + ITEM_PAD * k;
+            float ih = ITEM_PAD * k + sl.getHeight() + 12 * k + 22 * k * Ui.textScale() + ITEM_PAD * k;
             tops[i] = y;
             heights[i] = ih;
             y += ih + ITEM_GAP * k;
@@ -321,7 +322,7 @@ final class NotificationPanel {
         float v = openAnim.value, a = Ui.clamp(v);
         if (a <= 0.004f || textPaint == null) return;
         fill.setShader(null);
-        fill.setColor(Ui.alpha(host.tone(0x38000000, 0x80000000), a));
+        fill.setColor(Ui.alpha(Ui.reduceTransparency() ? host.tone(0x80000000, 0xCC000000) : host.tone(0x38000000, 0x80000000), a));
         c.drawRect(screen, fill);
         float r = R * k, slide = (1 - v) * 64 * k;
         c.save();
@@ -331,15 +332,16 @@ final class NotificationPanel {
         shadowDeep.setColor(Ui.alpha(0xFF000000, host.tone(0.22f, 0.5f) * a));
         shadows.draw(c, tmp, r, deepBlur, shadowDeep);
         // Apple TV-inspired light/dark palette matching TmdbSearchDialog
-        int bgColor = host.tone(0xF5F5F5F7, 0xF51C1C1E);
-        int bgStroke = host.tone(0x22000000, 0x26FFFFFF);
+        boolean hc = Ui.highContrast();
+        int bgColor = Ui.reduceTransparency() ? host.tone(0xFFF5F5F7, 0xFF1C1C1E) : host.tone(0xF5F5F5F7, 0xF51C1C1E);
+        int bgStroke = hc ? host.tone(0x55000000, 0x66FFFFFF) : host.tone(0x22000000, 0x26FFFFFF);
         int surface = host.tone(0xFFE5E5EA, 0xFF2C2C2E);
         int focusSurface = host.tone(0xFFFFFFFF, 0xFFF5F5F7);
-        int focusStroke = host.tone(0x29000000, 0x00000000);
+        int focusStroke = hc ? host.tone(0xFF1D1D1F, 0xFFFFFFFF) : host.tone(0x29000000, 0x00000000);
         int ink = host.tone(0xFF1D1D1F, 0xFFF5F5F7);
-        int dim = host.tone(0xFF6E6E73, 0xFF98989D);
+        int dim = hc ? host.tone(0xFF3A3A3C, 0xFFE5E5EA) : host.tone(0xFF6E6E73, 0xFF98989D);
         int focusInk = 0xFF1D1D1F;
-        int focusDim = host.tone(0xFF6E6E73, 0xFF55555C);
+        int focusDim = hc ? host.tone(0xFF3A3A3C, 0xFF2C2C2E) : host.tone(0xFF6E6E73, 0xFF55555C);
 
         fill.setColor(Ui.alpha(bgColor, a));
         c.drawRoundRect(panel, r, r, fill);
@@ -359,8 +361,11 @@ final class NotificationPanel {
             fill.setColor(Ui.alpha(clearFocused ? focusSurface : surface, a));
             c.drawRoundRect(clearRect, br, br, fill);
             if (clearFocused && (focusStroke >>> 24) != 0) {
+                float prev = border.getStrokeWidth();
+                if (hc) border.setStrokeWidth(4 * k);
                 border.setColor(Ui.alpha(focusStroke, a));
                 c.drawRoundRect(clearRect, br, br, border);
+                if (hc) border.setStrokeWidth(prev);
             }
             btnPaint.setColor(Ui.alpha(clearFocused ? focusInk : ink, a));
             c.drawText(Ui.tr("Clear all"), clearRect.centerX(), clearRect.centerY() + Ui.halfCap(btnPaint), btnPaint);
@@ -393,8 +398,11 @@ final class NotificationPanel {
                 fill.setColor(Ui.alpha(focused ? focusSurface : surface, a));
                 c.drawRoundRect(tmp, ITEM_R * k, ITEM_R * k, fill);
                 if (focused && (focusStroke >>> 24) != 0) {
+                    float prev = border.getStrokeWidth();
+                    if (hc) border.setStrokeWidth(4 * k);
                     border.setColor(Ui.alpha(focusStroke, a));
                     c.drawRoundRect(tmp, ITEM_R * k, ITEM_R * k, border);
+                    if (hc) border.setStrokeWidth(prev);
                 }
                 textPaint.setColor(Ui.alpha(focused ? focusInk : ink, a));
                 c.save();
