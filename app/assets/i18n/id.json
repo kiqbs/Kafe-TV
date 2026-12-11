@@ -329,6 +329,7 @@
  "plural|one:{n} unread|other:{n} unread": "other:{n} belum dibaca",
  "services|All": "Semua",
  "services|Some": "Sebagian",
+ "sheet|All Apps": "Semua Aplikasi",
  "shelf|Off": "Mati",
  "talkback|Sunrise {time}": "Matahari terbit {time}",
  "the TV asked for TLS (wireless debugging); use USB debugging": "TV meminta TLS (debugging nirkabel); gunakan debugging USB",

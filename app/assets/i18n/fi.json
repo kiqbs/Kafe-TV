@@ -329,6 +329,7 @@
  "plural|one:{n} unread|other:{n} unread": "one:{n} lukematon|other:{n} lukematonta",
  "services|All": "Kaikki",
  "services|Some": "Osa",
+ "sheet|All Apps": "Kaikki sovellukset",
  "shelf|Off": "Pois",
  "talkback|Sunrise {time}": "Aurinko nousee {time}",
  "the TV asked for TLS (wireless debugging); use USB debugging": "televisio pyysi TLS:ää (langaton vianetsintä); käytä USB-vianetsintää",

@@ -329,6 +329,7 @@
  "plural|one:{n} unread|other:{n} unread": "other:읽지 않음 {n}개",
  "services|All": "모두",
  "services|Some": "일부",
+ "sheet|All Apps": "모든 앱",
  "shelf|Off": "끔",
  "talkback|Sunrise {time}": "일출 {time}",
  "the TV asked for TLS (wireless debugging); use USB debugging": "TV가 TLS(무선 디버깅)를 요청했습니다. USB 디버깅을 사용하세요",

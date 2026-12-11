@@ -615,6 +615,10 @@ final class HomeView extends ViewGroup implements Choreographer.FrameCallback, H
         sheetLayer.layout(0, 0, width, height);
         menuLayer.layout(0, 0, width, height);
         notifLayer.layout(0, 0, width, height);
+        for (View v : new View[] {heroLayer, status, platter, tiles, drawerLayer}) {
+            v.setPivotX(width / 2f - v.getLeft());
+            v.setPivotY(height / 2f - v.getTop());
+        }
         sheetLayer.setPivotX(width / 2f);
         sheetLayer.setPivotY(height / 2f);
         place(toastLayer, 0, 0);
@@ -722,7 +726,9 @@ final class HomeView extends ViewGroup implements Choreographer.FrameCallback, H
         if (statusDirty || bgFading) status.invalidate();
         if (heroMoving || heroDirty) heroLayer.invalidate();
         if (drawerItemsMoving || drawer.dirty || bgFading) drawerLayer.invalidate();
-        if (gridMoving || sheet.dirty) sheetLayer.invalidate();
+        if (gridMoving || sheetMoving || sheet.dirty || ((bgFading || nightMoving) && (sheet.open || sheet.sheet.value > 0.001f))) {
+            sheetLayer.invalidate();
+        }
         if (drawerStep || bgFading) sky.invalidate();
         if (bgFading || drawerStep || cueMoving || reorderAnim) platter.invalidate();
         drawerWasMoving = drawerMoving;
@@ -766,6 +772,12 @@ final class HomeView extends ViewGroup implements Choreographer.FrameCallback, H
         float home = 1 - s, top = home * (1 - Ui.smoothstep(0, 0.32f, dc));
         float shift = SHIFT * k;
         float lift = -d * shift;
+        float homeScale = 1f - 0.04f * s;
+        scaleView(heroLayer, homeScale);
+        scaleView(status, homeScale);
+        scaleView(platter, homeScale);
+        scaleView(tiles, homeScale);
+        scaleView(drawerLayer, homeScale);
         show(heroLayer, top, lift);
         show(status, top, lift);
         show(platter, home, lift);
@@ -775,10 +787,12 @@ final class HomeView extends ViewGroup implements Choreographer.FrameCallback, H
         drawerLayer.setAlpha(da);
         drawerLayer.setVisibility(da > 0.002f ? VISIBLE : INVISIBLE);
         sheetLayer.setVisibility(s > 0.001f || sheet.open ? VISIBLE : INVISIBLE);
-        sheetLayer.setAlpha(s);
-        float scale = 1.04f - 0.04f * s;
-        sheetLayer.setScaleX(scale);
-        sheetLayer.setScaleY(scale);
+        sheetLayer.setAlpha(Ui.smoothstep(0f, 0.85f, s));
+    }
+
+    private static void scaleView(View v, float scale) {
+        v.setScaleX(scale);
+        v.setScaleY(scale);
     }
 
     private void settleWhileSliding() {
@@ -852,6 +866,7 @@ final class HomeView extends ViewGroup implements Choreographer.FrameCallback, H
         bgTo = b;
         bgFadeAt = (bgFrom == null && b != null && (b.photo || !drawnOnce)) ? 0 : up;
         nightPair = false;
+        if (sheet.open || sheet.sheet.value > 0.001f) sheet.dirty = true;
         if (b == null || glassOf(b) == null) return;
         if (bgFrom == null || glassOf(bgFrom) == null) {
             scene.setFrost(frostOf(b));
@@ -2715,11 +2730,25 @@ final class HomeView extends ViewGroup implements Choreographer.FrameCallback, H
 
     private void drawLightSky(Canvas c) {
         drawnOnce = true;
+        android.graphics.ColorFilter v = veil(tone(0.32f, 0.42f) * Ui.clamp(drawer.drawer.value),
+                Ui.blend(0xFFFFFFFF, 0xFF000000, night));
+        drawSkyLayers(c, v, false);
+    }
+
+    /** Draws the All Apps backdrop: solid black with Reduce Transparency, else blurred home backdrop + dark veil. */
+    void drawSheetBackdrop(Canvas c) {
+        if (Ui.reduceTransparency()) {
+            c.drawColor(0xFF000000);
+            return;
+        }
+        drawSkyLayers(c, null, true);
+        c.drawColor(0x80000000);
+    }
+
+    private void drawSkyLayers(Canvas c, android.graphics.ColorFilter v, boolean blurred) {
         long up = SystemClock.uptimeMillis();
         float e = bgFadeAt == 0 ? 1 : fadeEase(bgFadeAt, up);
         boolean fading = bgFadeAt != 0;
-        android.graphics.ColorFilter v = veil(tone(0.32f, 0.42f) * Ui.clamp(drawer.drawer.value),
-                Ui.blend(0xFFFFFFFF, 0xFF000000, night));
         if (bgTo == null || (fading && bgFrom == null)) {
             if (lightGradient == null) lightGradient = Ui.gradient(h, 0xFFF5F5F7, 0xFFE2E2E7);
             if (nightGradient == null) nightGradient = Ui.gradient(h, 0xFF1C1C1E, 0xFF0B0B0D);
@@ -2740,14 +2769,15 @@ final class HomeView extends ViewGroup implements Choreographer.FrameCallback, H
             fill.setColorFilter(null);
         }
         imagePaint.setColorFilter(v);
-        if (fading && bgFrom != null) drawLightImage(c, bgFrom, bgTo == null ? 1 - e : 1);
-        if (bgTo != null) drawLightImage(c, bgTo, fading ? e : 1);
+        if (fading && bgFrom != null) drawLightImage(c, bgFrom, bgTo == null ? 1 - e : 1, blurred);
+        if (bgTo != null) drawLightImage(c, bgTo, fading ? e : 1, blurred);
         imagePaint.setColorFilter(null);
     }
 
-    private void drawLightImage(Canvas c, Backdrop b, float alpha) {
+    private void drawLightImage(Canvas c, Backdrop b, float alpha, boolean blurred) {
         if (b.photo) {
-            drawImage(c, b.lightImage, alpha);
+            Bitmap img = blurred && b.clockFrost != null ? b.clockFrost : b.lightImage;
+            drawImage(c, img, alpha);
             if (!b.themed && night > 0.001f) {
                 fill.setShader(null);
                 fill.setColorFilter(null);

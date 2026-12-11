@@ -329,6 +329,7 @@
  "plural|one:{n} unread|other:{n} unread": "other:{n} 条未读",
  "services|All": "全部",
  "services|Some": "部分",
+ "sheet|All Apps": "所有应用",
  "shelf|Off": "关",
  "talkback|Sunrise {time}": "日出 {time}",
  "the TV asked for TLS (wireless debugging); use USB debugging": "电视要求 TLS（无线调试）；请使用 USB 调试",

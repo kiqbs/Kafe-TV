@@ -329,6 +329,7 @@
  "plural|one:{n} unread|other:{n} unread": "one:{n} непрочитанное|few:{n} непрочитанных|many:{n} непрочитанных|other:{n} непрочитанных",
  "services|All": "Все",
  "services|Some": "Часть",
+ "sheet|All Apps": "Приложения",
  "shelf|Off": "Выкл.",
  "talkback|Sunrise {time}": "Восход {time}",
  "the TV asked for TLS (wireless debugging); use USB debugging": "телевизор запросил TLS (беспроводная отладка); используйте отладку по USB",

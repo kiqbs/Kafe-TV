@@ -329,6 +329,7 @@
  "plural|one:{n} unread|other:{n} unread": "one:{n} अपठित|other:{n} अपठित",
  "services|All": "सभी",
  "services|Some": "कुछ",
+ "sheet|All Apps": "सभी ऐप",
  "shelf|Off": "बंद",
  "talkback|Sunrise {time}": "सूर्योदय {time}",
  "the TV asked for TLS (wireless debugging); use USB debugging": "टीवी ने TLS (वायरलेस डीबगिंग) माँगा; USB डीबगिंग इस्तेमाल करें",

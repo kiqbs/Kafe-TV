@@ -329,6 +329,7 @@
  "plural|one:{n} unread|other:{n} unread": "other:{n} chưa đọc",
  "services|All": "Tất cả",
  "services|Some": "Một số",
+ "sheet|All Apps": "Tất cả ứng dụng",
  "shelf|Off": "Tắt",
  "talkback|Sunrise {time}": "Bình minh {time}",
  "the TV asked for TLS (wireless debugging); use USB debugging": "TV yêu cầu TLS (gỡ lỗi không dây); hãy dùng gỡ lỗi USB",

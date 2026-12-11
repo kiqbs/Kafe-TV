@@ -329,6 +329,7 @@
  "plural|one:{n} unread|other:{n} unread": "other:ยังไม่อ่าน {n} รายการ",
  "services|All": "ทั้งหมด",
  "services|Some": "บางส่วน",
+ "sheet|All Apps": "แอปทั้งหมด",
  "shelf|Off": "ปิด",
  "talkback|Sunrise {time}": "พระอาทิตย์ขึ้น {time}",
  "the TV asked for TLS (wireless debugging); use USB debugging": "ทีวีขอ TLS (การแก้ไขข้อบกพร่องไร้สาย) ให้ใช้การแก้ไขข้อบกพร่องผ่าน USB",

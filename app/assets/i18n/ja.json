@@ -329,6 +329,7 @@
  "plural|one:{n} unread|other:{n} unread": "other:未読{n}件",
  "services|All": "すべて",
  "services|Some": "一部",
+ "sheet|All Apps": "すべてのアプリ",
  "shelf|Off": "オフ",
  "talkback|Sunrise {time}": "日の出 {time}",
  "the TV asked for TLS (wireless debugging); use USB debugging": "テレビが TLS（ワイヤレス デバッグ）を求めました。USB デバッグを使ってください",

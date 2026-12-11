@@ -329,6 +329,7 @@
  "plural|one:{n} unread|other:{n} unread": "one:{n} μη αναγνωσμένη|other:{n} μη αναγνωσμένες",
  "services|All": "Όλες",
  "services|Some": "Ορισμένες",
+ "sheet|All Apps": "Όλες οι εφαρμογές",
  "shelf|Off": "Ανενεργό",
  "talkback|Sunrise {time}": "Ανατολή {time}",
  "the TV asked for TLS (wireless debugging); use USB debugging": "η τηλεόραση ζήτησε TLS (ασύρματος εντοπισμός σφαλμάτων)· χρησιμοποίησε εντοπισμό σφαλμάτων USB",
