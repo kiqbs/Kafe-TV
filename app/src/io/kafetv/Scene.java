@@ -166,6 +166,10 @@ final class Scene {
     void liquid(Canvas c, RectF r, float radius, int tint, float tintAlpha, float lift, float band, float refraction,
                 float specular, float alpha) {
         if (alpha <= 0.004f) return;
+        if (Ui.reduceTransparency()) {
+            solid(c, r, radius, tint, lift, 1, alpha);
+            return;
+        }
         if (liquid == null) {
             if (!Config.LITE && imageGlass && softShaderA != null) {
                 bitmapGlass(c, r, radius, softShaderA, Backdrop.GW / (float) SOFT, Backdrop.GH / (float) SOFT, softShaderB,
@@ -243,6 +247,10 @@ final class Scene {
     /** Same, with an opacity (0 to 1) for the whole glass. */
     void glass(Canvas c, RectF r, float radius, int tint, float tintAlpha, int glow, float glowAlpha, float lift, float body, float alpha) {
         if (alpha <= 0.004f) return;
+        if (Ui.reduceTransparency()) {
+            solid(c, r, radius, tint, lift, body, alpha);
+            return;
+        }
         if (glass == null) {
             if (!Config.LITE && imageFrost && softShaderFrost != null) {
                 bitmapGlass(c, r, radius, softShaderFrost, Backdrop.FW / (float) SOFT_FROST, Backdrop.FH / (float) SOFT_FROST, null, 0,
@@ -295,6 +303,20 @@ final class Scene {
             c.drawRoundRect(sheenRect, radius, radius, sheenPaint);
             c.restore();
         }
+    }
+
+    private void solid(Canvas c, RectF r, float radius, int tint, float lift, float body, float alpha) {
+        radius = Math.min(radius, Math.min(r.width(), r.height()) / 2);
+        int base = tint | 0xFF000000;
+        if (lift > 0.001f) base = Ui.blend(base, 0xFFFFFFFF, Math.min(0.22f, lift * 1.8f));
+        if (body > 0) {
+            flatFill.setColor(Ui.alpha(base, 0.95f * alpha * body));
+            c.drawRoundRect(r, radius, radius, flatFill);
+        }
+        boolean light = (Color.red(base) * 299 + Color.green(base) * 587 + Color.blue(base) * 114) > 140_000;
+        flatRim.setColor(Ui.alpha(light ? 0x40000000 : 0x59FFFFFF, alpha));
+        c.drawRoundRect(r, radius, radius, flatRim);
+        flatRim.setColor(0x33FFFFFF);
     }
 
     private void drawThrough(Canvas c, RectF r, float radius, BitmapShader shader, float bw, float bh, float alpha) {

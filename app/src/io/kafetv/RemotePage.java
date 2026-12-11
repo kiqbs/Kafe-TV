@@ -151,6 +151,18 @@ final class RemotePage {
             case "calendar":
                 if (value.equals("on") || value.equals("off")) Prefs.setCalendar(value.equals("on")); else ok = false;
                 break;
+            case "largeText":
+                if (value.equals("on") || value.equals("off")) Prefs.setLargeText(value.equals("on")); else ok = false;
+                break;
+            case "reduceTransparency":
+                if (value.equals("on") || value.equals("off")) Prefs.setReduceTransparency(value.equals("on")); else ok = false;
+                break;
+            case "highContrastFocus":
+                if (value.equals("on") || value.equals("off")) Prefs.setHighContrastFocus(value.equals("on")); else ok = false;
+                break;
+            case "reduceMotion":
+                if (value.equals("on") || value.equals("off")) Prefs.setReduceMotion(value.equals("on")); else ok = false;
+                break;
             default:
                 ok = false;
         }
@@ -247,6 +259,8 @@ final class RemotePage {
             o.put("shelf", shelf).put("more", more).put("max", max == Integer.MAX_VALUE ? 0 : max);
             o.put("city", Prefs.city()).put("theme", Prefs.theme()).put("temperature", Prefs.temperature());
             o.put("forecast", Prefs.forecast()).put("weather", Prefs.weather()).put("calendar", Prefs.calendar());
+            o.put("largeText", Prefs.largeText()).put("reduceTransparency", Prefs.reduceTransparency())
+                    .put("highContrastFocus", Prefs.highContrastFocus()).put("reduceMotion", Prefs.reduceMotion());
         } catch (JSONException ignored) {
         }
         return o.toString();
@@ -295,6 +309,12 @@ final class RemotePage {
         section(b, Ui.tr("Weather"), "<div class=card><div class=seg id=weather></div><div class=lab>" + LanServer.esc(Ui.tr("Forecast"))
                 + "</div><div class=seg id=forecast></div></div>");
         section(b, Ui.tr("Calendar"), "<div class=card><div class=seg id=calendar></div></div>");
+        section(b, Ui.tr("Accessibility"), "<div class=card>"
+                + "<div class=lab>" + LanServer.esc(Ui.tr("Large text")) + "</div><div class=seg id=largeText></div>"
+                + "<div class=lab>" + LanServer.esc(Ui.tr("Reduce transparency")) + "</div><div class=seg id=reduceTransparency></div>"
+                + "<div class=lab>" + LanServer.esc(Ui.tr("High-contrast focus")) + "</div><div class=seg id=highContrastFocus></div>"
+                + "<div class=lab>" + LanServer.esc(Ui.tr("Reduce motion")) + "</div><div class=seg id=reduceMotion></div>"
+                + "</div>");
         section(b, Ui.tr("My Photos"), "<div class=card><a class=go href=\"" + LanServer.esc(path) + "/photos\">" + LanServer.esc(Ui.tr("My Photos")) + " ›</a></div>");
         b.append("<div id=msg class=msg></div><script>");
         b.append("var BASE=").append(jsStr(path)).append(";var MAX=0,ST=null;");
@@ -326,7 +346,11 @@ final class RemotePage {
         b.append("seg('temperature',[['auto',T.auto],['C','°C'],['F','°F']],d.temperature);");
         b.append("seg('weather',[['on',T.on],['off',T.off]],d.weather?'on':'off');");
         b.append("seg('forecast',[['hours',T.hours],['days',T.days]],d.forecast);");
-        b.append("seg('calendar',[['on',T.on],['off',T.off]],d.calendar?'on':'off');}");
+        b.append("seg('calendar',[['on',T.on],['off',T.off]],d.calendar?'on':'off');");
+        b.append("seg('largeText',[['on',T.on],['off',T.off]],d.largeText?'on':'off');");
+        b.append("seg('reduceTransparency',[['on',T.on],['off',T.off]],d.reduceTransparency?'on':'off');");
+        b.append("seg('highContrastFocus',[['on',T.on],['off',T.off]],d.highContrastFocus?'on':'off');");
+        b.append("seg('reduceMotion',[['on',T.on],['off',T.off]],d.reduceMotion?'on':'off');}");
         b.append("function seg(key,opts,now){var el=$(key);el.innerHTML='';opts.forEach(function(o){var b=btn(o[1],function(){call('/set?key='+key+'&value='+encodeURIComponent(o[0]),true).then(function(d){render(d);say(T.saved)}).catch(function(e){say(e.message||T.err,1)})},o[0]==now?'on':'');el.appendChild(b);});}");
         b.append("function search(){var q=$('q').value.trim();if(q.length<2)return;var res=$('res');res.innerHTML='';res.appendChild(row(T.searching,[]));");
         b.append("call('/city/search?q='+encodeURIComponent(q)).then(function(d){res.innerHTML='';if(!d.results.length){res.appendChild(row(T.none,[]));return}");

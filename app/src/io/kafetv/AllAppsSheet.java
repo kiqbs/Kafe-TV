@@ -54,10 +54,11 @@ final class AllAppsSheet {
         this.w = w;
         this.h = h;
         this.k = k;
-        sheetTitle = Ui.text(Ui.displaySemibold, 40 * k, 0xFFFFFFFF);
+        float ts = Ui.textScale();
+        sheetTitle = Ui.text(Ui.displaySemibold, 40 * k * ts, 0xFFFFFFFF);
         sheetTitle.setTextAlign(Paint.Align.CENTER);
-        sectionTitle = Ui.text(Ui.semibold, 25 * k, 0xCCFFFFFF);
-        gridLabel = new TextPaint(Ui.text(Ui.medium, 24 * k, 0x99FFFFFF));
+        sectionTitle = Ui.text(Ui.semibold, 25 * k * ts, Ui.boostAlpha(0xCCFFFFFF, 0xF0));
+        gridLabel = new TextPaint(Ui.text(Ui.medium, 24 * k * ts, 0x99FFFFFF));
         gridLabel.setTextAlign(Paint.Align.CENTER);
         gridLabels = null;
         rebuildLayout();
@@ -265,7 +266,7 @@ final class AllAppsSheet {
 
     void draw(Canvas c, Shadows shadows, Paint shadow, Paint sheen, Paint veil, Paint border, Paint rim, float shadowBlur) {
         if (sheetTitle == null) return;
-        c.drawColor(0xA8000000);
+        c.drawColor(Ui.reduceTransparency() ? 0xF0000000 : 0xA8000000);
         float shift = scroll.value;
         float gridTop = (h - VISIBLE_ROWS * GRID_ROW * k) / 2f + 36 * k;
         c.drawText(Ui.tr("All Apps"), w / 2f, gridTop - 68 * k - shift, sheetTitle);
@@ -290,7 +291,7 @@ final class AllAppsSheet {
             float f = gridFocus[i].value;
             drawCard(c, others.get(i), gridCell, GRID_RADIUS * k, f, 0.08f, shadows, shadow, sheen, veil, border, rim, shadowBlur);
             if (open && i == index) focusedCell.set(cell);
-            gridLabel.setColor(Ui.blend(0x99FFFFFF, 0xFFFFFFFF, Ui.clamp(f)));
+            gridLabel.setColor(Ui.blend(Ui.highContrast() ? 0xD9FFFFFF : 0x99FFFFFF, 0xFFFFFFFF, Ui.clamp(f)));
             c.drawText(gridLabels[i], gridCell.centerX(), gridCell.bottom + (40 + 6 * f) * k, gridLabel);
         }
     }
@@ -332,11 +333,12 @@ final class AllAppsSheet {
         border.setColor(0x14FFFFFF);
         c.drawRoundRect(cell, r, r, border);
         if (f > 0.01f) {
+            boolean hc = Ui.highContrast();
             rim.setShader(null);
             // Same white ring as the shelf tiles (HomeView.drawShelfTile): one focus look everywhere.
-            rim.setColor(Ui.alpha(0xFFFFFFFF, 0.95f * fc));
-            rim.setStrokeWidth(3.5f * k);
-            float g = 2 * k;
+            rim.setColor(Ui.alpha(0xFFFFFFFF, (hc ? 1f : 0.95f) * fc));
+            rim.setStrokeWidth((hc ? 6.0f : 3.5f) * k);
+            float g = (hc ? 3f : 2f) * k;
             tmp.set(cell.left - g, cell.top - g, cell.right + g, cell.bottom + g);
             c.drawRoundRect(tmp, r + g, r + g, rim);
             rim.setStrokeWidth(2.5f * k);
