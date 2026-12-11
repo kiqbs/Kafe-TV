@@ -182,7 +182,7 @@ public class SettingsActivity extends Activity {
         private int servicesOn, servicesTotal;
         private final List<String[]> services = new ArrayList<>();
         private int pickFor, pickCurrent, pickScroll;
-        private static final int PICK_CITY = 0, PICK_LANGUAGE = -1, PICK_SLEEP = -2, PICK_PLACE = -3;
+        private static final int PICK_CITY = 0, PICK_LANGUAGE = -1, PICK_SLEEP = -2, PICK_PLACE = -3, PICK_OPEN_WITH = -4;
         private final List<String[]> choices = new ArrayList<>();
         private String choiceNow = "";
         private final List<String[]> cities = new ArrayList<>();
@@ -889,7 +889,11 @@ public class SettingsActivity extends Activity {
                     } else {
                         if (backDown && !e.isCanceled()) {
                             if (screen == HOME_SETTINGS) commitWatch();
-                            if (screen == PICKER && pickFor <= PICK_SLEEP) {
+                            if (screen == PICKER && pickFor == PICK_OPEN_WITH) {
+                                focus = picksFocus(PK_OPEN_WITH);
+                                pickScroll = 0;
+                                screen = PICKS;
+                            } else if (screen == PICKER && pickFor <= PICK_SLEEP) {
                                 focus = powerFocus(pickFor == PICK_SLEEP ? P_SLEEP : P_WHERE);
                                 pickScroll = 0;
                                 screen = POWER;
@@ -920,10 +924,10 @@ public class SettingsActivity extends Activity {
                             } else if (screen == PICK_FROM) {
                                 countServicesOff();
                                 pickScroll = 0;
-                                focus = PK_FROM;
+                                focus = picksFocus(PK_FROM);
                                 screen = PICKS;
                             } else if (screen == WATCH_APPS) {
-                                focus = PK_WATCH;
+                                focus = picksFocus(PK_WATCH);
                                 pickScroll = 0;
                                 screen = PICKS;
                             } else if (screen == REMOTE_KEYS) {
@@ -964,7 +968,7 @@ public class SettingsActivity extends Activity {
         private static final String[] UNITS = {"auto", "C", "F"}, THEMES = {"auto", "light", "dark"};
         private static final int M_HOME = 0, M_HOME_SETTINGS = 1, M_PICKS = 2, M_SAVER = 3, M_SYSTEM = 4, M_TV_SETTINGS = 5, M_PHONE = 6;
         private static final int HS_TOP = 0, HS_SHELF = 1, HS_TOP_BTNS = 2, HS_WEATHER = 3, HS_CALENDAR = 4, HS_PLAYING = 5;
-        private static final int PK_FROM = 0, PK_WATCH = 1, PK_KEY = 2;
+        private static final int PK_FROM = 0, PK_WATCH = 1, PK_KEY = 2, PK_OPEN_WITH = 3;
         private static final int SV_PREVIEW = 0, SV_WATCH = 1, SV_PHOTOS = 2, SV_REMOVE = 3;
         private static final int WX_WIDGET = 0, WX_CITY = 1, WX_TEMP = 2, WX_FORECAST = 3;
         private static final int SYS_LANG = 0, SYS_THEME = 1, SYS_SOUNDS = 2, SYS_REMOTE = 3, SYS_POWER = 4, SYS_AIRPLAY = 5;
@@ -1031,9 +1035,36 @@ public class SettingsActivity extends Activity {
             return key.length() < 4 ? Ui.tr("Not set") : "•••• " + key.substring(key.length() - 4);
         }
 
+        private int[] picksRows() {
+            return !Recs.genericPlayers(getContext()).isEmpty()
+                    ? new int[] {PK_FROM, PK_OPEN_WITH, PK_WATCH, PK_KEY}
+                    : new int[] {PK_FROM, PK_WATCH, PK_KEY};
+        }
+
+        private int picksFocus(int id) { return indexOf(picksRows(), id); }
+
+        private int picksRow(int idx) {
+            int[] rows = picksRows();
+            return idx >= 0 && idx < rows.length ? rows[idx] : -1;
+        }
+
+        private String openWithValue() {
+            Recs.GenericPlayer gp = Recs.activePlayer(getContext());
+            return gp == null ? Ui.tr("Streaming apps") : gp.label;
+        }
+
         private String[] picksLabels() {
-            return new String[] {Ui.tr("Picks from"),
-                    Ui.tr("Continue Watching from"), Ui.tr("TMDB key")};
+            int[] rows = picksRows();
+            String[] out = new String[rows.length];
+            for (int i = 0; i < rows.length; i++) {
+                switch (rows[i]) {
+                    case PK_FROM: out[i] = Ui.tr("Picks from"); break;
+                    case PK_OPEN_WITH: out[i] = Ui.tr("Open with"); break;
+                    case PK_WATCH: out[i] = Ui.tr("Continue Watching from"); break;
+                    case PK_KEY: out[i] = Ui.tr("TMDB key"); break;
+                }
+            }
+            return out;
         }
 
         private static String appsSummary(int on, int total) {
@@ -1042,11 +1073,17 @@ public class SettingsActivity extends Activity {
         }
 
         private String[] picksValues() {
-            return new String[] {
-                    appsSummary(servicesOn, servicesTotal),
-                    watchCount(),
-                    keyValue()
-            };
+            int[] rows = picksRows();
+            String[] out = new String[rows.length];
+            for (int i = 0; i < rows.length; i++) {
+                switch (rows[i]) {
+                    case PK_FROM: out[i] = appsSummary(servicesOn, servicesTotal); break;
+                    case PK_OPEN_WITH: out[i] = openWithValue(); break;
+                    case PK_WATCH: out[i] = watchCount(); break;
+                    case PK_KEY: out[i] = keyValue(); break;
+                }
+            }
+            return out;
         }
 
         private String[] saverLabels() {
@@ -2298,6 +2335,7 @@ public class SettingsActivity extends Activity {
         private void drawPicker(Canvas c) {
             String title = pickFor == PICK_CITY ? Ui.tr("City")
                     : pickFor == PICK_LANGUAGE ? Ui.tr("Language")
+                    : pickFor == PICK_OPEN_WITH ? Ui.tr("Open with")
                     : pickFor == PICK_SLEEP ? Ui.tr("Sleep Timer") : pickFor == PICK_PLACE ? Ui.tr("Position")
                     : keyLabels()[pickFor - 1];
             c.drawText(title, LIST_X * k + 30 * k, (LIST_TOP - 24) * k, subHeading);
@@ -2373,7 +2411,10 @@ public class SettingsActivity extends Activity {
         private boolean rowOpensScreen(int row) {
             switch (screen) {
                 case HOME_SETTINGS: return row == HS_SHELF || row == HS_TOP_BTNS || row == HS_WEATHER;
-                case PICKS: return row == PK_FROM || row == PK_WATCH || row == PK_KEY;
+                case PICKS: {
+                    int pr = picksRow(row);
+                    return pr == PK_FROM || pr == PK_OPEN_WITH || pr == PK_WATCH || pr == PK_KEY;
+                }
                 case SAVER: return row == SV_PHOTOS;
                 case WEATHER: return row == WX_CITY;
                 case SYSTEM: return row == SYS_LANG || row == SYS_REMOTE || row == SYS_POWER;
@@ -2382,7 +2423,7 @@ public class SettingsActivity extends Activity {
         }
 
         private boolean rowDimmed(int row) {
-            return (screen == PICKS && row == PK_WATCH && watchLocked())
+            return (screen == PICKS && picksRow(row) == PK_WATCH && watchLocked())
                     || (screen == WEATHER && row == WX_FORECAST && !Prefs.weather());
         }
 
@@ -2425,7 +2466,7 @@ public class SettingsActivity extends Activity {
                     ? Ui.tr("OK: add photos from your phone.")
                     : Ui.tr("OK: add or remove photos; the arrows turn them on or off."))
                     : screen == POWER && powerRow() != P_SHOW && unavailable(focus) == null ? Ui.tr("OK opens the list. ← → change the value.")
-                    : screen == PICKS && focus == PK_KEY ? Ui.tr("OK: send it from your phone, or type it.")
+                    : screen == PICKS && picksRow(focus) == PK_KEY ? Ui.tr("OK: send it from your phone, or type it.")
                     : Ui.tr("OK or the arrows change the value.");
             c.drawText(hint, LIST_X * k + 30 * k, hy, subHint);
             if (screen == PICKS) {
@@ -2463,6 +2504,13 @@ public class SettingsActivity extends Activity {
                 focus = WX_CITY;
                 pickScroll = 0;
                 screen = WEATHER;
+            } else if (screen == PICKER && pickFor == PICK_OPEN_WITH) {
+                String[] choice = choices.get(pickScroll + focus);
+                Prefs.setOpenWith(choice[0]);
+                Recs.get(c).refreshIfStale();
+                focus = picksFocus(PK_OPEN_WITH);
+                pickScroll = 0;
+                screen = PICKS;
             } else if (screen == PICKER && pickFor <= PICK_SLEEP) {
                 pickPower();
             } else if (screen == PICKER && pickFor == PICK_LANGUAGE) {
@@ -2527,17 +2575,27 @@ public class SettingsActivity extends Activity {
                     return;
                 }
             } else if (screen == PICKS) {
-                if (focus == PK_FROM) {
+                int id = picksRow(focus);
+                if (id == PK_FROM) {
                     services.clear();
                     services.addAll(Recs.installedServices(c));
                     screen = PICK_FROM;
                     pickScroll = 0;
                     focus = 0;
-                } else if (focus == PK_WATCH) {
+                } else if (id == PK_OPEN_WITH) {
+                    Recs.invalidateApps();
+                    List<String[]> list = new ArrayList<>();
+                    list.add(new String[] {"", Ui.tr("Streaming apps")});
+                    for (Recs.GenericPlayer gp : Recs.genericPlayers(c)) {
+                        list.add(new String[] {gp.pkg, gp.label});
+                    }
+                    Recs.GenericPlayer active = Recs.activePlayer(c);
+                    openChoices(PICK_OPEN_WITH, list, active == null ? "" : active.pkg);
+                } else if (id == PK_WATCH) {
                     if (watchLocked()) return;
                     openWatchApps();
-                } else if (focus == PK_KEY) {
-                    openKeyScreen(PICKS, PK_KEY, false);
+                } else if (id == PK_KEY) {
+                    openKeyScreen(PICKS, picksFocus(PK_KEY), false);
                 } else {
                     adjust(1);
                     wake();
@@ -2594,6 +2652,7 @@ public class SettingsActivity extends Activity {
                     focus = 0;
                     pickScroll = 0;
                 } else if (id == M_PICKS) {
+                    Recs.invalidateApps();
                     countServicesOff();
                     watchApps = null;
                     scanWatchApps();
