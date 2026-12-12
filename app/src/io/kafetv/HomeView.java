@@ -2715,7 +2715,7 @@ final class HomeView extends ViewGroup implements Choreographer.FrameCallback, H
         updateCards();
         retarget(false);
         heroDirty = true;
-        showToast(Ui.tr("Hidden. Settings > Picks > Continue Watching apps shows them again."));
+        showToast(Ui.tr("Hidden. Settings > Home Screen > Picks > Continue Watching from shows them again."));
     }
 
     private void selectTab(int index) {
