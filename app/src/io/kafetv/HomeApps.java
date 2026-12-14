@@ -180,6 +180,10 @@ final class HomeApps {
             if (keepKeys == null || keepKeys.isEmpty()) TILES.clear();
             else TILES.keySet().retainAll(keepKeys);
         }
+        synchronized (LOGOS) {
+            if (keepKeys == null || keepKeys.isEmpty()) LOGOS.clear();
+            else LOGOS.keySet().retainAll(keepKeys);
+        }
     }
 
     /**
@@ -1135,18 +1139,19 @@ final class HomeApps {
             }
         }
         for (int y = 0; y < h; y++) {
-            for (int x : new int[] {0, w - 1}) {
-                int i = y * w + x;
-                if (mark[i] == 0 && (px[i] >>> 24) < 128) { mark[i] = 1; queue[tail++] = i; }
-            }
+            int left = y * w;
+            if (mark[left] == 0 && (px[left] >>> 24) < 128) { mark[left] = 1; queue[tail++] = left; }
+            int right = left + w - 1;
+            if (mark[right] == 0 && (px[right] >>> 24) < 128) { mark[right] = 1; queue[tail++] = right; }
         }
         while (head < tail) {
             int i = queue[head++], x = i % w, y = i / w;
-            int[] next = {x > 0 ? i - 1 : -1, x < w - 1 ? i + 1 : -1, y > 0 ? i - w : -1, y < h - 1 ? i + w : -1};
-            for (int n : next) {
-                if (n >= 0 && mark[n] == 0 && (px[n] >>> 24) < 128) { mark[n] = 1; queue[tail++] = n; }
-            }
+            if (x > 0) { int n = i - 1; if (mark[n] == 0 && (px[n] >>> 24) < 128) { mark[n] = 1; queue[tail++] = n; } }
+            if (x < w - 1) { int n = i + 1; if (mark[n] == 0 && (px[n] >>> 24) < 128) { mark[n] = 1; queue[tail++] = n; } }
+            if (y > 0) { int n = i - w; if (mark[n] == 0 && (px[n] >>> 24) < 128) { mark[n] = 1; queue[tail++] = n; } }
+            if (y < h - 1) { int n = i + w; if (mark[n] == 0 && (px[n] >>> 24) < 128) { mark[n] = 1; queue[tail++] = n; } }
         }
+        float[] hsvTmp = new float[3];
         for (int start = 0; start < w * h; start++) {
             if (mark[start] != 0 || (px[start] >>> 24) >= 128) continue;
             head = 0;
@@ -1157,12 +1162,17 @@ final class HomeApps {
             int border = 0;
             while (head < tail) {
                 int i = queue[head++], x = i % w, y = i / w;
-                int[] next = {x > 0 ? i - 1 : -1, x < w - 1 ? i + 1 : -1, y > 0 ? i - w : -1, y < h - 1 ? i + w : -1};
-                for (int n : next) {
+                for (int d = 0; d < 4; d++) {
+                    int n = d == 0 ? (x > 0 ? i - 1 : -1)
+                            : d == 1 ? (x < w - 1 ? i + 1 : -1)
+                            : d == 2 ? (y > 0 ? i - w : -1)
+                            : (y < h - 1 ? i + w : -1);
                     if (n < 0) continue;
                     if ((px[n] >>> 24) >= 128) {
-                        float[] c = {((px[n] >> 16) & 255) / 255f, ((px[n] >> 8) & 255) / 255f, (px[n] & 255) / 255f};
-                        satSum += sat(c);
+                        hsvTmp[0] = ((px[n] >> 16) & 255) / 255f;
+                        hsvTmp[1] = ((px[n] >> 8) & 255) / 255f;
+                        hsvTmp[2] = (px[n] & 255) / 255f;
+                        satSum += sat(hsvTmp);
                         border++;
                     } else if (mark[n] == 0) {
                         mark[n] = 2;

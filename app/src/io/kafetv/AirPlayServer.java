@@ -16,6 +16,7 @@ import android.os.Handler;
 import android.os.Looper;
 import android.provider.Settings;
 
+import java.io.BufferedInputStream;
 import java.io.ByteArrayOutputStream;
 import java.io.DataInputStream;
 import java.io.EOFException;
@@ -499,7 +500,7 @@ final class AirPlayServer {
 
         void run() {
             try {
-                InputStream in = controlSocket.getInputStream();
+                InputStream in = new BufferedInputStream(controlSocket.getInputStream(), 4096);
                 OutputStream out = controlSocket.getOutputStream();
                 while (alive && !controlSocket.isClosed()) {
                     RtspRequest req;
@@ -860,6 +861,8 @@ final class AirPlayServer {
                 DataInputStream in = new DataInputStream(stream.getInputStream());
                 byte[] header = new byte[128];
                 byte[] pendingSpsPps = null;
+                byte[] payloadBuf = new byte[65536];
+                byte[] decryptBuf = new byte[65536];
 
                 while (alive && !stream.isClosed()) {
                     try {
@@ -873,9 +876,12 @@ final class AirPlayServer {
                     if (payloadSize < 0 || payloadSize > 8 * 1024 * 1024) break;
                     lastActivityMs = System.currentTimeMillis();
 
-                    byte[] payload = new byte[payloadSize];
+                    if (payloadSize > payloadBuf.length) {
+                        payloadBuf = new byte[payloadSize];
+                        decryptBuf = new byte[payloadSize];
+                    }
                     if (payloadSize > 0) {
-                        in.readFully(payload);
+                        in.readFully(payloadBuf, 0, payloadSize);
                     }
 
                     if (payloadType == 0x01) {
@@ -889,7 +895,9 @@ final class AirPlayServer {
                             cachedWidth = w;
                             cachedHeight = h;
                         }
-                        byte[] annexB = avccToAnnexBConfig(payload);
+                        byte[] avcc = new byte[payloadSize];
+                        System.arraycopy(payloadBuf, 0, avcc, 0, payloadSize);
+                        byte[] annexB = avccToAnnexBConfig(avcc);
                         if (annexB != null) {
                             cachedCodecConfig = annexB;
                             pendingSpsPps = annexB;
@@ -901,17 +909,15 @@ final class AirPlayServer {
                             }
                         }
                     } else if (payloadType == 0x00 && payloadSize > 0 && videoCipher != null) {
-                        byte[] decrypted = videoCipher.update(payload);
-                        if (decrypted != null && convertLengthPrefixedToAnnexB(decrypted)) {
-                            byte[] frameData;
+                        int decLen = videoCipher.update(payloadBuf, 0, payloadSize, decryptBuf, 0);
+                        if (decLen > 0 && convertLengthPrefixedToAnnexB(decryptBuf, decLen)) {
+                            int prefixLen = pendingSpsPps != null ? pendingSpsPps.length : 0;
+                            byte[] frameData = new byte[prefixLen + decLen];
                             if (pendingSpsPps != null) {
-                                frameData = new byte[pendingSpsPps.length + decrypted.length];
-                                System.arraycopy(pendingSpsPps, 0, frameData, 0, pendingSpsPps.length);
-                                System.arraycopy(decrypted, 0, frameData, pendingSpsPps.length, decrypted.length);
+                                System.arraycopy(pendingSpsPps, 0, frameData, 0, prefixLen);
                                 pendingSpsPps = null;
-                            } else {
-                                frameData = decrypted;
                             }
+                            System.arraycopy(decryptBuf, 0, frameData, prefixLen, decLen);
                             AirPlayActivity act = AirPlayActivity.active();
                             if (act != null) {
                                 act.decodeFrame(frameData, ptsUs);
@@ -954,22 +960,22 @@ final class AirPlayServer {
             return out;
         }
 
-        private boolean convertLengthPrefixedToAnnexB(byte[] data) {
+        private boolean convertLengthPrefixedToAnnexB(byte[] data, int len) {
             int pos = 0;
-            while (pos < data.length) {
-                if (pos + 4 > data.length) return false;
+            while (pos < len) {
+                if (pos + 4 > len) return false;
                 int naluLen = ((data[pos] & 0xff) << 24)
                         | ((data[pos + 1] & 0xff) << 16)
                         | ((data[pos + 2] & 0xff) << 8)
                         | (data[pos + 3] & 0xff);
-                if (naluLen <= 0 || naluLen > data.length - pos - 4) return false;
+                if (naluLen <= 0 || naluLen > len - pos - 4) return false;
                 data[pos] = 0;
                 data[pos + 1] = 0;
                 data[pos + 2] = 0;
                 data[pos + 3] = 1;
                 pos += 4 + naluLen;
             }
-            return pos == data.length;
+            return pos == len;
         }
 
         private int[] startAudioServer() throws IOException {
