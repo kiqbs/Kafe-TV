@@ -127,7 +127,8 @@ final class AirPlayServer {
         acquireMulticastLock();
         String currentName = deviceName(context);
         InetAddress currentAddr = LanServer.lanAddress(context);
-        boolean addrChanged = currentAddr != null && !currentAddr.equals(announcedAddr);
+        if (currentAddr == null) return;
+        boolean addrChanged = !currentAddr.equals(announcedAddr);
         boolean changed = !currentName.equals(announcedName) || addrChanged;
         announcedName = currentName;
         announcedAddr = currentAddr;
@@ -264,19 +265,23 @@ final class AirPlayServer {
         lanAddr = currentAddr;
 
         if (running && serverSocket != null && !serverSocket.isClosed()) {
-            acquireMulticastLock();
-            boolean changed = !currentName.equals(announcedName) || !currentAddr.equals(announcedAddr);
-            announcedName = currentName;
-            announcedAddr = currentAddr;
-            if (changed || !mdnsRegistered) {
-                mdnsRegistered = false;
-                if (announcerThread != null && announcerThread.isAlive()) {
-                    announcerThread.interrupt();
-                } else {
-                    startAnnouncer();
+            if (!currentAddr.equals(serverSocket.getInetAddress())) {
+                stop();
+            } else {
+                acquireMulticastLock();
+                boolean changed = !currentName.equals(announcedName) || !currentAddr.equals(announcedAddr);
+                announcedName = currentName;
+                announcedAddr = currentAddr;
+                if (changed || !mdnsRegistered) {
+                    mdnsRegistered = false;
+                    if (announcerThread != null && announcerThread.isAlive()) {
+                        announcerThread.interrupt();
+                    } else {
+                        startAnnouncer();
+                    }
                 }
+                return;
             }
-            return;
         }
 
         announcedName = currentName;
@@ -769,9 +774,14 @@ final class AirPlayServer {
             close();
         }
 
+        private InetAddress localBindAddr() {
+            InetAddress local = controlSocket.getLocalAddress();
+            return local != null && !local.isAnyLocalAddress() ? local : lanAddr;
+        }
+
         private int startEventServer() throws IOException {
             if (eventServer != null) return eventServer.getLocalPort();
-            eventServer = new ServerSocket(0, 8, lanAddr);
+            eventServer = new ServerSocket(0, 8, localBindAddr());
             eventServer.setSoTimeout(15_000);
             int port = eventServer.getLocalPort();
             Thread t = new Thread(() -> {
@@ -801,7 +811,7 @@ final class AirPlayServer {
 
         private int startTimingThread(int remotePort) throws IOException {
             if (timingSocket != null) return timingSocket.getLocalPort();
-            timingSocket = new DatagramSocket(0, lanAddr);
+            timingSocket = new DatagramSocket(0, localBindAddr());
             timingSocket.setSoTimeout(3000);
             if (remotePort > 0 && clientAddr != null) {
                 Thread t = new Thread(() -> {
@@ -837,7 +847,7 @@ final class AirPlayServer {
 
         private int startMirrorServer() throws IOException {
             stopMirrorStream();
-            mirrorServer = new ServerSocket(0, 8, lanAddr);
+            mirrorServer = new ServerSocket(0, 8, localBindAddr());
             mirrorServer.setSoTimeout(15_000);
             int port = mirrorServer.getLocalPort();
             Thread t = new Thread(this::runMirrorLoop, "airplay-mirror");
@@ -981,9 +991,10 @@ final class AirPlayServer {
         private int[] startAudioServer() throws IOException {
             stopAudioStream();
             try {
-                audioDataSocket = new DatagramSocket(0, lanAddr);
+                InetAddress bind = localBindAddr();
+                audioDataSocket = new DatagramSocket(0, bind);
                 audioDataSocket.setSoTimeout(5000);
-                audioControlSocket = new DatagramSocket(0, lanAddr);
+                audioControlSocket = new DatagramSocket(0, bind);
             } catch (IOException e) {
                 closeQuietly(audioDataSocket);
                 closeQuietly(audioControlSocket);

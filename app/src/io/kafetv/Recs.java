@@ -746,6 +746,13 @@ final class Recs {
         Set<String> active = new HashSet<>();
         for (Pick p : watchEnricher.picks()) if (p.backdrop != null) active.add(p.backdrop);
         for (Pick p : wanted()) if (p.backdrop != null) active.add(p.backdrop);
+        synchronized (readyImages) {
+            readyImages.retainAll(active);
+        }
+        long now = System.currentTimeMillis();
+        synchronized (failedImages) {
+            failedImages.values().removeIf(at -> at == null || now - at < 0 || now - at >= 10 * 60_000L);
+        }
         synchronized (images) {
             int limit = imageCacheLimit(active.size());
             java.util.Iterator<String> it = images.keySet().iterator();
@@ -778,18 +785,19 @@ final class Recs {
 
     void prefetchAll() {
         if (!hasKey(context) || fetching) return;
-        long sinceFail = System.currentTimeMillis() - failedAt;
-        if (failedAt != 0 && sinceFail >= 0 && sinceFail < 10 * 60_000L) return;
-        boolean needAny = false;
-        for (Pick p : picks) {
-            if (!p.detailed || (p.pkg != null && !hasImage(p))) {
-                needAny = true;
-                break;
-            }
-        }
-        if (!needAny) return;
-        fetching = true;
         io.execute(() -> {
+            if (fetching) return;
+            long sinceFail = System.currentTimeMillis() - failedAt;
+            if (failedAt != 0 && sinceFail >= 0 && sinceFail < 10 * 60_000L) return;
+            boolean needAny = false;
+            for (Pick p : picks) {
+                if (!p.detailed || (p.pkg != null && !hasImage(p))) {
+                    needAny = true;
+                    break;
+                }
+            }
+            if (!needAny) return;
+            fetching = true;
             int failures = 0, tried = 0;
             String last = "";
             try {
@@ -799,7 +807,10 @@ final class Recs {
                         tried++;
                         try {
                             if (!p.detailed) fetchDetails(p);
-                            if (p.pkg != null) downloadPick(p);
+                            if (p.pkg != null) {
+                                downloadPick(p);
+                                if (p.backdrop != null) readyImages.add(p.backdrop);
+                            }
                         } catch (Exception e) {
                             failures++;
                             last = e.getMessage() == null ? e.toString() : e.getMessage();
@@ -1123,7 +1134,11 @@ final class Recs {
         }
         try {
             Backdrop backdrop = imageCache.decodeBackdrop(p, wantBackground);
-            if (backdrop == null) return;
+            if (backdrop == null) {
+                readyImages.remove(key);
+                return;
+            }
+            readyImages.add(key);
             Poster poster = imageCache.loadPoster(p);
             synchronized (images) {
                 Backdrop current = images.get(key);
@@ -1140,6 +1155,7 @@ final class Recs {
             if (notify) notifyListeners();
             if (poster == null) fetchMissingPoster(p, key);
         } catch (Throwable e) {
+            readyImages.remove(key);
             AppLog.w("recommendation image: " + e.getMessage());
         }
     }

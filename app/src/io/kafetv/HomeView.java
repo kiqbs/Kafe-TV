@@ -558,6 +558,7 @@ final class HomeView extends ViewGroup implements Choreographer.FrameCallback, H
     }
 
     @Override public void onRecs() {
+        heroDirty = true;
         wake();
         updatePicks();
     }
@@ -2941,6 +2942,8 @@ final class HomeView extends ViewGroup implements Choreographer.FrameCallback, H
         titleP.setColor(origTitleColor);
         float detailsAlpha = Ui.clamp((open - 0.35f) / 0.65f);
         if (detailsAlpha > 0.01f) {
+            c.save();
+            c.clipRect(base.left, base.bottom, base.left + maxTextW, base.bottom + 240 * s);
             if (!fittedCardMeta[i].isEmpty()) {
                 int a = lCardMeta.getAlpha();
                 lCardMeta.setAlpha(Math.round(a * detailsAlpha));
@@ -2956,6 +2959,7 @@ final class HomeView extends ViewGroup implements Choreographer.FrameCallback, H
                 c.restore();
                 lCardOverview.setAlpha(a);
             }
+            c.restore();
         }
     }
 
