@@ -2193,7 +2193,7 @@ final class HomeView extends ViewGroup implements Choreographer.FrameCallback, H
     private static final int WIDGETS = 8, GRID = 9, MENU_ITEMS = 10, NOTIF_ITEMS = 11;
 
     static int a11yId(int group, int index) {
-        return group * 1000 + index + 1;
+        return Spoken.id(group, index);
     }
 
     @Override public AccessibilityNodeProvider getAccessibilityNodeProvider() {
@@ -2235,21 +2235,21 @@ final class HomeView extends ViewGroup implements Choreographer.FrameCallback, H
                 if (i == TOP_SEARCH) return Ui.tr("Search");
                 if (i >= MAX_TABS) {
                     int bi = i - MAX_TABS;
-                    String base = label(lightButtons, bi);
+                    String base = Spoken.itemLabel(lightButtons, bi);
                     if (bi < lightButtons.size() && lightButtons.get(bi).kind == HomeApps.NOTIFICATIONS && notifPanel.unread > 0) {
                         return base + ", " + Ui.plural("plural|one:{n} unread|other:{n} unread", notifPanel.unread);
                     }
                     return base;
                 }
                 return i < tabCount() ? Ui.trf("{name}, tab {i} of {n}", "name", tabLabel(i), "i", i + 1, "n", tabCount()) : "";
-            case Z_CARDS: return i < cards.size() ? pickText(cards.get(i)) : "";
+            case Z_CARDS: return i < cards.size() ? Spoken.pickText(getContext(), cards.get(i)) : "";
             case Z_SHELF:
                 if (reordering && i == shelfIndex) {
                     return Ui.trf("Moving {app}, position {n} of {total}",
-                            "app", label(shelf, i), "n", i + 1, "total", shelf.size());
+                            "app", Spoken.itemLabel(shelf, i), "n", i + 1, "total", shelf.size());
                 }
-                return label(shelf, i);
-            case Z_DRAWER: return label(drawer.items, i);
+                return Spoken.itemLabel(shelf, i);
+            case Z_DRAWER: return Spoken.itemLabel(drawer.items, i);
             case WIDGETS: return i == 1 ? drawer.calendar.summaryText() : drawer.weatherText();
             default: return "";
         }
@@ -2305,12 +2305,7 @@ final class HomeView extends ViewGroup implements Choreographer.FrameCallback, H
             default:
                 return false;
         }
-        a11yRect.offset(0, dy);
-        float edge = 24 * k;
-        if (a11yRect.top >= h - edge) a11yRect.set(a11yRect.left, h - edge, a11yRect.right, h);
-        else if (a11yRect.bottom <= edge) a11yRect.set(a11yRect.left, 0, a11yRect.right, edge);
-        a11yRect.round(out);
-        return out.width() > 0 && out.height() > 0;
+        return Spoken.clipToScreen(a11yRect, dy, h, 24 * k, out);
     }
 
     private boolean a11yHolds(int id) {
@@ -2398,19 +2393,6 @@ final class HomeView extends ViewGroup implements Choreographer.FrameCallback, H
         zone = group;
         retarget(false);
         click.move();
-    }
-
-    private static String label(List<HomeApps.Item> list, int i) {
-        return i >= 0 && i < list.size() && list.get(i).label != null ? list.get(i).label : "";
-    }
-
-    private String pickText(Recs.Pick p) {
-        if (p == null) return "";
-        StringBuilder s = new StringBuilder(p.title == null ? "" : p.title);
-        if (p.meta != null && !p.meta.isEmpty()) s.append(", ").append(p.meta);
-        String app = Recs.targetName(getContext(), p);
-        if (app != null && !app.isEmpty()) s.append(". App: ").append(app);
-        return s.toString();
     }
 
     // MARK: - Light design: title, tabs, cards and icon-only buttons
@@ -2582,7 +2564,7 @@ final class HomeView extends ViewGroup implements Choreographer.FrameCallback, H
         }
         boolean hadContinue = hasContinueTab();
         boolean modeChanged = !mode.equals(topMode);
-        boolean listChanged = !sameWatching(list, watching);
+        boolean listChanged = !WatchNext.sameList(list, watching);
         if (!modeChanged && !listChanged) return;
         topMode = mode;
         watching = list;
@@ -2608,19 +2590,8 @@ final class HomeView extends ViewGroup implements Choreographer.FrameCallback, H
         heroDirty = true;
     }
 
-    private static boolean sameWatching(List<WatchNext.Item> a, List<WatchNext.Item> b) {
-        if (a.size() != b.size()) return false;
-        for (int i = 0; i < a.size(); i++) {
-            WatchNext.Item x = a.get(i), y = b.get(i);
-            if (!x.pkg.equals(y.pkg) || !x.title.equals(y.title) || x.position != y.position || x.duration != y.duration
-                    || !Objects.equals(x.episode, y.episode) || !Objects.equals(x.intent, y.intent)
-                    || !Objects.equals(x.picture(), y.picture())) return false;
-        }
-        return true;
-    }
-
     private void openWatching(WatchNext.Item it) {
-        Intent link = it.intent == null ? null : linkIntent(it.intent, it.pkg);
+        Intent link = it.intent == null ? null : WatchNext.linkIntent(it.intent, it.pkg);
         if (link != null && link.resolveActivity(activity.getPackageManager()) != null) {
             try {
                 activity.startActivity(link.addFlags(Intent.FLAG_ACTIVITY_NEW_TASK));
@@ -2630,24 +2601,6 @@ final class HomeView extends ViewGroup implements Choreographer.FrameCallback, H
             }
         }
         if (!openApp(it)) showToast(Ui.trf("Couldn't open {app}.", "app", appName(it)));
-    }
-
-    private static Intent linkIntent(String uri, String pkg) {
-        if (HomeMode.PKG.equals(pkg)) return null;
-        Intent intent;
-        try {
-            intent = uri.startsWith("intent:") ? Intent.parseUri(uri, Intent.URI_INTENT_SCHEME)
-                    : new Intent(Intent.ACTION_VIEW, android.net.Uri.parse(uri));
-        } catch (java.net.URISyntaxException | RuntimeException e) {
-            AppLog.w("continue watching link: " + e.getMessage());
-            return null;
-        }
-        if (intent.getComponent() != null && !intent.getComponent().getPackageName().equals(pkg)) return null;
-        intent.setSelector(null);
-        intent.setPackage(pkg);
-        intent.setFlags(intent.getFlags() & ~(Intent.FLAG_GRANT_READ_URI_PERMISSION | Intent.FLAG_GRANT_WRITE_URI_PERMISSION
-                | Intent.FLAG_GRANT_PERSISTABLE_URI_PERMISSION | Intent.FLAG_GRANT_PREFIX_URI_PERMISSION));
-        return intent;
     }
 
     private static String appName(WatchNext.Item it) {

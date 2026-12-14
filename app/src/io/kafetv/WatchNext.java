@@ -2,6 +2,7 @@ package io.kafetv;
 
 import android.content.ContentResolver;
 import android.content.Context;
+import android.content.Intent;
 import android.content.SharedPreferences;
 import android.content.pm.PackageManager;
 import android.database.Cursor;
@@ -332,5 +333,34 @@ final class WatchNext {
 
     private static long numberAt(Cursor c, int i) {
         return i < 0 || c.isNull(i) ? 0 : c.getLong(i);
+    }
+
+    static boolean sameList(List<Item> a, List<Item> b) {
+        if (a.size() != b.size()) return false;
+        for (int i = 0; i < a.size(); i++) {
+            Item x = a.get(i), y = b.get(i);
+            if (!x.pkg.equals(y.pkg) || !x.title.equals(y.title) || x.position != y.position || x.duration != y.duration
+                    || !java.util.Objects.equals(x.episode, y.episode) || !java.util.Objects.equals(x.intent, y.intent)
+                    || !java.util.Objects.equals(x.picture(), y.picture())) return false;
+        }
+        return true;
+    }
+
+    static Intent linkIntent(String uri, String pkg) {
+        if (HomeMode.PKG.equals(pkg)) return null;
+        Intent intent;
+        try {
+            intent = uri.startsWith("intent:") ? Intent.parseUri(uri, Intent.URI_INTENT_SCHEME)
+                    : new Intent(Intent.ACTION_VIEW, android.net.Uri.parse(uri));
+        } catch (java.net.URISyntaxException | RuntimeException e) {
+            AppLog.w("continue watching link: " + e.getMessage());
+            return null;
+        }
+        if (intent.getComponent() != null && !intent.getComponent().getPackageName().equals(pkg)) return null;
+        intent.setSelector(null);
+        intent.setPackage(pkg);
+        intent.setFlags(intent.getFlags() & ~(Intent.FLAG_GRANT_READ_URI_PERMISSION | Intent.FLAG_GRANT_WRITE_URI_PERMISSION
+                | Intent.FLAG_GRANT_PERSISTABLE_URI_PERMISSION | Intent.FLAG_GRANT_PREFIX_URI_PERMISSION));
+        return intent;
     }
 }
