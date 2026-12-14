@@ -37,7 +37,7 @@ final class WatchmodeClient {
     }
 
     private boolean linksOn() {
-        if (Recs.nuvioPkg(context) != null) return false;
+        if (Recs.activePlayer(context) != null) return false;
         String key = Config.WATCHMODE_KEY.trim();
         return !key.isEmpty() && cache.getInt("wm:refused", 0) != key.hashCode() && Prefs.topContent().equals(Prefs.TOP_PICKS);
     }

@@ -50,6 +50,7 @@ final class Backdrop {
     final Bitmap nightImage;            // at night: the background
     final boolean photo;                // true: full-bleed clock wallpaper (white text + Liquid Glass clock)
     final boolean themed;               // true: bundled light/dark wallpaper (already adapted to the active theme)
+    final Bitmap clockFrost;            // 1/6 blurred copy of the wallpaper, for drawer backdrop
 
     private Backdrop(int[] frost, Bitmap wide, int[] lightBg, int[] nightBg, int[] lightGlass, int[] night, int[] nightGlass) {
         this.frost = frost;
@@ -62,10 +63,11 @@ final class Backdrop {
         nightImage = nightBg == null ? null : Bitmap.createBitmap(nightBg, GW, GH, Bitmap.Config.ARGB_8888);
         photo = false;
         themed = false;
+        clockFrost = null;
     }
 
-    /** Full-bleed wallpaper for the home screen's clock mode (sharp photo + frosted copy for the glass clock). */
-    private Backdrop(Bitmap full, int[] frost, int[] dayGlass, int[] night, int[] nightGlass, boolean themed) {
+    /** Full-bleed wallpaper for the home screen's clock mode (sharp photo + frosted copy for the drawer). */
+    private Backdrop(Bitmap full, Bitmap clockFrost, int[] frost, int[] dayGlass, int[] night, int[] nightGlass, boolean themed) {
         this.frost = frost;
         this.wide = null;
         this.wideShader = null;
@@ -76,6 +78,7 @@ final class Backdrop {
         this.nightImage = null;
         this.photo = true;
         this.themed = themed;
+        this.clockFrost = clockFrost;
     }
 
     private Backdrop(Bitmap wide, BitmapShader wideShader) {
@@ -89,6 +92,7 @@ final class Backdrop {
         this.nightImage = null;
         this.photo = false;
         this.themed = false;
+        this.clockFrost = null;
     }
 
     boolean hasBackground() {
@@ -148,6 +152,8 @@ final class Backdrop {
             out.recycle();
             out = copy;
         }
+        int fw = W / PHOTO_FROST, fh = H / PHOTO_FROST;
+        Bitmap clockFrost = Bitmap.createBitmap(reduce(out, fw, fh, 3, 2), fw, fh, Bitmap.Config.ARGB_8888);
         float leftLight = luminance(out, 0.02f, 0.16f, 0.52f, 0.68f);
         float leftStrength = Math.max(0.18f, Math.min(0.56f, 0.24f + (leftLight - 0.25f) * 0.72f));
         Canvas c = new Canvas(out);
@@ -170,7 +176,7 @@ final class Backdrop {
         int[] dayGlass = darken(glass.clone(), 0.14f);
         int[] night = darken(frost.clone(), 0.68f);
         int[] nightGlass = darken(glass, 0.46f);
-        return new Backdrop(gpu(out), frost, dayGlass, night, nightGlass, themed);
+        return new Backdrop(gpu(out), clockFrost, frost, dayGlass, night, nightGlass, themed);
     }
 
     static Backdrop clockAsset(Context c, String asset) throws IOException {

@@ -18,6 +18,12 @@ final class Spring {
 
     /** Advances `dt` seconds; returns true while still moving. */
     boolean step(float dt) {
+        if (Ui.reduceMotion()) {
+            if (value == target && velocity == 0) return false;
+            value = target;
+            velocity = 0;
+            return true;
+        }
         if (settled()) {
             value = target;
             velocity = 0;

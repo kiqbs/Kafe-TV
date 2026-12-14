@@ -153,7 +153,7 @@ final class ShelfEditorScreen {
 
     void draw(Canvas c, Context ctx, float k, int pickScroll, Paint subHeading, Paint subHint, Paint header,
               Paint rowLabel, TextPaint rowLabelFit, Paint rowValue, RectF rowRect,
-              RowBackground rowBg, RowColor rowInk, Unavailable unavail) {
+              RowBackground rowBg, RowColor rowInk, int checkColor, Unavailable unavail) {
         c.drawText(editingTop ? Ui.tr("Top Buttons") : Ui.tr("Shelf"), LIST_X * k + 30 * k, (LIST_TOP - 24) * k, subHeading);
         if (loading) {
             c.drawText(Ui.tr("Looking for the apps…"), LIST_X * k + 30 * k, (LIST_TOP + 56) * k, subHint);
@@ -177,7 +177,7 @@ final class ShelfEditorScreen {
             float right = rowRect.right - 30 * k;
             if (place >= 0 && !off) {
                 float cw = Symbols.width(ctx, "check", 26 * k);
-                Symbols.draw(ctx, c, "check", right - cw / 2, rowRect.centerY(), 26 * k, rowInk.ink(0xFF, 0xFF, f));
+                Symbols.draw(ctx, c, "check", right - cw / 2, rowRect.centerY(), 26 * k, checkColor);
                 right -= cw + 16 * k;
             }
             c.drawText(off ? Ui.tr("Unavailable") : place >= 0 ? "#" + (place + 1) : Ui.tr("shelf|Off"), right, base, rowValue);

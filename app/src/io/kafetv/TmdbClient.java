@@ -169,8 +169,8 @@ final class TmdbClient {
     static void resolveSearch(Recs recs, Context context, Recs.SearchResult r) {
         Recs.Pick p = r.pick;
         try {
-            String nuvio = Recs.nuvioPkg(context);
-            String append = nuvio != null ? "external_ids" : "external_ids,watch/providers";
+            Recs.GenericPlayer gp = Recs.activePlayer(context);
+            String append = gp != null ? "external_ids" : "external_ids,watch/providers";
             JSONObject o = recs.tmdbGet("/" + p.kind + "/" + p.id
                     + "?language=" + lang() + "&append_to_response=" + append);
             p.title = localizedTitle(recs, p, o);
@@ -178,9 +178,9 @@ final class TmdbClient {
             String imdb = ext != null ? ext.optString("imdb_id", "") : o.optString("imdb_id", "");
             if (imdb.startsWith("tt")) p.imdb = imdb;
 
-            if (nuvio != null) {
-                p.app = "nuvio";
-                p.pkg = nuvio;
+            if (gp != null) {
+                p.app = "generic";
+                p.pkg = gp.pkg;
                 p.link = null;
                 return;
             }

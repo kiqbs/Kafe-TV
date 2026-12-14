@@ -1,13 +1,18 @@
 package io.kafetv;
 
 import android.content.Context;
+import android.content.Intent;
 import android.content.SharedPreferences;
+import android.content.pm.ApplicationInfo;
+import android.content.pm.PackageManager;
+import android.content.pm.ResolveInfo;
 import android.graphics.Bitmap;
 import android.graphics.BitmapFactory;
 import android.graphics.BitmapShader;
 import android.graphics.Shader;
 import android.net.ConnectivityManager;
 import android.net.Network;
+import android.net.Uri;
 import android.os.Handler;
 import android.os.Looper;
 import android.os.SystemClock;
@@ -171,10 +176,33 @@ final class Recs {
         SERVICE_NAME.put("nuvio", "Nuvio");
     }
 
-    /** Nuvio packages (Android TV release and Play Store build): when installed, all highlights open in Nuvio. */
-    private static final String[] NUVIO_PKGS = {"com.nuvio.tv", "com.nuvio.app"};
-    private static volatile String cachedNuvio;
-    private static volatile boolean nuvioChecked;
+    /** Generic player apps (e.g. Nuvio, Nuvio Arc, Nuvio Legacy, Stremio) detected by URI scheme and fallback packages. */
+    static final class GenericPlayer {
+        final String pkg;
+        final String label;
+        final String scheme;   // "nuvio" or "stremio"
+
+        GenericPlayer(String pkg, String label, String scheme) {
+            this.pkg = pkg;
+            this.label = label;
+            this.scheme = scheme;
+        }
+    }
+
+    private static final String[][] GENERIC_SCHEMES = {
+        {"nuvio", "nuvio://movie/tt0111161", "Nuvio"},
+        {"stremio", "stremio:///detail/movie/tt0111161/tt0111161", "Stremio"},
+    };
+    private static final String[][] GENERIC_FALLBACK_PKGS = {
+        {"com.nuvio.tv", "nuvio", "Nuvio"},
+        {"com.nuvio.app", "nuvio", "Nuvio"},
+        {"com.nuvio.media", "nuvio", "Nuvio"},
+        {"com.nuvio.arc", "nuvio", "Nuvio Arc"},
+        {"com.nuvio.legacy", "nuvio", "Nuvio Legacy"},
+        {"space.nuvio.nativelegacy", "stremio", "Nuvio Legacy"},
+        {"com.stremio.one", "stremio", "Stremio"},
+    };
+    private static volatile List<GenericPlayer> cachedPlayers;
 
     static final String REGION = Place.region();
     static final String NO_APPS = "none of the TV's streaming services are on TMDB";
@@ -243,7 +271,7 @@ final class Recs {
     private volatile List<Pick> picks = new ArrayList<>();
     private volatile int period = -1;
     private volatile long listAt;
-    private volatile boolean fetching;
+    private volatile boolean fetching, pendingRefresh;
     private volatile String error = "";
     private volatile long failedAt, keyStamp;
     private volatile String listLanguage = "";
@@ -442,11 +470,11 @@ final class Recs {
     private List<Pick> nowFrom(List<Pick> source, String kind, boolean onlyReady) {
         List<Pick> list = new ArrayList<>();
         if (!hasKey(context)) return list;
-        boolean hasNuvio = nuvioPkg(context) != null;
+        boolean hasPlayer = activePlayer(context) != null;
         Map<String, Boolean> have = new HashMap<>();
         for (Pick p : source) {
             if ((kind == null || kind.equals(p.kind)) && (!onlyReady || (p.detailed && hasImage(p)))
-                    && (!p.detailed || (p.pkg != null && ((hasNuvio && p.id > 0) || (!"nuvio".equals(p.app) && have.computeIfAbsent(p.pkg, this::installed)))))) {
+                    && (!p.detailed || (p.pkg != null && ((hasPlayer && p.id > 0) || (!isGenericApp(p.app) && have.computeIfAbsent(p.pkg, this::installed)))))) {
                 list.add(p);
             }
         }
@@ -475,7 +503,9 @@ final class Recs {
     }
 
     static String serviceName(Pick p) {
-        return p == null || p.app == null ? "" : SERVICE_NAME.get(p.app);
+        if (p == null || p.app == null) return "";
+        String name = SERVICE_NAME.get(p.app);
+        return name == null ? "" : name;
     }
 
     static String[] serviceByApp(String app) {
@@ -483,51 +513,107 @@ final class Recs {
         return null;
     }
 
+    private static boolean isGenericApp(String app) {
+        return "generic".equals(app) || "nuvio".equals(app);
+    }
+
     /** Clears cached installed-app lookups when packages are added/removed or home reloads. */
     static void invalidateApps() {
-        nuvioChecked = false;
+        cachedPlayers = null;
         INSTALLED_CACHE.clear();
     }
 
-    /** Installed Nuvio package ("com.nuvio.tv" or "com.nuvio.app"), cached until packages change. */
-    static String nuvioPkg(Context c) {
-        if (nuvioChecked) return cachedNuvio;
-        android.content.pm.PackageManager pm = c.getPackageManager();
-        String found = null;
-        for (String pkg : NUVIO_PKGS) {
-            if (HomeApps.launchIntent(pm, pkg) != null) {
-                found = pkg;
-                break;
-            }
+    private static String appLabel(PackageManager pm, String pkg, String fallback) {
+        try {
+            ApplicationInfo ai = pm.getApplicationInfo(pkg, 0);
+            CharSequence cs = pm.getApplicationLabel(ai);
+            String s = cs == null ? "" : cs.toString().trim();
+            if (!s.isEmpty() && !s.equals(pkg)) return s;
+        } catch (Exception ignored) {
         }
-        cachedNuvio = found;
-        nuvioChecked = true;
-        return found;
+        return fallback;
     }
 
-    static String nuvioLink(Pick p) {
-        if (p == null || p.id <= 0) return null;
+    /** Installed generic players (Nuvio, Nuvio Arc, Nuvio Legacy, Stremio, etc.), cached until packages change. */
+    static List<GenericPlayer> genericPlayers(Context c) {
+        List<GenericPlayer> cached = cachedPlayers;
+        if (cached != null) return cached;
+        PackageManager pm = c.getPackageManager();
+        Map<String, GenericPlayer> found = new LinkedHashMap<>();
+        for (String[] spec : GENERIC_SCHEMES) {
+            String scheme = spec[0], probe = spec[1], fallback = spec[2];
+            try {
+                Intent intent = new Intent(Intent.ACTION_VIEW, Uri.parse(probe));
+                List<ResolveInfo> matches = pm.queryIntentActivities(intent, 0);
+                if (matches != null) {
+                    for (ResolveInfo ri : matches) {
+                        if (ri.activityInfo == null || ri.activityInfo.packageName == null) continue;
+                        String pkg = ri.activityInfo.packageName;
+                        if (HomeMode.PKG.equals(pkg) || found.containsKey(pkg)) continue;
+                        if (HomeApps.launchIntent(pm, pkg) == null) continue;
+                        found.put(pkg, new GenericPlayer(pkg, appLabel(pm, pkg, fallback), scheme));
+                    }
+                }
+            } catch (Exception ignored) {
+            }
+        }
+        for (String[] fb : GENERIC_FALLBACK_PKGS) {
+            String pkg = fb[0], scheme = fb[1], fallback = fb[2];
+            if (found.containsKey(pkg)) continue;
+            if (HomeApps.launchIntent(pm, pkg) != null) {
+                found.put(pkg, new GenericPlayer(pkg, appLabel(pm, pkg, fallback), scheme));
+            }
+        }
+        List<GenericPlayer> list = new ArrayList<>(found.values());
+        list.sort((a, b) -> a.label.compareToIgnoreCase(b.label));
+        cachedPlayers = list;
+        return list;
+    }
+
+    /** Active generic player chosen in Picks > Open with, or null when using original streaming apps. */
+    static GenericPlayer activePlayer(Context c) {
+        String chosen = Prefs.openWith();
+        if (chosen.isEmpty()) return null;
+        for (GenericPlayer gp : genericPlayers(c)) {
+            if (gp.pkg.equals(chosen)) return gp;
+        }
+        return null;
+    }
+
+    static String playerLink(GenericPlayer player, Pick p) {
+        if (player == null || p == null || p.id <= 0) return null;
         boolean tv = "tv".equals(p.kind);
-        if (p.imdb != null && !p.imdb.isEmpty()) return "nuvio://" + (tv ? "series" : "movie") + "/" + p.imdb;
+        boolean hasImdb = p.imdb != null && !p.imdb.isEmpty();
+        if ("stremio".equals(player.scheme)) {
+            if (hasImdb) {
+                return tv ? "stremio:///detail/series/" + p.imdb
+                        : "stremio:///detail/movie/" + p.imdb + "/" + p.imdb;
+            }
+            return "stremio:///detail/" + (tv ? "series" : "movie") + "/tmdb:" + p.id;
+        }
+        if (hasImdb) return "nuvio://" + (tv ? "series" : "movie") + "/" + p.imdb;
         return "nuvio://tmdb/" + (tv ? "tv" : "movie") + "/" + p.id;
     }
 
     static boolean canOpen(Context c, Pick p) {
         if (p == null || p.photo != null || p.pkg == null) return false;
-        return (p.id > 0 && nuvioPkg(c) != null) || !"nuvio".equals(p.app);
+        return (p.id > 0 && activePlayer(c) != null) || !isGenericApp(p.app);
     }
 
     static String targetName(Context c, Pick p) {
         if (p == null) return "";
-        if (p.id > 0 && nuvioPkg(c) != null) return "Nuvio";
+        if (p.id > 0) {
+            GenericPlayer gp = activePlayer(c);
+            if (gp != null) return gp.label;
+        }
         return serviceName(p);
     }
 
     static HomeApps.Item openItem(Context c, Pick p) {
         if (!canOpen(c, p)) return null;
         if (p.id > 0) {
-            String nuvio = nuvioPkg(c);
-            if (nuvio != null) return HomeApps.app(nuvio, "Nuvio", nuvioLink(p));
+            GenericPlayer gp = activePlayer(c);
+            if (gp != null) return HomeApps.app(gp.pkg, gp.label, playerLink(gp, p));
         }
         return HomeApps.app(p.pkg, serviceName(p), p.link);
     }
@@ -616,9 +702,12 @@ final class Recs {
     }
 
     void refreshIfStale() {
-        if (Config.LITE || !hasKey(context) || fetching) return;
+        if (Config.LITE || !hasKey(context)) return;
         io.execute(() -> {
-            if (fetching) return;
+            if (fetching) {
+                pendingRefresh = true;
+                return;
+            }
             long now = System.currentTimeMillis();
             long stamp = sourceStamp();
             boolean newKey = stamp != keyStamp;
@@ -709,6 +798,10 @@ final class Recs {
                 fetching = false;
                 writeStatus();
                 if (!notified) notifyListeners();
+                if (pendingRefresh) {
+                    pendingRefresh = false;
+                    main.post(this::refreshIfStale);
+                }
             }
         });
     }
@@ -768,10 +861,10 @@ final class Recs {
         if (!hasKey(context)) return out;
         Set<String> seen = new HashSet<>();
         for (Pick p : wanted()) if (hasImage(p) && seen.add(franchise(p.title))) out.add(p);
-        boolean hasNuvio = nuvioPkg(context) != null;
+        boolean hasPlayer = activePlayer(context) != null;
         Map<String, Boolean> have = new HashMap<>();
         for (Pick p : picks) {
-            if (p.detailed && p.pkg != null && ((hasNuvio && p.id > 0) || (!"nuvio".equals(p.app) && have.computeIfAbsent(p.pkg, this::installed)))
+            if (p.detailed && p.pkg != null && ((hasPlayer && p.id > 0) || (!isGenericApp(p.app) && have.computeIfAbsent(p.pkg, this::installed)))
                     && hasImage(p) && seen.add(franchise(p.title))) {
                 out.add(p);
             }
@@ -857,8 +950,8 @@ final class Recs {
     // MARK: - TMDB
 
     private List<Pick> fetchList() throws Exception {
-        String nuvio = nuvioPkg(context);
-        boolean any = nuvio != null;
+        GenericPlayer player = activePlayer(context);
+        boolean any = player != null;
         for (String[] s : SERVICES) any |= installed(s[2]);
         if (!any) throw new IOException(NO_KNOWN_APPS);
         Map<Integer, String[]> services = new HashMap<>();
@@ -868,13 +961,13 @@ final class Recs {
             String[] s = service(o.optString("provider_name"), o.optInt("provider_id"));
             if (s != null && installed(s[2])) services.put(o.getInt("provider_id"), s);
         }
-        if (services.isEmpty() && nuvio == null) throw new IOException(NO_APPS);
+        if (services.isEmpty() && player == null) throw new IOException(NO_APPS);
         StringBuilder ids = new StringBuilder();
         for (int id : services.keySet()) ids.append(ids.length() == 0 ? "" : "|").append(id);
         String common = "&language=" + lang() + "&watch_region=" + REGION
-                + "&with_watch_monetization_types=" + (nuvio != null ? URLEncoder.encode("flatrate|rent|free|ads", "UTF-8") : "flatrate")
+                + "&with_watch_monetization_types=" + (player != null ? URLEncoder.encode("flatrate|rent|free|ads", "UTF-8") : "flatrate")
                 + "&include_adult=false&sort_by=popularity.desc"
-                + (nuvio == null ? "&with_watch_providers=" + URLEncoder.encode(ids.toString(), "UTF-8") : "")
+                + (player == null ? "&with_watch_providers=" + URLEncoder.encode(ids.toString(), "UTF-8") : "")
                 + (Config.HIDE_ANIMATION ? "&without_genres=" + ANIMATION : "");
 
         List<Pick> hotMovies = new ArrayList<>(), hotShows = new ArrayList<>();
@@ -1041,14 +1134,17 @@ final class Recs {
                 }
             }
             if (p.app == null && TmdbClient.hasStreamOrRent(br)) {
-                String nuvio = nuvioPkg(context);
-                if (nuvio != null) {
-                    p.app = "nuvio";
-                    p.pkg = nuvio;
+                GenericPlayer gp = activePlayer(context);
+                if (gp != null) {
+                    p.app = "generic";
+                    p.pkg = gp.pkg;
                 }
             }
         }
-        if (p.app != null) parts.add(SERVICE_NAME.get(p.app));
+        if (p.app != null) {
+            String name = isGenericApp(p.app) ? targetName(context, p) : serviceName(p);
+            if (!name.isEmpty()) parts.add(name);
+        }
         p.meta = String.join(" · ", parts);
         p.overview = cleanOverview(o.optString("overview", ""));
         p.detailed = true;
@@ -1094,9 +1190,9 @@ final class Recs {
     }
 
     private long sourceStamp() {
-        String nuvio = nuvioPkg(context);
+        GenericPlayer gp = activePlayer(context);
         long stamp = (((key().hashCode() * 31L + REGION.hashCode()) * 31L + (Config.HIDE_ANIMATION ? 1 : 0)) * 31L
-                + Config.PLEX_URL.hashCode()) * 31L + (nuvio == null ? 0 : nuvio.hashCode());
+                + Config.PLEX_URL.hashCode()) * 31L + (gp == null ? 0 : gp.pkg.hashCode());
         for (String[] service : SERVICES) stamp = stamp * 31L + (installed(service[2]) ? service[2].hashCode() : 0);
         return stamp;
     }

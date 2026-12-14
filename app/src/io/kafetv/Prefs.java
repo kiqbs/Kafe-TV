@@ -221,6 +221,30 @@ final class Prefs {
     static boolean saverWatch() { return sp().getBoolean("saverWatch", false); }
     static void setSaverWatch(boolean on) { put("saverWatch", on); }
 
+    // MARK: - Accessibility
+
+    private static void putCommitted(String key, boolean value) {
+        sp().edit().putBoolean(key, value).commit();
+        version++;
+    }
+
+    static boolean largeText() { return app != null && sp().getBoolean("largeText", false); }
+    static void setLargeText(boolean on) { putCommitted("largeText", on); }
+
+    static boolean reduceTransparency() { return app != null && sp().getBoolean("reduceTransparency", false); }
+    static void setReduceTransparency(boolean on) { putCommitted("reduceTransparency", on); }
+
+    static boolean highContrastFocus() { return app != null && sp().getBoolean("highContrastFocus", false); }
+    static void setHighContrastFocus(boolean on) { putCommitted("highContrastFocus", on); }
+
+    static boolean reduceMotion() { return app != null && sp().getBoolean("reduceMotion", false); }
+    static void setReduceMotion(boolean on) { putCommitted("reduceMotion", on); }
+
+    static int accessibilityMask() {
+        return (largeText() ? 1 : 0) | (reduceTransparency() ? 2 : 0)
+                | (highContrastFocus() ? 4 : 0) | (reduceMotion() ? 8 : 0);
+    }
+
     // MARK: - Top of the home screen
 
     static final String TOP_PICKS = "picks", TOP_NONE = "none";
@@ -280,6 +304,16 @@ final class Prefs {
 
     static void setTmdbKey(String key) {   // committed: ScreensaverAlone reads it from the main process
         sp().edit().putString("tmdbKey", key).commit();
+        version++;
+    }
+
+    /** Generic player package for opening TMDB picks (e.g. Nuvio, Stremio), or "" for the original streaming apps. */
+    static String openWith() {
+        return Config.LITE || app == null ? "" : sp().getString("openWith", "").trim();
+    }
+
+    static void setOpenWith(String pkg) {   // committed: ScreensaverAlone reads it from the main process
+        sp().edit().putString("openWith", pkg == null ? "" : pkg.trim()).commit();
         version++;
     }
 
