@@ -1186,16 +1186,6 @@ final class HomeApps {
         }
     }
 
-    private static Bitmap trimLogo(Bitmap b) {
-        Bitmap t = trim(b);
-        if (t != b) b.recycle();
-        int pad = Math.max(2, Math.round(Math.max(t.getWidth(), t.getHeight()) * 0.02f));
-        Bitmap out = Bitmap.createBitmap(t.getWidth() + 2 * pad, t.getHeight() + 2 * pad, Bitmap.Config.ARGB_8888);
-        new Canvas(out).drawBitmap(t, pad, pad, null);
-        t.recycle();
-        return out;
-    }
-
     private static void add(float[] acc, int p, float k) {
         acc[0] += ((p >> 16) & 255) / 255f * k;
         acc[1] += ((p >> 8) & 255) / 255f * k;
