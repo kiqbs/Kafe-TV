@@ -27,6 +27,7 @@ import java.nio.charset.StandardCharsets;
 import java.util.ArrayList;
 import java.util.Arrays;
 import java.util.Calendar;
+import java.util.Collections;
 import java.util.HashMap;
 import java.util.HashSet;
 import java.util.LinkedHashMap;
@@ -34,6 +35,7 @@ import java.util.List;
 import java.util.Locale;
 import java.util.Map;
 import java.util.Set;
+import java.util.concurrent.ConcurrentHashMap;
 import java.util.concurrent.ExecutorService;
 import java.util.concurrent.Executors;
 import java.util.concurrent.PriorityBlockingQueue;
@@ -100,7 +102,8 @@ final class Recs {
 
     private static final String API = "https://api.tmdb.org/3";
     static final int MAX_CARDS = 10;
-    private static final String IMAGES = "https://image.tmdb.org/t/p/" + (Backdrop.W <= 1280 ? "w1280" : "original");
+    private static final String IMAGES = "https://image.tmdb.org/t/p/"
+            + (Backdrop.W <= 1280 || Ui.SMALL_MEMORY ? "w1280" : "original");
     private static final String POSTERS = "https://image.tmdb.org/t/p/w500";
     private static final int ANIMATION = 16;
     private static final long LIST_EVERY = 6 * 3600_000L;
@@ -227,6 +230,9 @@ final class Recs {
 
     private final Context context;
     private final SharedPreferences cache;
+    private static final ConcurrentHashMap<String, Boolean> INSTALLED_CACHE = new ConcurrentHashMap<>();
+    private final Set<String> readyImages = Collections.synchronizedSet(new HashSet<>());
+    private final Map<String, Long> failedImages = Collections.synchronizedMap(new HashMap<>());
     private final WatchmodeClient watchmode;
     private final WatchEnricher watchEnricher;
     private final ExecutorService io = Executors.newSingleThreadExecutor();
@@ -484,6 +490,7 @@ final class Recs {
     /** Clears cached installed-app lookups when packages are added/removed or home reloads. */
     static void invalidateApps() {
         nuvioChecked = false;
+        INSTALLED_CACHE.clear();
     }
 
     /** Installed Nuvio package ("com.nuvio.tv" or "com.nuvio.app"), cached until packages change. */
@@ -599,7 +606,13 @@ final class Recs {
     }
 
     private boolean hasImage(Pick p) {
-        return p.backdrop != null && imageFile(p).exists();
+        if (p.backdrop == null) return false;
+        if (readyImages.contains(p.backdrop)) return true;
+        if (imageFile(p).exists()) {
+            readyImages.add(p.backdrop);
+            return true;
+        }
+        return false;
     }
 
     private File imageFile(Pick p) {
@@ -608,21 +621,26 @@ final class Recs {
 
     void refreshIfStale() {
         if (Config.LITE || !hasKey(context) || fetching) return;
-        long now = System.currentTimeMillis();
-        long stamp = sourceStamp();
-        boolean newKey = stamp != keyStamp;
-        long sinceFail = now - failedAt;
-        if (!newKey && failedAt != 0 && sinceFail >= 0 && sinceFail < 10 * 60_000L) return;
-        int p = period(now);
-        boolean stale = newKey || p != period || now - listAt > LIST_EVERY || now < listAt || picks.isEmpty()
-                || !listLanguage.equals(Ui.language);
-        boolean missing = false;
-        for (Pick pick : wantedFrom(picks, false)) missing |= !pick.detailed || !hasImage(pick) || watchmode.needsLink(pick);
-        for (Pick pick : picks) missing |= !pick.detailed || (pick.pkg != null && !hasImage(pick));
-        if (!stale && !missing) return;
-        keyStamp = stamp;
-        fetching = true;
         io.execute(() -> {
+            if (fetching) return;
+            long now = System.currentTimeMillis();
+            long stamp = sourceStamp();
+            boolean newKey = stamp != keyStamp;
+            long sinceFail = now - failedAt;
+            if (!newKey && failedAt != 0 && sinceFail >= 0 && sinceFail < 10 * 60_000L) return;
+            int p = period(now);
+            boolean stale = newKey || p != period || now - listAt > LIST_EVERY || now < listAt || picks.isEmpty()
+                    || !listLanguage.equals(Ui.language);
+            boolean missing = false;
+            for (Pick pick : wantedFrom(picks, false)) {
+                missing |= !pick.detailed || (!hasImage(pick) && !imageOnCooldown(pick, now)) || watchmode.needsLink(pick);
+            }
+            for (Pick pick : picks) {
+                missing |= !pick.detailed || (pick.pkg != null && !hasImage(pick) && !imageOnCooldown(pick, now));
+            }
+            if (!stale && !missing) return;
+            keyStamp = stamp;
+            fetching = true;
             boolean notified = false;
             try {
                 List<Pick> staged = stale ? fetchList() : copyPicks(picks);
@@ -640,11 +658,13 @@ final class Recs {
                             if (!pick.detailed) fetchDetails(pick);
                             if (pick.pkg != null) {
                                 downloadPick(pick);
+                                if (pick.backdrop != null) readyImages.add(pick.backdrop);
                                 decodePick(pick, featuredKeys.contains(key(pick)), false);
                             }
                         } catch (Exception e) {
                             failures++;
                             last = e.getMessage() == null ? e.toString() : e.getMessage();
+                            if (pick.backdrop != null) failedImages.put(pick.backdrop, System.currentTimeMillis());
                         }
                         watchmode.findLink(pick);
                     }
@@ -667,12 +687,16 @@ final class Recs {
                 List<Pick> rest = copyPicks(picks);
                 boolean updatedRest = false;
                 for (Pick pick : rest) {
-                    if (!pick.detailed || (pick.pkg != null && !hasImage(pick))) {
+                    if (!pick.detailed || (pick.pkg != null && !hasImage(pick) && !imageOnCooldown(pick, now))) {
                         try {
                             if (!pick.detailed) fetchDetails(pick);
-                            if (pick.pkg != null) downloadPick(pick);
+                            if (pick.pkg != null) {
+                                downloadPick(pick);
+                                if (pick.backdrop != null) readyImages.add(pick.backdrop);
+                            }
                             updatedRest = true;
                         } catch (Exception ignored) {
+                            if (pick.backdrop != null) failedImages.put(pick.backdrop, System.currentTimeMillis());
                         }
                     }
                 }
@@ -1108,9 +1132,19 @@ final class Recs {
         return out;
     }
 
+    private boolean imageOnCooldown(Pick p, long now) {
+        if (p.backdrop == null) return false;
+        Long failed = failedImages.get(p.backdrop);
+        return failed != null && now - failed >= 0 && now - failed < 10 * 60_000L;
+    }
+
     private boolean installed(String pkg) {
         for (String[] s : SERVICES) if (s[2].equals(pkg) && Prefs.serviceOff(s[1])) return false;
-        return HomeApps.launchIntent(context.getPackageManager(), pkg) != null;
+        Boolean cached = INSTALLED_CACHE.get(pkg);
+        if (cached != null) return cached;
+        boolean ok = HomeApps.launchIntent(context.getPackageManager(), pkg) != null;
+        INSTALLED_CACHE.put(pkg, ok);
+        return ok;
     }
 
     private long sourceStamp() {
@@ -1360,7 +1394,16 @@ final class Recs {
     private Poster loadPoster(Pick p) {
         File f = posterFile(p);
         if (f == null || !f.exists()) return null;
-        Bitmap full = BitmapFactory.decodeFile(f.getPath());
+        BitmapFactory.Options opts = new BitmapFactory.Options();
+        opts.inJustDecodeBounds = true;
+        BitmapFactory.decodeFile(f.getPath(), opts);
+        int sample = 1;
+        while (opts.outWidth / (sample * 2) >= Backdrop.TALL_W && opts.outHeight / (sample * 2) >= Backdrop.TALL_H) {
+            sample *= 2;
+        }
+        opts.inJustDecodeBounds = false;
+        opts.inSampleSize = sample;
+        Bitmap full = BitmapFactory.decodeFile(f.getPath(), opts);
         if (full == null) {
             f.delete();
             return null;
