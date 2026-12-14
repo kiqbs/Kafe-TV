@@ -60,12 +60,16 @@ final class AirPlayServer {
     private static final int MAX_SESSIONS = 4;
     private static final int MAX_RTSP_LINE = 4096;
     private static final int MAX_RTSP_HEADERS = 64;
+    private static final int MAX_EMPTY_RTSP_LINES = 16;
+    private static final int MAX_PENDING_FRAME_BYTES = 16 * 1024 * 1024;
+    private static final long ACTIVE_IDLE_TIMEOUT_MS = 120_000L;
 
     private static AirPlayServer instance;
     private static volatile byte[] cachedCodecConfig;
     private static volatile int cachedWidth = 1920;
     private static volatile int cachedHeight = 1080;
     private static final List<byte[]> pendingFrames = Collections.synchronizedList(new ArrayList<>());
+    private static int pendingFrameBytes;
     private static volatile ClientSession activeClient;
 
     private final Context context;
@@ -81,6 +85,7 @@ final class AirPlayServer {
     private String deviceIdHex;
     private String announcedName = "";
     private InetAddress announcedAddr;
+    private volatile InetAddress lanAddr;
 
     private AirPlayServer(Context c) {
         context = c.getApplicationContext();
@@ -121,10 +126,16 @@ final class AirPlayServer {
         acquireMulticastLock();
         String currentName = deviceName(context);
         InetAddress currentAddr = LanServer.lanAddress(context);
-        boolean changed = !currentName.equals(announcedName)
-                || (currentAddr != null && !currentAddr.equals(announcedAddr));
+        boolean addrChanged = currentAddr != null && !currentAddr.equals(announcedAddr);
+        boolean changed = !currentName.equals(announcedName) || addrChanged;
         announcedName = currentName;
         announcedAddr = currentAddr;
+        lanAddr = currentAddr;
+        if (addrChanged) {
+            stop();
+            start();
+            return;
+        }
         if (changed || !mdnsRegistered) {
             mdnsRegistered = false;
             if (announcerThread != null) announcerThread.interrupt();
@@ -184,6 +195,7 @@ final class AirPlayServer {
                 activity.decodeFrame(f, System.nanoTime() / 1000L);
             }
             pendingFrames.clear();
+            pendingFrameBytes = 0;
         }
     }
 
@@ -196,6 +208,7 @@ final class AirPlayServer {
         cachedCodecConfig = null;
         synchronized (pendingFrames) {
             pendingFrames.clear();
+            pendingFrameBytes = 0;
         }
     }
 
@@ -246,11 +259,12 @@ final class AirPlayServer {
 
         String currentName = deviceName(context);
         InetAddress currentAddr = LanServer.lanAddress(context);
+        if (currentAddr == null) return;
+        lanAddr = currentAddr;
 
         if (running && serverSocket != null && !serverSocket.isClosed()) {
             acquireMulticastLock();
-            boolean changed = !currentName.equals(announcedName)
-                    || (currentAddr != null && !currentAddr.equals(announcedAddr));
+            boolean changed = !currentName.equals(announcedName) || !currentAddr.equals(announcedAddr);
             announcedName = currentName;
             announcedAddr = currentAddr;
             if (changed || !mdnsRegistered) {
@@ -271,7 +285,7 @@ final class AirPlayServer {
 
         try {
             if (serverSocket == null || serverSocket.isClosed()) {
-                serverSocket = bindPort(5000);
+                serverSocket = bindPort(5000, currentAddr);
                 acceptLoop(serverSocket);
             }
             startAnnouncer();
@@ -282,14 +296,14 @@ final class AirPlayServer {
         }
     }
 
-    private static ServerSocket bindPort(int preferred) throws IOException {
+    private static ServerSocket bindPort(int preferred, InetAddress bindAddr) throws IOException {
         ServerSocket ss = new ServerSocket();
         ss.setReuseAddress(true);
         try {
-            ss.bind(new InetSocketAddress(preferred), 8);
+            ss.bind(new InetSocketAddress(bindAddr, preferred), 8);
             return ss;
         } catch (IOException busy) {
-            ss.bind(new InetSocketAddress(0), 8);
+            ss.bind(new InetSocketAddress(bindAddr, 0), 8);
             return ss;
         }
     }
@@ -454,6 +468,7 @@ final class AirPlayServer {
         private final InetAddress clientAddr;
         private final AirPlayCrypto.Session crypto = new AirPlayCrypto.Session();
         private volatile boolean alive = true;
+        private volatile long lastActivityMs = System.currentTimeMillis();
         private ServerSocket eventServer;
         private volatile Socket eventClientSocket;
         private DatagramSocket timingSocket;
@@ -480,10 +495,13 @@ final class AirPlayServer {
                     try {
                         req = readRequest(in);
                     } catch (SocketTimeoutException idle) {
-                        if (activeClient == this) continue;
+                        if (activeClient == this && System.currentTimeMillis() - lastActivityMs <= ACTIVE_IDLE_TIMEOUT_MS) {
+                            continue;
+                        }
                         break;
                     }
                     if (req == null) break;
+                    lastActivityMs = System.currentTimeMillis();
                     handleRequest(req, out);
                 }
             } catch (Throwable e) {
@@ -519,6 +537,7 @@ final class AirPlayServer {
                 if (body == null) {
                     status = 400;
                     statusText = "Bad Request";
+                    alive = false;
                 }
             } else if ("POST".equals(method) && "/fp-setup".equals(url)) {
                 resHeaders.put("Content-Type", "application/octet-stream");
@@ -532,6 +551,11 @@ final class AirPlayServer {
             } else if ("SETUP".equals(method)) {
                 resHeaders.put("Content-Type", "application/x-apple-binary-plist");
                 body = handleSetup(req.body);
+                if (body == null) {
+                    status = 403;
+                    statusText = "Forbidden";
+                    alive = false;
+                }
             } else if ("RECORD".equals(method)) {
                 resHeaders.put("Audio-Latency", "11025");
                 resHeaders.put("Audio-Jack-Status", "connected; type=analog");
@@ -631,14 +655,17 @@ final class AirPlayServer {
             Object ekeyObj = req.get("ekey");
             Object eivObj = req.get("eiv");
             if (ekeyObj instanceof byte[] && eivObj instanceof byte[]) {
+                if (!crypto.isPairVerified() || !crypto.setupKeys((byte[]) ekeyObj, (byte[]) eivObj)) {
+                    return null;
+                }
                 ClientSession prev = activeClient;
                 if (prev != null && prev != this) prev.close();
                 clearVideoState();
                 activeClient = this;
 
-                crypto.setupKeys((byte[]) ekeyObj, (byte[]) eivObj);
                 int remoteTimingPort = req.get("timingPort") instanceof Number
                         ? ((Number) req.get("timingPort")).intValue() : 0;
+                if (remoteTimingPort < 1 || remoteTimingPort > 65535) remoteTimingPort = 0;
                 int localTimingPort = startTimingThread(remoteTimingPort);
                 int localEventPort = startEventServer();
                 res.put("timingPort", (long) localTimingPort);
@@ -647,6 +674,7 @@ final class AirPlayServer {
 
             Object streamsObj = req.get("streams");
             if (streamsObj instanceof List) {
+                if (activeClient != this || !crypto.isPairVerified()) return null;
                 List<?> reqStreams = (List<?>) streamsObj;
                 List<Object> resStreams = new ArrayList<>();
                 for (Object item : reqStreams) {
@@ -701,6 +729,10 @@ final class AirPlayServer {
 
         @SuppressWarnings("unchecked")
         private void handleTeardown(byte[] body) {
+            if (activeClient != this) {
+                close();
+                return;
+            }
             if (body != null && body.length > 0) {
                 Map<String, Object> req = BinaryPlist.parse(body);
                 Object streamsObj = req.get("streams");
@@ -727,12 +759,16 @@ final class AirPlayServer {
 
         private int startEventServer() throws IOException {
             if (eventServer != null) return eventServer.getLocalPort();
-            eventServer = new ServerSocket(0);
+            eventServer = new ServerSocket(0, 8, lanAddr);
             eventServer.setSoTimeout(15_000);
             int port = eventServer.getLocalPort();
             Thread t = new Thread(() -> {
                 try {
                     Socket s = eventServer.accept();
+                    if (clientAddr != null && !clientAddr.equals(s.getInetAddress())) {
+                        closeQuietly(s);
+                        return;
+                    }
                     eventClientSocket = s;
                     closeQuietly(eventServer);
                     InputStream in = s.getInputStream();
@@ -753,7 +789,7 @@ final class AirPlayServer {
 
         private int startTimingThread(int remotePort) throws IOException {
             if (timingSocket != null) return timingSocket.getLocalPort();
-            timingSocket = new DatagramSocket(0);
+            timingSocket = new DatagramSocket(0, lanAddr);
             timingSocket.setSoTimeout(3000);
             if (remotePort > 0 && clientAddr != null) {
                 Thread t = new Thread(() -> {
@@ -789,7 +825,7 @@ final class AirPlayServer {
 
         private int startMirrorServer() throws IOException {
             stopMirrorStream();
-            mirrorServer = new ServerSocket(0);
+            mirrorServer = new ServerSocket(0, 8, lanAddr);
             mirrorServer.setSoTimeout(15_000);
             int port = mirrorServer.getLocalPort();
             Thread t = new Thread(this::runMirrorLoop, "airplay-mirror");
@@ -801,6 +837,10 @@ final class AirPlayServer {
         private void runMirrorLoop() {
             try {
                 Socket stream = mirrorServer.accept();
+                if (clientAddr != null && !clientAddr.equals(stream.getInetAddress())) {
+                    closeQuietly(stream);
+                    return;
+                }
                 mirrorStreamSocket = stream;
                 closeQuietly(mirrorServer);
                 mirrorServer = null;
@@ -820,6 +860,7 @@ final class AirPlayServer {
                     int payloadType = header[4] & 0xff;
                     long ptsUs = AirPlayCrypto.readLongLE(header, 8) / 1000L;
                     if (payloadSize < 0 || payloadSize > 8 * 1024 * 1024) break;
+                    lastActivityMs = System.currentTimeMillis();
 
                     byte[] payload = new byte[payloadSize];
                     if (payloadSize > 0) {
@@ -833,7 +874,7 @@ final class AirPlayServer {
                             w = Math.round(AirPlayCrypto.readFloatLE(header, 40));
                             h = Math.round(AirPlayCrypto.readFloatLE(header, 44));
                         }
-                        if (w > 0 && h > 0) {
+                        if (w > 0 && h > 0 && w <= 4096 && h <= 4096) {
                             cachedWidth = w;
                             cachedHeight = h;
                         }
@@ -865,8 +906,14 @@ final class AirPlayServer {
                                 act.decodeFrame(frameData, ptsUs);
                             } else {
                                 synchronized (pendingFrames) {
-                                    if (pendingFrames.size() > 30) pendingFrames.clear();
-                                    pendingFrames.add(frameData);
+                                    if (pendingFrames.size() > 30 || pendingFrameBytes + frameData.length > MAX_PENDING_FRAME_BYTES) {
+                                        pendingFrames.clear();
+                                        pendingFrameBytes = 0;
+                                    }
+                                    if (frameData.length <= MAX_PENDING_FRAME_BYTES) {
+                                        pendingFrames.add(frameData);
+                                        pendingFrameBytes += frameData.length;
+                                    }
                                 }
                             }
                         }
@@ -904,7 +951,7 @@ final class AirPlayServer {
                         | ((data[pos + 1] & 0xff) << 16)
                         | ((data[pos + 2] & 0xff) << 8)
                         | (data[pos + 3] & 0xff);
-                if (naluLen <= 0 || pos + 4 + naluLen > data.length) return false;
+                if (naluLen <= 0 || naluLen > data.length - pos - 4) return false;
                 data[pos] = 0;
                 data[pos + 1] = 0;
                 data[pos + 2] = 0;
@@ -917,9 +964,9 @@ final class AirPlayServer {
         private int[] startAudioServer() throws IOException {
             stopAudioStream();
             try {
-                audioDataSocket = new DatagramSocket(0);
+                audioDataSocket = new DatagramSocket(0, lanAddr);
                 audioDataSocket.setSoTimeout(5000);
-                audioControlSocket = new DatagramSocket(0);
+                audioControlSocket = new DatagramSocket(0, lanAddr);
             } catch (IOException e) {
                 closeQuietly(audioDataSocket);
                 closeQuietly(audioControlSocket);
@@ -973,6 +1020,8 @@ final class AirPlayServer {
                     } catch (SocketTimeoutException idle) {
                         continue;
                     }
+                    if (clientAddr != null && !clientAddr.equals(pkt.getAddress())) continue;
+                    lastActivityMs = System.currentTimeMillis();
                     int len = pkt.getLength();
                     if (len <= 12) continue;
                     if (len == 16 && buf[12] == 0x00 && buf[13] == 0x68 && buf[14] == 0x34 && buf[15] == 0x00) {
@@ -1071,7 +1120,9 @@ final class AirPlayServer {
     private static RtspRequest readRequest(InputStream in) throws IOException {
         String firstLine = readLine(in);
         if (firstLine == null) return null;
+        int emptyLines = 0;
         while (firstLine.isEmpty()) {
+            if (++emptyLines > MAX_EMPTY_RTSP_LINES) return null;
             firstLine = readLine(in);
             if (firstLine == null) return null;
         }

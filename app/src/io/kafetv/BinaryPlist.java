@@ -20,6 +20,8 @@ final class BinaryPlist {
 
     private static final int MAX_OBJECTS = 4096;
     private static final int MAX_DEPTH = 16;
+    private static final int MAX_VISITED = 4096;
+    private static final int MAX_TOTAL_BYTES = 1 << 20;
 
     @SuppressWarnings("unchecked")
     static Map<String, Object> parse(byte[] data) {
@@ -48,12 +50,13 @@ final class BinaryPlist {
             if (off < 8 || off >= trailer) return new LinkedHashMap<>();
             offsets[i] = (int) off;
         }
-        Object root = parseObject(data, trailer, offsets, objectRefSize, (int) topObjectLong, 0);
+        Object root = parseObject(data, trailer, offsets, objectRefSize, (int) topObjectLong, 0, new int[2]);
         return root instanceof Map ? (Map<String, Object>) root : new LinkedHashMap<>();
     }
 
-    private static Object parseObject(byte[] data, int limit, int[] offsets, int refSize, int objIdx, int depth) {
-        if (depth > MAX_DEPTH || objIdx < 0 || objIdx >= offsets.length) return null;
+    private static Object parseObject(byte[] data, int limit, int[] offsets, int refSize, int objIdx, int depth,
+                                      int[] budget) {
+        if (depth > MAX_DEPTH || objIdx < 0 || objIdx >= offsets.length || ++budget[0] > MAX_VISITED) return null;
         int pos = offsets[objIdx];
         if (pos < 8 || pos >= limit) return null;
         int marker = data[pos] & 0xff;
@@ -79,17 +82,20 @@ final class BinaryPlist {
             }
             case 0x4: {
                 int[] lp = readLength(data, limit, pos, info);
-                if (lp == null || lp[0] > limit - lp[1]) return null;
+                if (lp == null || lp[0] > limit - lp[1] || lp[0] > MAX_TOTAL_BYTES - budget[1]) return null;
+                budget[1] += lp[0];
                 return Arrays.copyOfRange(data, lp[1], lp[1] + lp[0]);
             }
             case 0x5: {
                 int[] lp = readLength(data, limit, pos, info);
-                if (lp == null || lp[0] > limit - lp[1]) return null;
+                if (lp == null || lp[0] > limit - lp[1] || lp[0] > MAX_TOTAL_BYTES - budget[1]) return null;
+                budget[1] += lp[0];
                 return new String(data, lp[1], lp[0], StandardCharsets.US_ASCII);
             }
             case 0x6: {
                 int[] lp = readLength(data, limit, pos, info);
-                if (lp == null || lp[0] > (limit - lp[1]) / 2) return null;
+                if (lp == null || lp[0] > (limit - lp[1]) / 2 || lp[0] * 2 > MAX_TOTAL_BYTES - budget[1]) return null;
+                budget[1] += lp[0] * 2;
                 return new String(data, lp[1], lp[0] * 2, StandardCharsets.UTF_16BE);
             }
             case 0xA: {
@@ -100,7 +106,7 @@ final class BinaryPlist {
                 List<Object> list = new ArrayList<>(Math.min(count, 64));
                 for (int i = 0; i < count; i++) {
                     int ref = (int) readUIntBE(data, p + i * refSize, refSize);
-                    list.add(parseObject(data, limit, offsets, refSize, ref, depth + 1));
+                    list.add(parseObject(data, limit, offsets, refSize, ref, depth + 1, budget));
                 }
                 return list;
             }
@@ -113,8 +119,8 @@ final class BinaryPlist {
                 for (int i = 0; i < count; i++) {
                     int kRef = (int) readUIntBE(data, p + i * refSize, refSize);
                     int vRef = (int) readUIntBE(data, p + (count + i) * refSize, refSize);
-                    Object k = parseObject(data, limit, offsets, refSize, kRef, depth + 1);
-                    if (k != null) map.put(k.toString(), parseObject(data, limit, offsets, refSize, vRef, depth + 1));
+                    Object k = parseObject(data, limit, offsets, refSize, kRef, depth + 1, budget);
+                    if (k != null) map.put(k.toString(), parseObject(data, limit, offsets, refSize, vRef, depth + 1, budget));
                 }
                 return map;
             }
