@@ -157,6 +157,7 @@ final class WatchArt {
             opts.inSampleSize = s * 2;
         }
         Bitmap src = BitmapFactory.decodeByteArray(data, 0, data.length, opts);
+        data = null;
         if (src == null) throw new IOException("unreadable picture");
         int sw = src.getWidth(), sh = src.getHeight();
         Rect from = (long) sw * ch > (long) sh * cw ? new Rect((sw - sh * cw / ch) / 2, 0, (sw + sh * cw / ch) / 2, sh)
@@ -164,7 +165,7 @@ final class WatchArt {
         Bitmap out = Bitmap.createBitmap(cw, ch, Bitmap.Config.ARGB_8888);
         new Canvas(out).drawBitmap(src, from, new Rect(0, 0, cw, ch), new Paint(Paint.FILTER_BITMAP_FLAG | Paint.DITHER_FLAG));
         src.recycle();
-        return out;
+        return Backdrop.gpu(out);
     }
 
     /** The app's TV banner (or its icon) on a dark card, as the shelf shows apps without a logo. */

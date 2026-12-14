@@ -266,8 +266,8 @@ final class WatchEnricher {
         Recs.Pick p = new Recs.Pick();
         p.id = id;
         p.kind = kind;
-        p.title = recs.localizedTitle(p, o);
-        String best = Recs.bestBackdrop(o.optJSONObject("images"));
+        p.title = TmdbClient.localizedTitle(recs, p, o);
+        String best = TmdbClient.bestBackdrop(o.optJSONObject("images"));
         String back = best != null ? best : o.optString("backdrop_path", "");
         p.backdrop = back.isEmpty() || "null".equals(back) ? null : back;
         String poster = o.optString("poster_path", "");

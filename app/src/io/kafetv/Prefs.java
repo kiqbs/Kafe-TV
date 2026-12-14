@@ -160,7 +160,7 @@ final class Prefs {
     private static int offListAt = -1;
 
     /** The services (Recs' keys: "netflix", "prime"...) whose titles are left out of the picks, as ",a,b,". */
-    private static String offServices() {
+    private static synchronized String offServices() {
         if (offList == null || offListAt != version) {
             String saved = sp().getString("servicesOff", null);
             if (saved == null) {   // not chosen on the TV yet: what hide_services says
@@ -510,12 +510,13 @@ final class Prefs {
                 if (gen != keysWriteGen) return;
                 synchronized (KEYS_WRITE_LOCK) {
                     if (gen != keysWriteGen) return;
-                    writeKeys(text);
-                    synchronized (keyApps) {
-                        if (gen == keysWriteGen) {
-                            File f = keysFile();
-                            keysStamp = f.lastModified() * 31 + f.length();
-                            keysDirty = false;
+                    if (writeKeys(text)) {
+                        synchronized (keyApps) {
+                            if (gen == keysWriteGen) {
+                                File f = keysFile();
+                                keysStamp = f.lastModified() * 31 + f.length();
+                                keysDirty = false;
+                            }
                         }
                     }
                 }

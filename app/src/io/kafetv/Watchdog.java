@@ -42,18 +42,27 @@ final class Watchdog {
     }
 
     /** After Kafe TV mode is turned back on, the count starts over. */
-    static void clear(Context c) {
+    static synchronized void clear(Context c) {
         //noinspection ResultOfMethodCallIgnored
         file(c).delete();
     }
 
-    private static int record(Context c, long now) throws IOException {
+    private static synchronized int record(Context c, long now) throws IOException {
         List<Long> list = recent(c, now);
         list.add(now);
         StringBuilder sb = new StringBuilder();
         for (long at : list) sb.append(at).append('\n');
-        try (FileOutputStream out = new FileOutputStream(file(c))) {
+        File target = file(c);
+        File tmp = new File(target.getParentFile(), target.getName() + ".tmp");
+        try (FileOutputStream out = new FileOutputStream(tmp)) {
             out.write(sb.toString().getBytes(StandardCharsets.UTF_8));
+        }
+        if (!tmp.renameTo(target)) {
+            try (FileOutputStream out = new FileOutputStream(target)) {
+                out.write(sb.toString().getBytes(StandardCharsets.UTF_8));
+            }
+            //noinspection ResultOfMethodCallIgnored
+            tmp.delete();
         }
         return list.size();
     }

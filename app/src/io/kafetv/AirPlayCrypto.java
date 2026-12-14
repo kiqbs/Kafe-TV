@@ -82,11 +82,16 @@ final class AirPlayCrypto {
         private byte[] ourX25519Pub;
         private byte[] ecdhSecret;
         private Cipher pairVerifyCipher;
+        private boolean pairVerified;
         private byte[] fpMsg3;
         private byte[] eaesKey;
         private SecretKeySpec audioKeySpec;
         private IvParameterSpec audioIvSpec;
         private Cipher audioCipher;
+
+        boolean isPairVerified() {
+            return pairVerified;
+        }
 
         byte[] pairSetup() {
             return serverPublicKey();
@@ -97,6 +102,11 @@ final class AirPlayCrypto {
             int step = data[0] & 0xff;
             if (step == 1) {
                 if (data.length < 68) return null;
+                pairVerified = false;
+                if (ecdhSecret != null) {
+                    Arrays.fill(ecdhSecret, (byte) 0);
+                    ecdhSecret = null;
+                }
                 theirX25519Pub = Arrays.copyOfRange(data, 4, 36);
                 theirEdPub = Arrays.copyOfRange(data, 36, 68);
                 ourX25519Priv = new byte[32];
@@ -130,8 +140,15 @@ final class AirPlayCrypto {
                 System.arraycopy(ourX25519Pub, 0, msg, 32, 32);
                 if (!ed25519Verify(sig, msg, theirEdPub)) {
                     AppLog.w("airplay: pair-verify signature check failed");
+                    pairVerified = false;
+                    pairVerifyCipher = null;
+                    if (ecdhSecret != null) {
+                        Arrays.fill(ecdhSecret, (byte) 0);
+                        ecdhSecret = null;
+                    }
                     return null;
                 }
+                pairVerified = true;
                 return new byte[0];
             }
             return null;
@@ -146,7 +163,9 @@ final class AirPlayCrypto {
         }
 
         boolean setupKeys(byte[] ekey, byte[] eiv) {
-            if (fpMsg3 == null || ekey == null || ekey.length < 72 || eiv == null || eiv.length < 16) return false;
+            if (!pairVerified || fpMsg3 == null || ekey == null || ekey.length < 72 || eiv == null || eiv.length < 16) {
+                return false;
+            }
             byte[] rawAesKey = fpDecrypt(fpMsg3, ekey);
             if (rawAesKey == null) return false;
             byte[] iv = Arrays.copyOf(eiv, 16);

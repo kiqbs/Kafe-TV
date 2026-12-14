@@ -192,4 +192,29 @@ final class Spoken extends AccessibilityNodeProvider {
         }
         parent.requestSendAccessibilityEvent(host, e);
     }
+
+    static int id(int group, int index) {
+        return group * 1000 + index + 1;
+    }
+
+    static boolean clipToScreen(android.graphics.RectF rect, float dy, float h, float edge, Rect out) {
+        rect.offset(0, dy);
+        if (rect.top >= h - edge) rect.set(rect.left, h - edge, rect.right, h);
+        else if (rect.bottom <= edge) rect.set(rect.left, 0, rect.right, edge);
+        rect.round(out);
+        return out.width() > 0 && out.height() > 0;
+    }
+
+    static String itemLabel(List<HomeApps.Item> list, int i) {
+        return i >= 0 && i < list.size() && list.get(i).label != null ? list.get(i).label : "";
+    }
+
+    static String pickText(Context c, Recs.Pick p) {
+        if (p == null) return "";
+        StringBuilder s = new StringBuilder(p.title == null ? "" : p.title);
+        if (p.meta != null && !p.meta.isEmpty()) s.append(", ").append(p.meta);
+        String app = Recs.targetName(c, p);
+        if (app != null && !app.isEmpty()) s.append(". App: ").append(app);
+        return s.toString();
+    }
 }

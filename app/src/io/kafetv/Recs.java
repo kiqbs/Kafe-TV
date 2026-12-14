@@ -32,6 +32,7 @@ import java.nio.charset.StandardCharsets;
 import java.util.ArrayList;
 import java.util.Arrays;
 import java.util.Calendar;
+import java.util.Collections;
 import java.util.HashMap;
 import java.util.HashSet;
 import java.util.LinkedHashMap;
@@ -39,6 +40,7 @@ import java.util.List;
 import java.util.Locale;
 import java.util.Map;
 import java.util.Set;
+import java.util.concurrent.ConcurrentHashMap;
 import java.util.concurrent.ExecutorService;
 import java.util.concurrent.Executors;
 import java.util.concurrent.PriorityBlockingQueue;
@@ -101,12 +103,6 @@ final class Recs {
         }
     }
 
-    private static final int MAX_SEARCH_RESULTS = 20;
-
-    private static final String API = "https://api.tmdb.org/3";
-    static final int MAX_CARDS = 10;
-    private static final String IMAGES = "https://image.tmdb.org/t/p/" + (Backdrop.W <= 1280 ? "w1280" : "original");
-    private static final String POSTERS = "https://image.tmdb.org/t/p/w500";
     private static final int ANIMATION = 16;
     private static final long LIST_EVERY = 6 * 3600_000L;
     private static final int CACHE_VERSION = 7;
@@ -148,7 +144,8 @@ final class Recs {
         {"more tv", "wink", "ru.rt.video.app.tv"},
     };
     static final Set<String> WHOLE_NAME = new HashSet<>(Arrays.asList("wow", "arte"));
-    private static final Map<String, String> SERVICE_NAME = new HashMap<>();
+    static final int MAX_CARDS = 10;
+    static final Map<String, String> SERVICE_NAME = new HashMap<>();
     static {
         SERVICE_NAME.put("netflix", "Netflix");
         SERVICE_NAME.put("prime", "Prime Video");
@@ -255,8 +252,12 @@ final class Recs {
 
     private final Context context;
     private final SharedPreferences cache;
+    private static final ConcurrentHashMap<String, Boolean> INSTALLED_CACHE = new ConcurrentHashMap<>();
+    private final Set<String> readyImages = Collections.synchronizedSet(new HashSet<>());
+    private final Map<String, Long> failedImages = Collections.synchronizedMap(new HashMap<>());
     private final WatchmodeClient watchmode;
     private final WatchEnricher watchEnricher;
+    private final RecsImageCache imageCache;
     private final ExecutorService io = Executors.newSingleThreadExecutor();
     private final ExecutorService decodeIo;
     private final ExecutorService downloadIo = Executors.newSingleThreadExecutor();
@@ -284,6 +285,7 @@ final class Recs {
         if (cache.getInt("version", 0) != CACHE_VERSION) cache.edit().clear().putInt("version", CACHE_VERSION).apply();
         watchmode = new WatchmodeClient(c, cache);
         watchEnricher = new WatchEnricher(this, c, cache);
+        imageCache = new RecsImageCache(c);
         try {
             String saved = cache.getString("picks", null);
             if (saved != null) picks = parse(new JSONArray(saved));
@@ -400,10 +402,10 @@ final class Recs {
 
     static String checkKey(String key) {
         try {
-            request("/configuration", key);
+            TmdbClient.request("/configuration", key);
             return null;
         } catch (IOException e) {
-            if (REJECTED.equals(e.getMessage())) return Ui.tr("TMDB refused this key.");
+            if (TmdbClient.REJECTED.equals(e.getMessage())) return Ui.tr("TMDB refused this key.");
             return Ui.trf("Couldn't reach TMDB: {error}", "error", e.getMessage() == null ? e.toString() : e.getMessage());
         } catch (org.json.JSONException e) {
             return Ui.trf("Couldn't reach TMDB: {error}", "error", e.getMessage());
@@ -518,6 +520,7 @@ final class Recs {
     /** Clears cached installed-app lookups when packages are added/removed or home reloads. */
     static void invalidateApps() {
         cachedPlayers = null;
+        INSTALLED_CACHE.clear();
     }
 
     private static String appLabel(PackageManager pm, String pkg, String fallback) {
@@ -685,34 +688,44 @@ final class Recs {
     }
 
     private boolean hasImage(Pick p) {
-        return p.backdrop != null && imageFile(p).exists();
+        if (p.backdrop == null) return false;
+        if (readyImages.contains(p.backdrop)) return true;
+        if (imageFile(p).exists()) {
+            readyImages.add(p.backdrop);
+            return true;
+        }
+        return false;
     }
 
     private File imageFile(Pick p) {
-        return new File(new File(context.getCacheDir(), "recs"), p.backdrop.replace("/", ""));
+        return imageCache.imageFile(p);
     }
 
     void refreshIfStale() {
         if (Config.LITE || !hasKey(context)) return;
-        if (fetching) {
-            pendingRefresh = true;
-            return;
-        }
-        long now = System.currentTimeMillis();
-        long stamp = sourceStamp();
-        boolean newKey = stamp != keyStamp;
-        long sinceFail = now - failedAt;
-        if (!newKey && failedAt != 0 && sinceFail >= 0 && sinceFail < 10 * 60_000L) return;
-        int p = period(now);
-        boolean stale = newKey || p != period || now - listAt > LIST_EVERY || now < listAt || picks.isEmpty()
-                || !listLanguage.equals(Ui.language);
-        boolean missing = false;
-        for (Pick pick : wantedFrom(picks, false)) missing |= !pick.detailed || !hasImage(pick) || watchmode.needsLink(pick);
-        for (Pick pick : picks) missing |= !pick.detailed || (pick.pkg != null && !hasImage(pick));
-        if (!stale && !missing) return;
-        keyStamp = stamp;
-        fetching = true;
         io.execute(() -> {
+            if (fetching) {
+                pendingRefresh = true;
+                return;
+            }
+            long now = System.currentTimeMillis();
+            long stamp = sourceStamp();
+            boolean newKey = stamp != keyStamp;
+            long sinceFail = now - failedAt;
+            if (!newKey && failedAt != 0 && sinceFail >= 0 && sinceFail < 10 * 60_000L) return;
+            int p = period(now);
+            boolean stale = newKey || p != period || now - listAt > LIST_EVERY || now < listAt || picks.isEmpty()
+                    || !listLanguage.equals(Ui.language);
+            boolean missing = false;
+            for (Pick pick : wantedFrom(picks, false)) {
+                missing |= !pick.detailed || (!hasImage(pick) && !imageOnCooldown(pick, now)) || watchmode.needsLink(pick);
+            }
+            for (Pick pick : picks) {
+                missing |= !pick.detailed || (pick.pkg != null && !hasImage(pick) && !imageOnCooldown(pick, now));
+            }
+            if (!stale && !missing) return;
+            keyStamp = stamp;
+            fetching = true;
             boolean notified = false;
             try {
                 List<Pick> staged = stale ? fetchList() : copyPicks(picks);
@@ -730,11 +743,13 @@ final class Recs {
                             if (!pick.detailed) fetchDetails(pick);
                             if (pick.pkg != null) {
                                 downloadPick(pick);
+                                if (pick.backdrop != null) readyImages.add(pick.backdrop);
                                 decodePick(pick, featuredKeys.contains(key(pick)), false);
                             }
                         } catch (Exception e) {
                             failures++;
                             last = e.getMessage() == null ? e.toString() : e.getMessage();
+                            if (pick.backdrop != null) failedImages.put(pick.backdrop, System.currentTimeMillis());
                         }
                         watchmode.findLink(pick);
                     }
@@ -757,12 +772,16 @@ final class Recs {
                 List<Pick> rest = copyPicks(picks);
                 boolean updatedRest = false;
                 for (Pick pick : rest) {
-                    if (!pick.detailed || (pick.pkg != null && !hasImage(pick))) {
+                    if (!pick.detailed || (pick.pkg != null && !hasImage(pick) && !imageOnCooldown(pick, now))) {
                         try {
                             if (!pick.detailed) fetchDetails(pick);
-                            if (pick.pkg != null) downloadPick(pick);
+                            if (pick.pkg != null) {
+                                downloadPick(pick);
+                                if (pick.backdrop != null) readyImages.add(pick.backdrop);
+                            }
                             updatedRest = true;
                         } catch (Exception ignored) {
+                            if (pick.backdrop != null) failedImages.put(pick.backdrop, System.currentTimeMillis());
                         }
                     }
                 }
@@ -820,6 +839,13 @@ final class Recs {
         Set<String> active = new HashSet<>();
         for (Pick p : watchEnricher.picks()) if (p.backdrop != null) active.add(p.backdrop);
         for (Pick p : wanted()) if (p.backdrop != null) active.add(p.backdrop);
+        synchronized (readyImages) {
+            readyImages.retainAll(active);
+        }
+        long now = System.currentTimeMillis();
+        synchronized (failedImages) {
+            failedImages.values().removeIf(at -> at == null || now - at < 0 || now - at >= 10 * 60_000L);
+        }
         synchronized (images) {
             int limit = imageCacheLimit(active.size());
             java.util.Iterator<String> it = images.keySet().iterator();
@@ -852,18 +878,19 @@ final class Recs {
 
     void prefetchAll() {
         if (!hasKey(context) || fetching) return;
-        long sinceFail = System.currentTimeMillis() - failedAt;
-        if (failedAt != 0 && sinceFail >= 0 && sinceFail < 10 * 60_000L) return;
-        boolean needAny = false;
-        for (Pick p : picks) {
-            if (!p.detailed || (p.pkg != null && !hasImage(p))) {
-                needAny = true;
-                break;
-            }
-        }
-        if (!needAny) return;
-        fetching = true;
         io.execute(() -> {
+            if (fetching) return;
+            long sinceFail = System.currentTimeMillis() - failedAt;
+            if (failedAt != 0 && sinceFail >= 0 && sinceFail < 10 * 60_000L) return;
+            boolean needAny = false;
+            for (Pick p : picks) {
+                if (!p.detailed || (p.pkg != null && !hasImage(p))) {
+                    needAny = true;
+                    break;
+                }
+            }
+            if (!needAny) return;
+            fetching = true;
             int failures = 0, tried = 0;
             String last = "";
             try {
@@ -873,7 +900,10 @@ final class Recs {
                         tried++;
                         try {
                             if (!p.detailed) fetchDetails(p);
-                            if (p.pkg != null) downloadPick(p);
+                            if (p.pkg != null) {
+                                downloadPick(p);
+                                if (p.backdrop != null) readyImages.add(p.backdrop);
+                            }
                         } catch (Exception e) {
                             failures++;
                             last = e.getMessage() == null ? e.toString() : e.getMessage();
@@ -982,13 +1012,7 @@ final class Recs {
     }
 
     static String lang() {
-        String lang = Ui.language;
-        if (lang.equals("en")) return "en-US";
-        if (lang.equals("pt")) return "pt-BR";
-        if (lang.equals("es")) return "ES".equals(Locale.getDefault().getCountry()) ? "es-ES" : "es-MX";
-        if (lang.equals("de")) return "de-DE";
-        if (lang.indexOf('-') > 0) return lang;
-        return lang + "-" + Ui.locale().getCountry();
+        return TmdbClient.lang();
     }
 
     private static List<Pick> oneOf(List<Pick> list, int period) {
@@ -1027,9 +1051,7 @@ final class Recs {
     }
 
     private static String day(int offset) {
-        Calendar cal = Calendar.getInstance();
-        cal.add(Calendar.DAY_OF_YEAR, offset);
-        return String.format(Locale.US, "%04d-%02d-%02d", cal.get(Calendar.YEAR), cal.get(Calendar.MONTH) + 1, cal.get(Calendar.DAY_OF_MONTH));
+        return TmdbClient.day(offset);
     }
 
     private static void add(List<Pick> list, JSONObject o, String kind) {
@@ -1055,34 +1077,36 @@ final class Recs {
     }
 
     static String runtime(int minutes) {
-        if (minutes <= 0) return null;
-        return minutes >= 60 ? Ui.trf("{h}h {m}m", "h", minutes / 60, "m", minutes % 60) : Ui.trf("{m}m", "m", minutes);
+        return TmdbClient.runtime(minutes);
     }
 
     static String seasons(int n) {
-        return n <= 0 ? null : Ui.plural("plural|one:{n} season|other:{n} seasons", n);
+        return TmdbClient.seasons(n);
     }
 
-    private static boolean hasStreamOrRent(JSONObject region) {
-        if (region == null) return false;
-        for (String k : new String[] {"flatrate", "rent", "free", "ads"}) {
-            JSONArray a = region.optJSONArray(k);
-            if (a != null && a.length() > 0) return true;
-        }
-        return false;
+    static String ratingText(double voteAverage) {
+        return TmdbClient.ratingText(voteAverage);
+    }
+
+    static String cleanOverview(String s) {
+        return TmdbClient.cleanOverview(s);
+    }
+
+    static String genre(String name) {
+        return TmdbClient.genre(name);
     }
 
     private void fetchDetails(Pick p) throws Exception {
         JSONObject o = tmdbGet("/" + p.kind + "/" + p.id
                 + "?language=" + lang() + "&append_to_response=watch/providers,images,external_ids&include_image_language=null,"
                 + Ui.language.replaceAll("-.*", "") + ",en");
-        p.title = localizedTitle(p, o);
+        p.title = TmdbClient.localizedTitle(this, p, o);
         JSONObject ext = o.optJSONObject("external_ids");
         String imdb = ext != null ? ext.optString("imdb_id", "") : o.optString("imdb_id", "");
         if (imdb.startsWith("tt")) p.imdb = imdb;
         String poster = o.optString("poster_path", "");
         if (!poster.isEmpty() && !"null".equals(poster)) p.poster = poster;
-        String best = bestBackdrop(o.optJSONObject("images"));
+        String best = TmdbClient.bestBackdrop(o.optJSONObject("images"));
         if (best != null) p.backdrop = best;
         List<String> parts = new ArrayList<>();
         JSONArray genres = o.optJSONArray("genres");
@@ -1109,7 +1133,7 @@ final class Recs {
                     p.pkg = s[2];
                 }
             }
-            if (p.app == null && hasStreamOrRent(br)) {
+            if (p.app == null && TmdbClient.hasStreamOrRent(br)) {
                 GenericPlayer gp = activePlayer(context);
                 if (gp != null) {
                     p.app = "generic";
@@ -1126,62 +1150,7 @@ final class Recs {
         p.detailed = true;
     }
 
-    static String ratingText(double voteAverage) {
-        return voteAverage > 0.05 ? String.format(Locale.US, "★ %.1f", voteAverage) : null;
-    }
-
-    static String cleanOverview(String s) {
-        if (s == null || s.isEmpty()) return "";
-        return s.replace('\n', ' ').replace('\r', ' ').replaceAll("\\s+", " ").trim();
-    }
-
-    String localizedTitle(Pick p, JSONObject o) {
-        String field = p.kind.equals("movie") ? "title" : "name";
-        String own = o.optString(field, p.title);
-        String original = o.optString("original_language");
-        String lang = Ui.language.replaceAll("-.*", "");
-        if (lang.equals("en") || own.isEmpty() || !own.equals(o.optString("original_" + field))
-                || lang.equals(original) || "en".equals(original)) return own;
-        try {
-            String english = tmdbGet("/" + p.kind + "/" + p.id + "?language=en-US").optString(field);
-            return english.isEmpty() ? own : english;
-        } catch (Exception e) {
-            return own;
-        }
-    }
-
-    static String genre(String name) {
-        switch (name) {
-            case "Action & Adventure": return Ui.tr("genre|Action & Adventure");
-            case "Sci-Fi & Fantasy": return Ui.tr("genre|Sci-Fi & Fantasy");
-            case "War & Politics": return Ui.tr("genre|War & Politics");
-            case "Kids": return Ui.tr("genre|Kids");
-            case "News": return Ui.tr("genre|News");
-            case "Soap": return Ui.tr("genre|Soap");
-            case "Talk": return Ui.tr("genre|Talk");
-            default: return name;
-        }
-    }
-
-    static String bestBackdrop(JSONObject images) {
-        JSONArray list = images == null ? null : images.optJSONArray("backdrops");
-        String best = null;
-        double bestScore = -1;
-        for (int i = 0; list != null && i < list.length(); i++) {
-            JSONObject b = list.optJSONObject(i);
-            if (b == null || b.optString("file_path", "").isEmpty()) continue;
-            boolean textless = b.isNull("iso_639_1");
-            int width = b.optInt("width");
-            double score = (textless ? 1e7 : 0) + Math.min(width, 1920) * 100 - Math.max(0, width - 1920) + b.optDouble("vote_average", 0);
-            if (score > bestScore) {
-                bestScore = score;
-                best = b.optString("file_path");
-            }
-        }
-        return best;
-    }
-
-    private String[] service(String name, int providerId) {
+    String[] service(String name, int providerId) {
         String n = name.toLowerCase(Locale.ROOT);
         String[] first = null;
         if (n.contains(" channel")) return null;
@@ -1205,9 +1174,19 @@ final class Recs {
         return out;
     }
 
+    private boolean imageOnCooldown(Pick p, long now) {
+        if (p.backdrop == null) return false;
+        Long failed = failedImages.get(p.backdrop);
+        return failed != null && now - failed >= 0 && now - failed < 10 * 60_000L;
+    }
+
     private boolean installed(String pkg) {
         for (String[] s : SERVICES) if (s[2].equals(pkg) && Prefs.serviceOff(s[1])) return false;
-        return HomeApps.launchIntent(context.getPackageManager(), pkg) != null;
+        Boolean cached = INSTALLED_CACHE.get(pkg);
+        if (cached != null) return cached;
+        boolean ok = HomeApps.launchIntent(context.getPackageManager(), pkg) != null;
+        INSTALLED_CACHE.put(pkg, ok);
+        return ok;
     }
 
     private long sourceStamp() {
@@ -1221,166 +1200,25 @@ final class Recs {
     JSONObject tmdbGet(String path) throws IOException, org.json.JSONException {
         String key = key();
         if (key.isEmpty()) throw new IOException("no TMDB key");
-        return request(path, key);
+        return TmdbClient.request(path, key);
     }
 
     List<SearchResult> search(String query) throws IOException, org.json.JSONException {
-        String q = query == null ? "" : query.trim();
-        if (q.isEmpty()) return new ArrayList<>();
-        JSONObject root = tmdbGet("/search/multi?query=" + URLEncoder.encode(q, "UTF-8")
-                + "&language=" + lang() + "&include_adult=false");
-        JSONArray results = root.optJSONArray("results");
-        List<SearchResult> out = new ArrayList<>();
-        if (results == null) return out;
-        for (int i = 0; i < results.length() && out.size() < MAX_SEARCH_RESULTS; i++) {
-            JSONObject o = results.optJSONObject(i);
-            if (o == null) continue;
-            String kind = o.optString("media_type", "");
-            if (!"movie".equals(kind) && !"tv".equals(kind)) continue;
-            int id = o.optInt("id", 0);
-            String title = o.optString("movie".equals(kind) ? "title" : "name", "").trim();
-            if (id <= 0 || title.isEmpty()) continue;
-            Pick p = new Pick();
-            p.id = id;
-            p.kind = kind;
-            p.title = title;
-            String poster = o.optString("poster_path", "");
-            if (!poster.isEmpty() && !"null".equals(poster)) p.poster = poster;
-            String date = o.optString("movie".equals(kind) ? "release_date" : "first_air_date", "");
-            String overview = o.optString("overview", "").trim();
-            double voteAverage = o.optDouble("vote_average", 0);
-            out.add(new SearchResult(p, date, overview, voteAverage));
-        }
-        return out;
+        return TmdbClient.search(this, query);
     }
 
     void resolveSearch(SearchResult r) {
-        Pick p = r.pick;
-        try {
-            GenericPlayer gp = activePlayer(context);
-            String append = gp != null ? "external_ids" : "external_ids,watch/providers";
-            JSONObject o = tmdbGet("/" + p.kind + "/" + p.id
-                    + "?language=" + lang() + "&append_to_response=" + append);
-            p.title = localizedTitle(p, o);
-            JSONObject ext = o.optJSONObject("external_ids");
-            String imdb = ext != null ? ext.optString("imdb_id", "") : o.optString("imdb_id", "");
-            if (imdb.startsWith("tt")) p.imdb = imdb;
-
-            if (gp != null) {
-                p.app = "generic";
-                p.pkg = gp.pkg;
-                p.link = null;
-                return;
-            }
-
-            JSONObject wp = o.optJSONObject("watch/providers");
-            JSONObject results = wp == null ? null : wp.optJSONObject("results");
-            JSONObject region = results == null ? null : results.optJSONObject(REGION);
-            if (region != null) {
-                android.content.pm.PackageManager pm = context.getPackageManager();
-                List<String> availableNames = new ArrayList<>();
-                for (String bucket : new String[] {"flatrate", "free", "ads", "rent"}) {
-                    JSONArray arr = region.optJSONArray(bucket);
-                    if (arr == null) continue;
-                    for (int i = 0; i < arr.length(); i++) {
-                        JSONObject prov = arr.optJSONObject(i);
-                        if (prov == null) continue;
-                        String pName = prov.optString("provider_name", "").trim();
-                        int pId = prov.optInt("provider_id", 0);
-                        String[] s = service(pName, pId);
-                        if (s != null && HomeApps.launchIntent(pm, s[2]) != null) {
-                            p.app = s[1];
-                            p.pkg = s[2];
-                            p.link = null;
-                            return;
-                        }
-                        String display = s != null && SERVICE_NAME.containsKey(s[1]) ? SERVICE_NAME.get(s[1]) : pName;
-                        if (!display.isEmpty() && !availableNames.contains(display) && availableNames.size() < 2) {
-                            availableNames.add(display);
-                        }
-                    }
-                }
-                if (!availableNames.isEmpty()) r.unavailable = String.join(", ", availableNames);
-            }
-        } catch (Exception e) {
-            AppLog.w("search resolve: " + e.getMessage());
-        }
+        TmdbClient.resolveSearch(this, context, r);
     }
 
     static String searchStatus(Context c, SearchResult r) {
-        if (r == null) return "";
-        if (r.pick.pkg != null) return Ui.trf("Open in {app}", "app", targetName(c, r.pick));
-        if (r.unavailable != null && !r.unavailable.isEmpty()) {
-            return Ui.trf("Available on {app} · app not installed", "app", r.unavailable);
-        }
-        return Ui.tr("No compatible app available");
-    }
-
-    private static final String REJECTED = "TMDB rejected the key";
-
-    private static JSONObject request(String path, String key) throws IOException, org.json.JSONException {
-        boolean bearer = key.startsWith("eyJ");
-        String url = API + path + (bearer ? "" : (path.contains("?") ? "&" : "?") + "api_key=" + URLEncoder.encode(key, "UTF-8"));
-        HttpURLConnection c = (HttpURLConnection) new URL(url).openConnection();
-        c.setConnectTimeout(8000);
-        c.setReadTimeout(8000);
-        c.setRequestProperty("Accept", "application/json");
-        if (bearer) c.setRequestProperty("Authorization", "Bearer " + key);
-        try {
-            int code = c.getResponseCode();
-            if (code == 401) throw new IOException(REJECTED);
-            if (code != 200) throw new IOException("TMDB returned HTTP " + code);
-            try (InputStream in = c.getInputStream()) {
-                return new JSONObject(Ui.readUtf8(in));
-            }
-        } finally {
-            c.disconnect();
-        }
+        return TmdbClient.searchStatus(c, r);
     }
 
     // MARK: - Images
 
     void downloadPick(Pick p) throws IOException {
-        File f = imageFile(p);
-        if (!f.exists()) fetchFile(f, p.id < 0
-                ? PlexClient.open("/photo/:/transcode?width=1920&height=1080&minSize=1&url=" + URLEncoder.encode(p.backdrop, "UTF-8"))
-                : (HttpURLConnection) new URL(IMAGES + p.backdrop).openConnection());
-        File poster = posterFile(p);
-        if (poster == null || poster.exists()) return;
-        try {
-            fetchFile(poster, p.id < 0
-                    ? PlexClient.open("/photo/:/transcode?width=500&height=750&minSize=1&url=" + URLEncoder.encode(p.poster, "UTF-8"))
-                    : (HttpURLConnection) new URL(POSTERS + p.poster).openConnection());
-        } catch (IOException e) {
-            AppLog.w("poster: " + e.getMessage());
-        }
-    }
-
-    private File posterFile(Pick p) {
-        return p.poster == null || p.poster.isEmpty() ? null : new File(new File(context.getCacheDir(), "recs"), "p" + p.poster.replace("/", ""));
-    }
-
-    private void fetchFile(File f, HttpURLConnection c) throws IOException {
-        f.getParentFile().mkdirs();
-        File part = new File(f.getPath() + ".part");
-        c.setConnectTimeout(8000);
-        c.setReadTimeout(20000);
-        try {
-            int code = c.getResponseCode();
-            if (code != 200) throw new IOException("HTTP " + code);
-            try (InputStream in = c.getInputStream(); FileOutputStream out = new FileOutputStream(part)) {
-                byte[] buffer = new byte[16384];
-                int n;
-                while ((n = in.read(buffer)) > 0) out.write(buffer, 0, n);
-            }
-        } catch (IOException e) {
-            part.delete();
-            throw e;
-        } finally {
-            c.disconnect();
-        }
-        if (!part.renameTo(f)) throw new IOException("couldn't save the image");
-        prune(f.getParentFile());
+        imageCache.downloadPick(p, watchEnricher.picks());
     }
 
     void decodePick(Pick p, boolean wantBackground, boolean notify) {
@@ -1390,20 +1228,14 @@ final class Recs {
             Backdrop existing = images.get(key);
             if (existing != null && (!wantBackground || existing.hasBackground())) return;
         }
-        File f = imageFile(p);
-        if (!f.exists()) return;
         try {
-            int targetW = Backdrop.WIDE_W;
-            BitmapFactory.Options bounds = new BitmapFactory.Options();
-            bounds.inJustDecodeBounds = true;
-            BitmapFactory.decodeFile(f.getPath(), bounds);
-            BitmapFactory.Options opts = new BitmapFactory.Options();
-            opts.inSampleSize = 1;
-            while (bounds.outWidth / (opts.inSampleSize * 2) >= targetW) opts.inSampleSize *= 2;
-            Bitmap b = BitmapFactory.decodeFile(f.getPath(), opts);
-            if (b == null) throw new IOException("unreadable image");
-            Backdrop backdrop = wantBackground ? Backdrop.make(b) : Backdrop.makeCard(b);
-            Poster poster = loadPoster(p);
+            Backdrop backdrop = imageCache.decodeBackdrop(p, wantBackground);
+            if (backdrop == null) {
+                readyImages.remove(key);
+                return;
+            }
+            readyImages.add(key);
+            Poster poster = imageCache.loadPoster(p);
             synchronized (images) {
                 Backdrop current = images.get(key);
                 if (current == null || !current.hasBackground() || backdrop.hasBackground()) {
@@ -1419,13 +1251,13 @@ final class Recs {
             if (notify) notifyListeners();
             if (poster == null) fetchMissingPoster(p, key);
         } catch (Throwable e) {
-            f.delete();
+            readyImages.remove(key);
             AppLog.w("recommendation image: " + e.getMessage());
         }
     }
 
     private void fetchMissingPoster(Pick p, String key) {
-        File pf = posterFile(p);
+        File pf = imageCache.posterFile(p);
         if (pf == null || pf.exists()) return;
         synchronized (posterPending) {
             if (!posterPending.add(key)) return;
@@ -1433,11 +1265,9 @@ final class Recs {
         downloadIo.execute(() -> {
             try {
                 if (!pf.exists()) {
-                    fetchFile(pf, p.id < 0
-                            ? PlexClient.open("/photo/:/transcode?width=500&height=750&minSize=1&url=" + URLEncoder.encode(p.poster, "UTF-8"))
-                            : (HttpURLConnection) new URL(POSTERS + p.poster).openConnection());
+                    imageCache.downloadPick(p, watchEnricher.picks());
                 }
-                Poster poster = loadPoster(p);
+                Poster poster = imageCache.loadPoster(p);
                 if (poster != null) {
                     boolean added;
                     synchronized (images) {
@@ -1454,19 +1284,6 @@ final class Recs {
         });
     }
 
-    private Poster loadPoster(Pick p) {
-        File f = posterFile(p);
-        if (f == null || !f.exists()) return null;
-        Bitmap full = BitmapFactory.decodeFile(f.getPath());
-        if (full == null) {
-            f.delete();
-            return null;
-        }
-        Bitmap card = Backdrop.card(full, Backdrop.TALL_W, Backdrop.TALL_H);
-        if (card != full && !full.isRecycled()) full.recycle();
-        return new Poster(card);
-    }
-
     Poster poster(Pick p) {
         synchronized (images) {
             return p == null || p.backdrop == null ? null : posters.get(p.backdrop);
@@ -1480,28 +1297,6 @@ final class Recs {
         synchronized (images) {
             images.keySet().retainAll(keep);
             posters.keySet().retainAll(keep);
-        }
-    }
-
-    private void prune(File dir) {
-        long stale = System.currentTimeMillis() - 10 * 60_000L;
-        File[] parts = dir.listFiles((d, name) -> name.endsWith(".part"));
-        for (int i = 0; parts != null && i < parts.length; i++) {
-            if (parts[i].lastModified() < stale) parts[i].delete();
-        }
-        File[] files = dir.listFiles((d, name) -> !name.endsWith(".part"));
-        if (files == null || files.length <= 60) return;
-        Set<String> keep = new HashSet<>();
-        for (Pick p : watchEnricher.picks()) {
-            if (p.backdrop != null) keep.add(imageFile(p).getName());
-            File pf = posterFile(p);
-            if (pf != null) keep.add(pf.getName());
-        }
-        Arrays.sort(files, (a, b) -> Long.compare(a.lastModified(), b.lastModified()));
-        int remove = files.length - 60;
-        for (int i = 0; i < files.length && remove > 0; i++) {
-            if (keep.contains(files[i].getName())) continue;
-            if (files[i].delete()) remove--;
         }
     }
 

@@ -15,6 +15,7 @@ for arg in "$@"; do
     --generic) GENERIC=true ;;
     --lite) LITE=true ;;
     --all) ALL=true ;;
+    *) echo "Unknown option: $arg" >&2; exit 2 ;;
   esac
 done
 
@@ -153,18 +154,26 @@ EOF
 esac
 # On Windows javac separates paths with ";", and d8, apksigner and NDK clang are .bat/.cmd files.
 CPSEP=:; BAT=; CMD=; case "$(uname -s 2>/dev/null)" in MINGW*|MSYS*|CYGWIN*) CPSEP=";"; BAT=.bat; CMD=.cmd; AJ="$(cygpath -m "$AJ")"; BT="$(cygpath -m "$BT")" ;; esac
-if ! $LITE && [ -d "$SDK/ndk" ] && [ -d app/jni ]; then
-  NDK_VER="$(ls "$SDK/ndk" | sort -V | tail -1)"
-  NDK_BIN="$(ls -d "$SDK/ndk/$NDK_VER"/toolchains/llvm/prebuilt/*/bin 2>/dev/null | head -1 || true)"
+if ! $LITE && [ -d app/jni ]; then
+  NDK_BIN=""
+  if [ -d "$SDK/ndk" ]; then
+    NDK_VER="$(ls "$SDK/ndk" | sort -V | tail -1)"
+    NDK_BIN="$(ls -d "$SDK/ndk/$NDK_VER"/toolchains/llvm/prebuilt/*/bin 2>/dev/null | head -1 || true)"
+  fi
   if [ -n "$NDK_BIN" ]; then
     mkdir -p out/lib/arm64-v8a out/lib/armeabi-v7a
     JNI_SRCS=$(find app/jni -name '*.c')
     CFLAGS="-shared -O2 -fPIC -fvisibility=hidden -ffunction-sections -fdata-sections -Wl,--gc-sections -s -Iapp/jni -Iapp/jni/playfair -Iapp/jni/ed25519"
     "$NDK_BIN/aarch64-linux-android26-clang$CMD" $CFLAGS $JNI_SRCS -lm -o out/lib/arm64-v8a/libairplay.so
     "$NDK_BIN/armv7a-linux-androideabi26-clang$CMD" $CFLAGS $JNI_SRCS -lm -o out/lib/armeabi-v7a/libairplay.so
+  elif [ "${KAFETV_REQUIRE_NDK:-0}" = "1" ]; then
+    echo "Android NDK not found (KAFETV_REQUIRE_NDK=1): cannot build libairplay.so" >&2
+    exit 1
+  else
+    echo "Warning: Android NDK not found; building without libairplay.so (AirPlay disabled)" >&2
   fi
 fi
-"$JAVAC" -nowarn -Xlint:-options -source 8 -target 8 -bootclasspath "$AJ$CPSEP$BT/core-lambda-stubs.jar" -classpath "$AJ" \
+"$JAVAC" -Xlint:all,-serial,-deprecation,-options,-fallthrough -source 8 -target 8 -bootclasspath "$AJ$CPSEP$BT/core-lambda-stubs.jar" -classpath "$AJ" \
   -encoding UTF-8 -d out/classes $(find app/src out/gen -name '*.java')
 "$BT/d8$BAT" --release --min-api "$MIN_SDK" --lib "$AJ" --output out $(find out/classes -name '*.class')
 if command -v zip >/dev/null; then

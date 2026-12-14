@@ -1,5 +1,6 @@
 package io.kafetv;
 
+import android.content.Context;
 import android.graphics.Bitmap;
 import android.graphics.Canvas;
 import android.graphics.Paint;
@@ -8,6 +9,8 @@ import android.text.StaticLayout;
 import android.text.TextPaint;
 import android.text.TextUtils;
 
+import java.io.IOException;
+import java.net.InetAddress;
 import java.util.Arrays;
 import java.util.function.IntFunction;
 
@@ -25,6 +28,14 @@ final class QrPairingScreen {
 
     interface RowColor {
         int ink(int restAlpha, int focusAlpha, float f);
+    }
+
+    interface PageStarter {
+        String start(InetAddress lan) throws IOException;
+    }
+
+    interface StatusConsumer {
+        void accept(String text, boolean error);
     }
 
     int[] rowIds = new int[0];
@@ -75,6 +86,25 @@ final class QrPairingScreen {
     void clearPage() {
         this.url = null;
         this.qr = null;
+    }
+
+    /** Shared LAN server start lifecycle for KeyPage, PhotoPage, and RemotePage. */
+    void startLanPage(Context c, String noLanMsg, PageStarter starter, Runnable stopFn,
+                      StatusConsumer statusFn, Runnable onStarted, Runnable rowsChanged) {
+        stopFn.run();
+        InetAddress lan = KeyPage.lanAddress(c);
+        if (lan == null) {
+            if (noLanMsg != null) statusFn.accept(noLanMsg, true);
+        } else {
+            try {
+                setPage(starter.start(lan));
+                onStarted.run();
+            } catch (IOException | RuntimeException e) {
+                stopFn.run();
+                statusFn.accept(Ui.trf("Error: {error}.", "error", e.getMessage()), true);
+            }
+        }
+        rowsChanged.run();
     }
 
     Bitmap qrBitmap() {

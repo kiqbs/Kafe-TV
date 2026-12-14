@@ -27,13 +27,13 @@ jobs:
         with:
           distribution: temurin
           java-version: "17"
-      - name: Android SDK (build-tools 34, android-34)
+      - name: Android SDK (build-tools 34, android-34, NDK)
         run: |
           yes | "$ANDROID_HOME/cmdline-tools/latest/bin/sdkmanager" --sdk_root="$RUNNER_TEMP/sdk" \
-            "build-tools;34.0.0" "platforms;android-34" > /dev/null
+            "build-tools;34.0.0" "platforms;android-34" "ndk;27.2.12479018" > /dev/null
           echo "ANDROID_HOME=$RUNNER_TEMP/sdk" >> "$GITHUB_ENV"
       # build.sh makes a throwaway config.properties and signing key: no secrets needed.
-      - run: tools/check.sh android
+      - run: KAFETV_REQUIRE_NDK=1 tools/check.sh android
 
   i18n:
     name: Translations

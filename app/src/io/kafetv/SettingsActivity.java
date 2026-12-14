@@ -202,11 +202,7 @@ public class SettingsActivity extends Activity {
         private int cachedPhotoCount;
 
         private final List<String> pickLabels = new ArrayList<>();
-        private final List<String[]> shelfRows = new ArrayList<>();
-        private final List<String[]> shelfFixed = new ArrayList<>();
-        private final List<String> shelfOrder = new ArrayList<>();
-        private boolean editingTop, shelfLoading;
-        private int shelfLoadGen;
+        private final ShelfEditorScreen shelfEditor = new ShelfEditorScreen();
 
         private int servicesOn, servicesTotal;
         private final List<String[]> services = new ArrayList<>();
@@ -381,18 +377,8 @@ public class SettingsActivity extends Activity {
                     return app[1] + ", " + onOff(!Prefs.watchOff().contains(app[0])) + ", "
                             + Ui.trf("{i} of {n}", "i", at + 1, "n", watchApps.size());
                 }
-                case SHELF_EDIT: {
-                    int at = pickScroll + row;
-                    if (at >= shelfRows.size()) return "";
-                    String[] app = shelfRows.get(at);
-                    int place = shelfOrder.indexOf(app[0]);
-                    if (editingTop) {
-                        return app[1] + ", " + (place >= 0 ? Ui.trf("in the top buttons, place {n}", "n", place + 1)
-                                : Ui.tr("not in the top buttons"));
-                    }
-                    return app[1] + ", " + (place >= 0 ? Ui.trf("on the shelf, place {n}", "n", place + 1)
-                            : Ui.tr("not on the shelf"));
-                }
+                case SHELF_EDIT:
+                    return shelfEditor.talkBackText(pickScroll + row);
                 case TMDB_KEY:
                     return keyQrScreen.talkBackText(row, SettingsView::keyLabel);
                 case MY_PHOTOS:
@@ -678,7 +664,7 @@ public class SettingsActivity extends Activity {
                 case WEATHER: return weatherLabels().length;
                 case ACCESSIBILITY: return 4;
                 case PICKER: return Math.min(PICK_VISIBLE, pickLabels.size());
-                case SHELF_EDIT: return Math.min(PICK_VISIBLE, shelfRows.size());
+                case SHELF_EDIT: return shelfEditor.rowCount();
                 case POWER: return powerRows().length;
                 case TMDB_KEY: return keyQrScreen.rowIds.length;
                 case MY_PHOTOS: return photoQrScreen.rowIds.length;
@@ -714,7 +700,7 @@ public class SettingsActivity extends Activity {
             syncTopPane();
             int leaving = screen;
             if (leaving == HOME_SETTINGS) commitWatch();
-            else if (leaving == SHELF_EDIT) shelfLoading = false;
+            else if (leaving == SHELF_EDIT) shelfEditor.cancelLoad();
             else if (leaving == TMDB_KEY) {
                 stopKeyPage();
                 keyForTopContent = false;
@@ -806,7 +792,8 @@ public class SettingsActivity extends Activity {
                 if (screen == MAIN) drawMain(c, seconds);
                 else if (screen == HOME_CHOICE) drawChoice(c);
                 else if (screen == PICKER) drawPicker(c);
-                else if (screen == SHELF_EDIT) drawShelfEditor(c);
+                else if (screen == SHELF_EDIT) shelfEditor.draw(c, getContext(), k, pickScroll, subHeading, subHint, header,
+                        rowLabel, rowLabelFit, rowValue, rowRect, this::drawRowBackground, this::rowInk, activeInk(), this::unavailable);
                 else if (screen == TMDB_KEY) {
                     keyQrScreen.draw(c, k, keyHeading, rowLabel, keyUrl, notice, qrPaint, qrSlot, rowRect, tmp,
                             SettingsView::keyLabel, this::drawRowBackground, this::rowInk);
@@ -1151,7 +1138,12 @@ public class SettingsActivity extends Activity {
                     if (down) {
                         int kind = rowKind(pickScroll + focus);
                         if (screen == SHELF_EDIT) {
-                            moveShelfApp(right ? 1 : -1);
+                            int[] moved = shelfEditor.move(right ? 1 : -1, pickScroll, focus);
+                            if (moved != null) {
+                                pickScroll = moved[0];
+                                focus = moved[1];
+                                click.move();
+                            }
                         } else if (adjustSetting(right ? 1 : -1)) {
                             click.open();
                         } else if (!right && navStack.size() > 1 && kind != KIND_TOGGLE && kind != KIND_CYCLE) {
@@ -1185,6 +1177,7 @@ public class SettingsActivity extends Activity {
                         if (e.getRepeatCount() == 0) backDown = true;
                     } else {
                         if (backDown && !e.isCanceled()) {
+                            if (screen == SHELF_EDIT) shelfEditor.cancelLoad();
                             popScreen();
                         }
                         backDown = false;
@@ -1476,12 +1469,8 @@ public class SettingsActivity extends Activity {
                     int id = powerRows()[i];
                     return id == P_WHERE ? Capabilities.NEED_OVERLAY : null;
                 }
-                case SHELF_EDIT: {
-                    if (pickScroll + i >= shelfRows.size()) return null;
-                    String key = shelfRows.get(pickScroll + i)[0];
-                    return editingTop && !shelfOrder.contains(key) ? (HomeApps.TOP_LIVE.equals(key) ? Capabilities.NEED_LIVE_TV
-                            : HomeApps.TOP_INPUTS.equals(key) ? Capabilities.NEED_INPUTS : null) : null;
-                }
+                case SHELF_EDIT:
+                    return shelfEditor.unavailable(pickScroll + i);
                 default:
                     return null;
             }
@@ -1912,22 +1901,17 @@ public class SettingsActivity extends Activity {
         }
 
         private void startKeyPage() {
-            stopKeyPage();
-            InetAddress lan = KeyPage.lanAddress(getContext());
-            if (lan == null) {
-                setKeyStatus(Ui.tr("The TV isn't on a network: connect it, or type the key."), true);
-            } else {
-                try {
-                    keyPage = new KeyPage(lan, keyListener);
-                    keyQrScreen.setPage(keyPage.url);
-                    updateKeepScreenOn();
-                    setKeyStatus(Ui.tr("Waiting for your phone. The code works for 5 minutes."), false);
-                } catch (IOException | RuntimeException e) {
-                    stopKeyPage();
-                    setKeyStatus(Ui.trf("Error: {error}.", "error", e.getMessage()), true);
-                }
-            }
-            keyRowsChanged();
+            keyQrScreen.startLanPage(getContext(), Ui.tr("The TV isn't on a network: connect it, or type the key."),
+                    lan -> {
+                        keyPage = new KeyPage(lan, keyListener);
+                        return keyPage.url;
+                    },
+                    this::stopKeyPage, this::setKeyStatus,
+                    () -> {
+                        updateKeepScreenOn();
+                        setKeyStatus(Ui.tr("Waiting for your phone. The code works for 5 minutes."), false);
+                    },
+                    this::keyRowsChanged);
         }
 
         void stopKeyPage() {
@@ -2082,22 +2066,17 @@ public class SettingsActivity extends Activity {
         }
 
         private void startPhotoPage() {
-            stopPhotoPage();
-            InetAddress lan = KeyPage.lanAddress(getContext());
-            if (lan == null) {
-                setPhotoStatus(Ui.tr("The TV isn't on a network: connect it to Wi-Fi or Ethernet."), true);
-            } else {
-                try {
-                    photoPage = new PhotoPage(getContext(), lan, photoListener);
-                    photoQrScreen.setPage(photoPage.url);
-                    updateKeepScreenOn();
-                    updatePhotoStatus(false);
-                } catch (IOException | RuntimeException e) {
-                    stopPhotoPage();
-                    setPhotoStatus(Ui.trf("Error: {error}.", "error", e.getMessage()), true);
-                }
-            }
-            photosRowsChanged();
+            photoQrScreen.startLanPage(getContext(), Ui.tr("The TV isn't on a network: connect it to Wi-Fi or Ethernet."),
+                    lan -> {
+                        photoPage = new PhotoPage(getContext(), lan, photoListener);
+                        return photoPage.url;
+                    },
+                    this::stopPhotoPage, this::setPhotoStatus,
+                    () -> {
+                        updateKeepScreenOn();
+                        updatePhotoStatus(false);
+                    },
+                    this::photosRowsChanged);
         }
 
         void stopPhotoPage() {
@@ -2198,22 +2177,19 @@ public class SettingsActivity extends Activity {
 
         private void startRemotePage(boolean tellErrors) {
             if (Config.LITE) return;
-            stopRemotePage();
-            InetAddress lan = KeyPage.lanAddress(getContext());
-            if (lan == null) {
-                if (tellErrors) setRemoteStatus(Ui.tr("The TV isn't on a network: connect it to Wi-Fi or Ethernet."), true);
-            } else {
-                try {
-                    remotePage = new RemotePage(getContext(), lan, remoteListener);
-                    remoteQrScreen.setPage(remotePage.url);
-                    updateKeepScreenOn();
-                    remoteQrScreen.clearStatus();
-                } catch (IOException | RuntimeException e) {
-                    stopRemotePage();
-                    if (tellErrors) setRemoteStatus(Ui.trf("Error: {error}.", "error", e.getMessage()), true);
-                }
-            }
-            remoteRowsChanged();
+            remoteQrScreen.startLanPage(getContext(),
+                    tellErrors ? Ui.tr("The TV isn't on a network: connect it to Wi-Fi or Ethernet.") : null,
+                    lan -> {
+                        remotePage = new RemotePage(getContext(), lan, remoteListener);
+                        return remotePage.url;
+                    },
+                    this::stopRemotePage,
+                    (text, err) -> { if (tellErrors) setRemoteStatus(text, err); },
+                    () -> {
+                        updateKeepScreenOn();
+                        remoteQrScreen.clearStatus();
+                    },
+                    this::remoteRowsChanged);
         }
 
         void stopRemotePage() {
@@ -2347,7 +2323,7 @@ public class SettingsActivity extends Activity {
 
         private int listSize() {
             if (screen == WATCH_APPS) return watchApps == null ? 0 : watchApps.size() + (watchHiddenCount > 0 ? 1 : 0);
-            return screen == SHELF_EDIT ? shelfRows.size() : screen == PICK_FROM ? services.size() : pickLabels.size();
+            return screen == SHELF_EDIT ? shelfEditor.rows.size() : screen == PICK_FROM ? services.size() : pickLabels.size();
         }
 
         // MARK: - Continue Watching apps
@@ -2480,143 +2456,14 @@ public class SettingsActivity extends Activity {
         // MARK: - Shelf editor
 
         private void openShelfEditor(boolean top) {
-            editingTop = top;
-            shelfOrder.clear();
-            shelfFixed.clear();
-            shelfRows.clear();
             pushScreen(SHELF_EDIT, 0, 0);
-            if (top) {
-                shelfLoading = false;
-                shelfOrder.addAll(HomeApps.topEditableKeys(getContext()));
-                shelfFixed.addAll(HomeApps.topFixed());
-                rebuildShelfRows(HomeApps.topCandidates());
-                return;
-            }
-            shelfLoading = true;
-            final int gen = ++shelfLoadGen;
-            final Context c = getContext().getApplicationContext();
-            new Thread(() -> {
-                try {
-                    PackageManager pm = c.getPackageManager();
-                    final List<String> order = new ArrayList<>();
-                    for (String pkg : HomeApps.shelfPackages(c)) {
-                        if (HomeApps.launchIntent(pm, pkg) != null) order.add(pkg);
-                    }
-                    final List<String[]> candidates = HomeApps.shelfCandidates(c);
-                    handler.post(() -> {
-                        if (gen != shelfLoadGen || screen != SHELF_EDIT || editingTop) return;
-                        shelfLoading = false;
-                        shelfOrder.clear();
-                        shelfOrder.addAll(order);
-                        rebuildShelfRows(candidates);
-                        whyRows = null;
-                        syncPopTargets(true);
-                        spoken.focusMoved();
-                        wake();
-                    });
-                } catch (Throwable t) {
-                    AppLog.w("shelf candidates: " + t.getMessage());
-                }
-            }, "ShelfApps").start();
-        }
-
-        private void rebuildShelfRows(List<String[]> candidates) {
-            shelfRows.clear();
-            for (String pkg : shelfOrder) {
-                for (String[] cand : candidates) if (cand[0].equals(pkg)) { shelfRows.add(cand); break; }
-            }
-            for (String[] cand : candidates) if (!shelfOrder.contains(cand[0])) shelfRows.add(cand);
-        }
-
-        private void refreshShelfRows(String focusedPkg) {
-            List<String[]> all = new ArrayList<>(shelfRows);
-            rebuildShelfRows(all);
-            for (int i = 0; i < shelfRows.size(); i++) {
-                if (!shelfRows.get(i)[0].equals(focusedPkg)) continue;
-                int visible = rowCount();
-                if (i < pickScroll) pickScroll = i;
-                else if (i >= pickScroll + visible) pickScroll = i - visible + 1;
-                focus = i - pickScroll;
-                break;
-            }
-            if (editingTop) Prefs.setTopButtons(shelfOrder); else Prefs.setShelf(shelfOrder);
-        }
-
-        private void toggleShelfApp() {
-            if (shelfLoading || pickScroll + focus >= shelfRows.size()) return;
-            String pkg = shelfRows.get(pickScroll + focus)[0];
-            if (shelfOrder.contains(pkg)) shelfOrder.remove(pkg);
-            else if (editingTop || shelfOrder.size() < HomeApps.maxShelf(getContext())) shelfOrder.add(pkg);
-            else return;
-            refreshShelfRows(pkg);
-            click.open();
-        }
-
-        private void moveShelfApp(int dir) {
-            if (shelfLoading || pickScroll + focus >= shelfRows.size()) return;
-            String pkg = shelfRows.get(pickScroll + focus)[0];
-            int at = shelfOrder.indexOf(pkg), to = at + dir;
-            if (at < 0 || to < 0 || to >= shelfOrder.size()) return;
-            shelfOrder.remove(at);
-            shelfOrder.add(to, pkg);
-            refreshShelfRows(pkg);
-            click.move();
-        }
-
-        private void drawShelfEditor(Canvas c) {
-            c.drawText(editingTop ? Ui.tr("Top Buttons") : Ui.tr("Shelf"), LIST_X * k + 30 * k, (LIST_TOP - 24) * k, subHeading);
-            if (shelfLoading) {
-                c.drawText(Ui.tr("Looking for the apps…"), LIST_X * k + 30 * k, (LIST_TOP + 56) * k, subHint);
-                return;
-            }
-            int rows = rowCount();
-            for (int i = 0; i < rows; i++) {
-                String[] app = shelfRows.get(pickScroll + i);
-                int place = shelfOrder.indexOf(app[0]);
-                float y = (LIST_TOP + 20 + i * (LIST_ROW_H + LIST_ROW_GAP)) * k;
-                rowRect.set(LIST_X * k, y, LIST_R * k, y + LIST_ROW_H * k);
-                float f = drawRowBackground(c, i);
-                boolean off = unavailable(i) != null;
-                rowLabel.setColor(off ? rowInk(0x73, 0x73, f)
-                        : place >= 0 ? rowInk(0xF2, 0xFF, f) : rowInk(0x80, 0x80, f));
-                rowValue.setColor(off ? rowInk(0x59, 0x59, f) : rowInk(0xB3, 0xB3, f));
-                float base = rowRect.centerY() + Ui.halfCap(rowLabel);
-                rowLabelFit.setColor(rowLabel.getColor());
-                c.drawText(TextUtils.ellipsize(app[1], rowLabelFit, 520 * k, TextUtils.TruncateAt.END).toString(),
-                        rowRect.left + 30 * k, base, rowLabel);
-                float right = rowRect.right - 30 * k;
-                if (place >= 0 && !off) {
-                    float cw = Symbols.width(getContext(), "check", 26 * k);
-                    Symbols.draw(getContext(), c, "check", right - cw / 2, rowRect.centerY(), 26 * k, activeInk());
-                    right -= cw + 16 * k;
-                }
-                c.drawText(off ? Ui.tr("Unavailable") : place >= 0 ? "#" + (place + 1) : Ui.tr("shelf|Off"), right, base, rowValue);
-            }
-            float hy = (LIST_TOP + 20 + rows * (LIST_ROW_H + LIST_ROW_GAP) + 36) * k;
-            if (!editingTop && HomeApps.lowRam(getContext())) {
-                c.drawText(Ui.tr("This TV has little memory, so the shelf holds fewer apps."), LIST_X * k + 30 * k, hy + 38 * k, subHint);
-            }
-            c.drawText(editingTop ? Ui.tr("OK adds or removes a button. ← → change the order.")
-                    : HomeApps.maxShelf(getContext()) == Integer.MAX_VALUE ? Ui.tr("OK adds or removes an app. ← → change the order.")
-                    : Ui.trf("OK adds or removes (up to {n}). ← → change the order.", "n", HomeApps.maxShelf(getContext())),
-                    LIST_X * k + 30 * k, hy, subHint);
-            if (editingTop) {
-                float fy = hy + 68 * k;
-                c.drawText(Ui.tr("FIXED ON THE RIGHT"), LIST_X * k + 30 * k, fy, header);
-                for (int i = 0; i < shelfFixed.size(); i++) {
-                    float y = fy + (24 + i * (LIST_ROW_H + LIST_ROW_GAP)) * k;
-                    rowRect.set(LIST_X * k, y, LIST_R * k, y + LIST_ROW_H * k);
-                    rowLabel.setColor(rowInk(0x80, 0x80, 0));
-                    rowValue.setColor(rowInk(0x59, 0x59, 0));
-                    float base = rowRect.centerY() + Ui.halfCap(rowLabel);
-                    c.drawText(shelfFixed.get(i)[1], rowRect.left + 30 * k, base, rowLabel);
-                    float right = rowRect.right - 30 * k;
-                    float cw = Symbols.width(getContext(), "check", 26 * k);
-                    Symbols.draw(getContext(), c, "check", right - cw / 2, rowRect.centerY(), 26 * k, rowInk(0x59, 0x59, 0));
-                    right -= cw + 16 * k;
-                    c.drawText("#" + (shelfOrder.size() + i + 1), right, base, rowValue);
-                }
-            }
+            shelfEditor.open(getContext(), top, handler, () -> {
+                if (screen != SHELF_EDIT || shelfEditor.editingTop) return;
+                whyRows = null;
+                syncPopTargets(true);
+                spoken.focusMoved();
+                wake();
+            });
         }
 
         private void openPicker(int which) {
@@ -2978,7 +2825,12 @@ public class SettingsActivity extends Activity {
                 spoken.focusMoved();
                 return;
             } else if (screen == SHELF_EDIT) {
-                toggleShelfApp();
+                int[] toggled = shelfEditor.toggle(c, pickScroll, focus);
+                if (toggled != null) {
+                    pickScroll = toggled[0];
+                    focus = toggled[1];
+                    click.open();
+                }
                 wake();
                 return;
             } else if (screen == WATCH_APPS) {

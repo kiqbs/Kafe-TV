@@ -7,6 +7,7 @@ import android.net.LinkProperties;
 import android.net.Network;
 import android.net.NetworkCapabilities;
 
+import java.io.BufferedInputStream;
 import java.io.ByteArrayOutputStream;
 import java.io.IOException;
 import java.io.InputStream;
@@ -48,6 +49,7 @@ final class LanServer {
     private final int maxRequests, maxAnswering, socketTimeoutMs;
     private final long openForMs;
     private final AtomicInteger answering = new AtomicInteger();
+    private final AtomicInteger requests = new AtomicInteger();
     private final AtomicLong untilNs = new AtomicLong();
     private volatile boolean closed;
 
@@ -93,11 +95,11 @@ final class LanServer {
 
     private void serve() {
         boolean expired = false;
-        int requests = 0;
+        int accepts = 0;
         try {
             while (!closed) {
                 long left = (untilNs.get() - System.nanoTime()) / 1_000_000L;
-                if (left <= 0 || requests >= maxRequests) {
+                if (left <= 0 || requests.get() >= maxRequests || accepts >= maxRequests * 10) {
                     expired = true;
                     break;
                 }
@@ -108,7 +110,7 @@ final class LanServer {
                 } catch (SocketTimeoutException e) {
                     continue;
                 }
-                requests++;
+                accepts++;
                 if (answering.incrementAndGet() > maxAnswering) {
                     answering.decrementAndGet();
                     try { socket.close(); } catch (IOException ignored) {}
@@ -131,8 +133,14 @@ final class LanServer {
 
     private void answer(Socket socket) {
         try (Socket s = socket) {
+            s.setSoTimeout(Math.min(socketTimeoutMs, 3000));
+            BufferedInputStream in = new BufferedInputStream(s.getInputStream());
+            in.mark(1);
+            if (in.read() < 0) return;
+            in.reset();
+            requests.incrementAndGet();
             s.setSoTimeout(socketTimeoutMs);
-            if (handler.handle(s.getInputStream(), s.getOutputStream())) close();
+            if (handler.handle(in, s.getOutputStream())) close();
         } catch (Throwable ignored) {
             // Never escape into :home's Watchdog.
         } finally {

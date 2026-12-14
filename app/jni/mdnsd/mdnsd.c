@@ -901,13 +901,14 @@ static void mdns_handle_query(mdnsd_t *mdnsd, const unsigned char *bytes,
     }
 
     if (include_airplay || include_raop || include_host) {
-        mdns_send_response_locked(mdnsd, include_airplay, include_raop,
-                                  include_host, MDNSD_TTL_SERVICE, family,
-                                  NULL);
         if (from && (unicast_reply || from_port != htons(MDNS_PORT))) {
             mdns_send_response_locked(mdnsd, include_airplay, include_raop,
                                       include_host, MDNSD_TTL_SERVICE, family,
                                       from);
+        } else {
+            mdns_send_response_locked(mdnsd, include_airplay, include_raop,
+                                      include_host, MDNSD_TTL_SERVICE, family,
+                                      NULL);
         }
     }
     MUTEX_UNLOCK(mdnsd->mutex);
@@ -1105,14 +1106,21 @@ void mdnsd_stop(mdnsd_t *mdnsd)
     }
     MUTEX_UNLOCK(mdnsd->mutex);
 
+    /* Wake select()/recvfrom() before joining, then close fds only after the thread exits. */
+    if (fd4 != -1) {
+        shutdown(fd4, SHUT_RDWR);
+    }
+    if (fd6 != -1) {
+        shutdown(fd6, SHUT_RDWR);
+    }
+    if (thread) {
+        THREAD_JOIN(thread);
+    }
     if (fd4 != -1) {
         CLOSESOCKET(fd4);
     }
     if (fd6 != -1) {
         CLOSESOCKET(fd6);
-    }
-    if (thread) {
-        THREAD_JOIN(thread);
     }
 }
 

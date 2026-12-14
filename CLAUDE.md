@@ -152,7 +152,7 @@ entries; its system pieces are in `PROTECTED`. USB debugging opens ADB on 5555 t
   Android 11 to 12L (API 30–32) run the screensaver as `ScreensaverAlone`, in the main process: AOSP starts their
   DreamActivity in the app's default process (13 moved it to the dream's own), and it only works with the dream in that
   process, which can't also hold a home activity (a Sony BRAVIA VH22 on Android 12 crashed with it in `:home`, #94).
-  `res/values-v30` and `values-v31` pick it; Android 8 to 10 and 13 and newer (`values`, `values-v33`) keep
+  `res/values-v30` picks it for API 30–32; Android 8 to 10 and 13 and newer (`values`, `values-v33`) keep
   `Screensaver` in `:home`. Keep both in step. `ScreensaverAlone` reads `Prefs` from another process than the settings screen's, so it calls `Prefs.reload()`
   when it starts (which also re-applies a new language; `HomeData` fetches the forecast again when the city changed).
   To check for newer APIs, compile against `platforms/android-26/android.jar`: only AGSL (`RuntimeShader`, guarded
@@ -226,7 +226,7 @@ entries; its system pieces are in `PROTECTED`. USB debugging opens ADB on 5555 t
   Some Xiaomi TVs (MiTV-MSSP3, MediaTek, Android TV 9 tested) have no Home button on the remote (`RemoteKeys.XIAOMI`
   matches only the TVs, `MiTV-M…` models, not the Mi Box or Mi TV Stick): the Mi button sends
   `KEYCODE_BUTTON_4`, a global key that `com.xiaomi.android.tvsetup.partnercustomizer`'s `GlobalKeyReceiver` turns into
-  PatchWall (`com.mitv.tvhome.atv`), never the home activity, so without the service there is no way back to Free My
+  PatchWall (`com.mitv.tvhome.atv`), never the home activity, so without the service there is no way back to Kafe
   TV, and PatchWall's All Apps opens the disabled `tvlauncher`. `Prefs.KEY_MI` opens our home screen by default
   ("Xiaomi default", empty, leaves it to PatchWall). Leave PatchWall on: it also shows the TV's input picker.
   Xiaomi TVs with a Home button (MiTV-MOOR0, MediaTek, Android TV 11 tested) send `KEYCODE_BUTTON_3` for YouTube, a

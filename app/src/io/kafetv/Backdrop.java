@@ -50,8 +50,7 @@ final class Backdrop {
     final Bitmap nightImage;            // at night: the background
     final boolean photo;                // true: full-bleed clock wallpaper (white text + Liquid Glass clock)
     final boolean themed;               // true: bundled light/dark wallpaper (already adapted to the active theme)
-    final Bitmap clockFrost;            // 1/6 blurred copy of the wallpaper, for Shaders.GLASS_TEXT
-    final BitmapShader clockFrostShader;
+    final Bitmap clockFrost;            // 1/6 blurred copy of the wallpaper, for drawer backdrop
 
     private Backdrop(int[] frost, Bitmap wide, int[] lightBg, int[] nightBg, int[] lightGlass, int[] night, int[] nightGlass) {
         this.frost = frost;
@@ -65,10 +64,9 @@ final class Backdrop {
         photo = false;
         themed = false;
         clockFrost = null;
-        clockFrostShader = null;
     }
 
-    /** Full-bleed wallpaper for the home screen's clock mode (sharp photo + frosted copy for the glass clock). */
+    /** Full-bleed wallpaper for the home screen's clock mode (sharp photo + frosted copy for the drawer). */
     private Backdrop(Bitmap full, Bitmap clockFrost, int[] frost, int[] dayGlass, int[] night, int[] nightGlass, boolean themed) {
         this.frost = frost;
         this.wide = null;
@@ -81,8 +79,6 @@ final class Backdrop {
         this.photo = true;
         this.themed = themed;
         this.clockFrost = clockFrost;
-        this.clockFrostShader = new BitmapShader(clockFrost, Shader.TileMode.CLAMP, Shader.TileMode.CLAMP);
-        Frost.filter(this.clockFrostShader, BitmapShader.FILTER_MODE_LINEAR);
     }
 
     private Backdrop(Bitmap wide, BitmapShader wideShader) {
@@ -97,7 +93,6 @@ final class Backdrop {
         this.photo = false;
         this.themed = false;
         this.clockFrost = null;
-        this.clockFrostShader = null;
     }
 
     boolean hasBackground() {

@@ -141,18 +141,24 @@ public final class AirPlayActivity extends Activity implements SurfaceHolder.Cal
 
     @Override
     public void surfaceCreated(SurfaceHolder holder) {
-        surface = holder.getSurface();
+        synchronized (codecLock) {
+            surface = holder.getSurface();
+        }
         AirPlayServer.onSurfaceReady(this);
     }
 
     @Override
     public void surfaceChanged(SurfaceHolder holder, int format, int width, int height) {
-        surface = holder.getSurface();
+        synchronized (codecLock) {
+            surface = holder.getSurface();
+        }
     }
 
     @Override
     public void surfaceDestroyed(SurfaceHolder holder) {
-        surface = null;
+        synchronized (codecLock) {
+            surface = null;
+        }
         releaseCodec();
     }
 

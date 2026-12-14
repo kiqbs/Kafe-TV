@@ -75,13 +75,16 @@ final class WatchmodeClient {
                 cache.edit().putInt("wm:refused", Config.WATCHMODE_KEY.trim().hashCode()).apply();
             }
             retryAt = System.currentTimeMillis() + 10 * 60_000L;
-            AppLog.w("watchmode: " + e.getMessage());
+            String msg = e.getMessage();
+            if (msg != null && msg.contains("apiKey=")) msg = e.getClass().getSimpleName();
+            AppLog.w("watchmode: " + (msg != null ? msg : e.getClass().getSimpleName()));
         }
     }
 
     private static String request(String path) throws IOException {
         HttpURLConnection c = (HttpURLConnection) new URL("https://api.watchmode.com/v1" + path + (path.contains("?") ? "&" : "?")
                 + "apiKey=" + URLEncoder.encode(Config.WATCHMODE_KEY.trim(), "UTF-8")).openConnection();
+        c.setInstanceFollowRedirects(false);
         c.setConnectTimeout(8000);
         c.setReadTimeout(10000);
         try {
