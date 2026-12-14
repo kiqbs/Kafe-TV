@@ -303,8 +303,13 @@ final class AirPlayServer {
             ss.bind(new InetSocketAddress(bindAddr, preferred), 8);
             return ss;
         } catch (IOException busy) {
-            ss.bind(new InetSocketAddress(bindAddr, 0), 8);
-            return ss;
+            try {
+                ss.bind(new InetSocketAddress(bindAddr, 0), 8);
+                return ss;
+            } catch (IOException e) {
+                closeQuietly(ss);
+                throw e;
+            }
         }
     }
 
@@ -312,6 +317,8 @@ final class AirPlayServer {
         Thread t = new Thread(() -> {
             while (running && !server.isClosed()) {
                 Socket sock = null;
+                boolean counted = false;
+                boolean started = false;
                 try {
                     sock = server.accept();
                     if (openSessions.incrementAndGet() > MAX_SESSIONS) {
@@ -319,13 +326,16 @@ final class AirPlayServer {
                         closeQuietly(sock);
                         continue;
                     }
+                    counted = true;
                     sock.setTcpNoDelay(true);
                     sock.setSoTimeout(30_000);
                     ClientSession session = new ClientSession(sock);
                     Thread worker = new Thread(session::run, "airplay-client");
                     worker.setDaemon(true);
                     worker.start();
+                    started = true;
                 } catch (Throwable e) {
+                    if (counted && !started) openSessions.decrementAndGet();
                     closeQuietly(sock);
                     if (running && !(e instanceof IOException && server.isClosed())) {
                         AppLog.w("airplay: accept error: " + e.getMessage());
@@ -474,8 +484,9 @@ final class AirPlayServer {
         private DatagramSocket timingSocket;
         private ServerSocket mirrorServer;
         private volatile Socket mirrorStreamSocket;
-        private DatagramSocket audioDataSocket;
+        private volatile DatagramSocket audioDataSocket;
         private DatagramSocket audioControlSocket;
+        private final Object audioLock = new Object();
         private Cipher videoCipher;
         private AudioTrack audioTrack;
         private MediaCodec audioDecoder;
@@ -983,7 +994,7 @@ final class AirPlayServer {
         private void runAudioLoop() {
             try {
                 int minBuf = AudioTrack.getMinBufferSize(44100, AudioFormat.CHANNEL_OUT_STEREO, AudioFormat.ENCODING_PCM_16BIT);
-                audioTrack = new AudioTrack.Builder()
+                AudioTrack track = new AudioTrack.Builder()
                         .setAudioAttributes(new AudioAttributes.Builder()
                                 .setUsage(AudioAttributes.USAGE_MEDIA)
                                 .setContentType(AudioAttributes.CONTENT_TYPE_MOVIE)
@@ -996,15 +1007,30 @@ final class AirPlayServer {
                         .setBufferSizeInBytes(Math.max(minBuf * 2, 16384))
                         .setTransferMode(AudioTrack.MODE_STREAM)
                         .build();
-                audioTrack.play();
+                track.play();
 
+                MediaCodec decoder = null;
                 if (audioCompressionType == 8) {
-                    audioDecoder = MediaCodec.createDecoderByType(MediaFormat.MIMETYPE_AUDIO_AAC);
+                    decoder = MediaCodec.createDecoderByType(MediaFormat.MIMETYPE_AUDIO_AAC);
                     MediaFormat fmt = MediaFormat.createAudioFormat(MediaFormat.MIMETYPE_AUDIO_AAC, 44100, 2);
                     byte[] eldAsc = new byte[] {(byte) 0xF8, (byte) 0xE8, (byte) 0x50, (byte) 0x00};
                     fmt.setByteBuffer("csd-0", ByteBuffer.wrap(eldAsc));
-                    audioDecoder.configure(fmt, null, null, 0);
-                    audioDecoder.start();
+                    decoder.configure(fmt, null, null, 0);
+                    decoder.start();
+                }
+
+                synchronized (audioLock) {
+                    if (!alive) {
+                        if (decoder != null) {
+                            try { decoder.stop(); } catch (Exception ignored) {}
+                            try { decoder.release(); } catch (Exception ignored) {}
+                        }
+                        try { track.stop(); } catch (Exception ignored) {}
+                        try { track.release(); } catch (Exception ignored) {}
+                        return;
+                    }
+                    audioTrack = track;
+                    audioDecoder = decoder;
                 }
 
                 byte[] buf = new byte[2048];
@@ -1014,9 +1040,10 @@ final class AirPlayServer {
                 int lastSeq = -1;
                 MediaCodec.BufferInfo info = new MediaCodec.BufferInfo();
 
-                while (alive && audioDataSocket != null && !audioDataSocket.isClosed()) {
+                DatagramSocket ds;
+                while (alive && (ds = audioDataSocket) != null && !ds.isClosed()) {
                     try {
-                        audioDataSocket.receive(pkt);
+                        ds.receive(pkt);
                     } catch (SocketTimeoutException idle) {
                         continue;
                     }
@@ -1037,27 +1064,29 @@ final class AirPlayServer {
                     int decLen = crypto.decryptAudioPacket(buf, 12, len - 12, decBuf);
                     if (decLen <= 0) continue;
 
-                    if (audioDecoder != null) {
-                        int inIdx = audioDecoder.dequeueInputBuffer(5000);
-                        if (inIdx >= 0) {
-                            ByteBuffer inBuf = audioDecoder.getInputBuffer(inIdx);
-                            if (inBuf != null) {
-                                inBuf.clear();
-                                int n = Math.min(decLen, inBuf.remaining());
-                                inBuf.put(decBuf, 0, n);
-                                audioDecoder.queueInputBuffer(inIdx, 0, n, 0, 0);
+                    synchronized (audioLock) {
+                        if (audioDecoder != null && audioTrack != null) {
+                            int inIdx = audioDecoder.dequeueInputBuffer(5000);
+                            if (inIdx >= 0) {
+                                ByteBuffer inBuf = audioDecoder.getInputBuffer(inIdx);
+                                if (inBuf != null) {
+                                    inBuf.clear();
+                                    int n = Math.min(decLen, inBuf.remaining());
+                                    inBuf.put(decBuf, 0, n);
+                                    audioDecoder.queueInputBuffer(inIdx, 0, n, 0, 0);
+                                }
                             }
-                        }
-                        int outIdx;
-                        while ((outIdx = audioDecoder.dequeueOutputBuffer(info, 0)) >= 0) {
-                            ByteBuffer outBuf = audioDecoder.getOutputBuffer(outIdx);
-                            if (outBuf != null && info.size > 0) {
-                                if (pcmBuf.length < info.size) pcmBuf = new byte[info.size];
-                                outBuf.position(info.offset);
-                                outBuf.get(pcmBuf, 0, info.size);
-                                audioTrack.write(pcmBuf, 0, info.size);
+                            int outIdx;
+                            while ((outIdx = audioDecoder.dequeueOutputBuffer(info, 0)) >= 0) {
+                                ByteBuffer outBuf = audioDecoder.getOutputBuffer(outIdx);
+                                if (outBuf != null && info.size > 0) {
+                                    if (pcmBuf.length < info.size) pcmBuf = new byte[info.size];
+                                    outBuf.position(info.offset);
+                                    outBuf.get(pcmBuf, 0, info.size);
+                                    audioTrack.write(pcmBuf, 0, info.size);
+                                }
+                                audioDecoder.releaseOutputBuffer(outIdx, false);
                             }
-                            audioDecoder.releaseOutputBuffer(outIdx, false);
                         }
                     }
                 }
@@ -1074,20 +1103,22 @@ final class AirPlayServer {
             mirrorServer = null;
         }
 
-        private synchronized void stopAudioStream() {
+        private void stopAudioStream() {
             closeQuietly(audioDataSocket);
             closeQuietly(audioControlSocket);
             audioDataSocket = null;
             audioControlSocket = null;
-            if (audioDecoder != null) {
-                try { audioDecoder.stop(); } catch (Exception ignored) {}
-                try { audioDecoder.release(); } catch (Exception ignored) {}
-                audioDecoder = null;
-            }
-            if (audioTrack != null) {
-                try { audioTrack.stop(); } catch (Exception ignored) {}
-                try { audioTrack.release(); } catch (Exception ignored) {}
-                audioTrack = null;
+            synchronized (audioLock) {
+                if (audioDecoder != null) {
+                    try { audioDecoder.stop(); } catch (Exception ignored) {}
+                    try { audioDecoder.release(); } catch (Exception ignored) {}
+                    audioDecoder = null;
+                }
+                if (audioTrack != null) {
+                    try { audioTrack.stop(); } catch (Exception ignored) {}
+                    try { audioTrack.release(); } catch (Exception ignored) {}
+                    audioTrack = null;
+                }
             }
         }
 

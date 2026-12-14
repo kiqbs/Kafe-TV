@@ -272,11 +272,13 @@ final class HomeMode {
     }
 
     static void ensureRemoteServiceNow(Context app) {
-        if (!RemoteKeys.supported() || !FREE.equals(state(app).optString("mode"))) return;
-        try (Adb adb = Adb.connect(app, 10_000, null)) {
-            remoteService(app, adb, RemoteKeys.serviceWanted());
-        } catch (IOException e) {
-            AppLog.w("remote buttons service: " + e.getMessage());
+        synchronized (RUN) {
+            if (!RemoteKeys.supported() || !FREE.equals(state(app).optString("mode"))) return;
+            try (Adb adb = Adb.connect(app, 10_000, null)) {
+                remoteService(app, adb, RemoteKeys.serviceWanted());
+            } catch (IOException e) {
+                AppLog.w("remote buttons service: " + e.getMessage());
+            }
         }
     }
 
@@ -901,12 +903,14 @@ final class HomeMode {
     }
 
     static void grantWatchNow(Context app) {
-        if (WatchNext.allowed(app)) return;
-        try (Adb adb = Adb.connect(app, 8_000, null)) {
-            adb.shell("pm grant " + PKG + " " + WatchNext.PERMISSION);
-            AppLog.w("continue watching permission " + (WatchNext.allowed(app) ? "granted" : "not granted"));
-        } catch (IOException e) {
-            AppLog.w("continue watching permission: " + e.getMessage());
+        synchronized (RUN) {
+            if (WatchNext.allowed(app)) return;
+            try (Adb adb = Adb.connect(app, 8_000, null)) {
+                adb.shell("pm grant " + PKG + " " + WatchNext.PERMISSION);
+                AppLog.w("continue watching permission " + (WatchNext.allowed(app) ? "granted" : "not granted"));
+            } catch (IOException e) {
+                AppLog.w("continue watching permission: " + e.getMessage());
+            }
         }
     }
 
