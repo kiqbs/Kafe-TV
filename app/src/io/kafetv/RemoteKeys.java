@@ -4,7 +4,6 @@ import android.content.Context;
 import android.content.Intent;
 import android.content.pm.PackageManager;
 import android.os.Build;
-import android.view.InputDevice;
 import android.view.KeyEvent;
 
 /**
@@ -30,41 +29,21 @@ import android.view.KeyEvent;
 final class RemoteKeys {
     private RemoteKeys() {}
 
-    /** Some TCL remotes (BT_RC833) send TCL's own YouTube key instead of BUTTON_3: the same button. */
-    private static final int KEY_YOUTUBE_TCL = 4065;
+    private static final RemoteKeyRules.Profile PROFILE =
+            RemoteKeyRules.Profile.detect(Build.MANUFACTURER, Build.BRAND, Build.MODEL, Build.VERSION.SDK_INT);
 
-    /**
-     * The key codes are the brand's own: on other brands they can be other buttons, so nothing here runs there.
-     * Vestel builds TVs sold under other brands (F&U...), so BRAND varies: check the maker too.
-     */
-    static final boolean TCL = is("TCL"), VESTEL = is("Vestel"), KTC = is("KTC"), SONY = is("Sony"), FORMOVIE = is("Formovie"),
-            HISENSE = is("Hisense"), DCOLOR = is("Dcolor") || is("SDMC");
-    /**
-     * Xiaomi TVs whose remote has a Home button and hands every app button to Xiaomi's receiver, which stays on
-     * (MiTV-AXSO2, Amlogic, Android TV 11 tested): only the PatchWall button (BUTTON_5) is ours, left to the TV until an
-     * app is picked. By model name, since the other buttons' codes were not checked on this remote.
-     */
-    static final boolean XIAOMI_PATCHWALL_ONLY = is("Xiaomi") && Build.MODEL.equals("MiTV-AXSO2");
-    /**
-     * Xiaomi TVs (models MiTV-M…; MiTV-MSSP3, MediaTek, Android TV 9 tested). Not the Mi Box or Mi TV Stick, the slowest
-     * devices we run on, whose remotes have a Home button; Formovie's Xiaomi projectors have their own remote.
-     */
-    static final boolean XIAOMI = is("Xiaomi") && !FORMOVIE && (Build.MODEL.startsWith("MiTV-M") || XIAOMI_PATCHWALL_ONLY);
-    /** Brands whose Netflix button is STEM_1, a global key (MediaTek): only that button is ours. */
-    static final boolean STEM_NETFLIX = VESTEL || FORMOVIE;
-    /**
-     * With a key filter on, TCL's Android 11 changes the volume twice for one press, and a held key gets stuck (#325).
-     * There the service stays off: the buttons work on our home screen, whose window gets them (BUTTON_3 never does).
-     */
-    static final boolean FILTER_SAFE = !(TCL && Build.VERSION.SDK_INT == Build.VERSION_CODES.R);
+    static final boolean TCL = PROFILE.tcl, VESTEL = PROFILE.vestel, KTC = PROFILE.ktc, SONY = PROFILE.sony,
+            FORMOVIE = PROFILE.formovie, HISENSE = PROFILE.hisense, DCOLOR = PROFILE.dcolor;
+    static final boolean XIAOMI_PATCHWALL_ONLY = PROFILE.xiaomiPatchwallOnly;
+    static final boolean XIAOMI = PROFILE.xiaomi;
+    static final boolean STEM_NETFLIX = PROFILE.stemNetflix;
+    static final boolean FILTER_SAFE = PROFILE.filterSafe;
 
-    /** Xiaomi's remote sends one press as a burst of separate presses: a press this soon after the last one is the same. */
-    private static final long BURST_MS = 1000;
     private static int lastKey;
     private static long lastDown;
 
     static boolean supported() {
-        return TCL || STEM_NETFLIX || KTC || SONY || XIAOMI || HISENSE || DCOLOR;
+        return PROFILE.supported;
     }
 
     /** The key service is on only where the filter is safe, and while a button opens something (else it has no work). */
@@ -74,24 +53,12 @@ final class RemoteKeys {
         return false;
     }
 
-    private static boolean is(String maker) {
-        return maker.equalsIgnoreCase(Build.MANUFACTURER) || maker.equalsIgnoreCase(Build.BRAND);
-    }
-
     /** Opens the app for this key on its first press. True if the key is ours and in use (it is then consumed). */
     static boolean onKey(Context c, KeyEvent e) {
         if (!supported()) return false;
         // BUTTON_3 is also a game controller's button: keys from a gamepad or a joystick are left alone.
-        int source = e.getSource();
-        if ((source & InputDevice.SOURCE_GAMEPAD) == InputDevice.SOURCE_GAMEPAD
-                || (source & InputDevice.SOURCE_JOYSTICK) == InputDevice.SOURCE_JOYSTICK) return false;
-        int keyCode = e.getKeyCode() == KEY_YOUTUBE_TCL ? Prefs.KEY_YOUTUBE : e.getKeyCode();
-        // Sony sends BUTTON_9 for five app buttons (BUTTON_4 for Netflix, BUTTON_8 for Google Play): only the scan code
-        // tells them apart.
-        if (SONY && (keyCode == KeyEvent.KEYCODE_BUTTON_4 || keyCode == KeyEvent.KEYCODE_BUTTON_8
-                || keyCode == KeyEvent.KEYCODE_BUTTON_9)) {
-            keyCode = Prefs.SONY_KEY + e.getScanCode();
-        }
+        if (RemoteKeyRules.isGamepadOrJoystick(e.getSource())) return false;
+        int keyCode = RemoteKeyRules.normalizeKeyCode(PROFILE, e.getKeyCode(), e.getScanCode());
         boolean ours = false;
         for (int key : Prefs.KEYS) ours |= key == keyCode;
         if (!ours) return false;
@@ -99,7 +66,7 @@ final class RemoteKeys {
         if (pkg.isEmpty()) return false;   // "Nothing": the key goes on as if we weren't here
         if (e.getAction() == KeyEvent.ACTION_DOWN && e.getRepeatCount() == 0) {
             // Only on Xiaomi, where the bursts are: everywhere else a second press opens the app again, as before.
-            boolean burst = XIAOMI && keyCode == lastKey && e.getEventTime() - lastDown < BURST_MS;
+            boolean burst = RemoteKeyRules.isBurst(PROFILE, keyCode, lastKey, e.getEventTime(), lastDown);
             lastKey = keyCode;
             lastDown = e.getEventTime();
             if (burst) return true;

@@ -90,40 +90,7 @@ final class HomeApps {
      * inside the red button stays white; "white" = only the white of the art, over a busy gradient; empty = the art's
      * colors as they are), and a visual size tweak for the logo. Edit freely.
      */
-    private static final String[][] SHELF = {
-        {"netflix", "Netflix", "com.netflix.ninja", "", "1"},
-        {"youtube", "YouTube", "com.google.android.youtube.tv", "play", "1"},
-        {"youtube", "YouTube", "com.amazon.firetv.youtube", "play", "1"},
-        {"smarttube", "SmartTube", "org.smarttube.stable", "play", "1"},
-        {"smarttube", "SmartTube", "com.liskovsoft.smarttubetv.beta", "play", "1"},
-        {"prime", "Prime Video", "com.amazon.amazonvideo.livingroom", "tint", "0.96"},
-        {"prime", "Prime Video", "com.amazon.firebat", "tint", "0.96"},
-        {"prime", "Prime Video", "com.amazon.avod", "tint", "0.96"},
-        {"disney", "Disney+", "com.disney.disneyplus", "", "1"},
-        {"max", "Max", "com.wbd.stream", "", "1.32"},
-        {"max", "HBO Max", "com.hbo.hbonow", "", "1.32"},
-        {"appletv", "Apple TV", "com.apple.atve.androidtv.appletv", "", "1.1"},
-        {"appletv", "Apple TV", "com.apple.atve.sony.appletv", "", "1.1"},   // Sony's own build
-        {"appletv", "Apple TV", "com.apple.atve.amazon.appletv", "", "1.1"},
-        {"hulu", "Hulu", "com.hulu.livingroomplus", "", "1"},
-        {"hulu", "Hulu", "com.hulu.plus", "", "1"},
-        {"paramount", "Paramount+", "com.cbs.ott", "", "1"},
-        {"paramount", "Paramount+", "com.cbs.ca", "", "1"},          // Paramount+ outside the US (a Sony in the UK; Canada)
-        {"now", "NOW", "com.bskyb.nowtv.beta", "", "1"},              // UK: Sky's NOW
-        {"peacock", "Peacock", "com.peacocktv.peacockandroid", "", "1"},
-        {"peacock", "Peacock", "com.peacock.peacockfiretv", "", "1"},
-        {"globoplay", "Globoplay", "com.globo.globotv", "tint", "1"},
-        {"kinopoisk", "Кинопоиск", "ru.kinopoisk.tv", "white", "1"},
-        {"okko", "Okko", "ru.more.play", "", "1"},
-        {"premier", "Premier", "gpm.tnt_premier", "", "1"},
-        {"amediateka", "Амедиатека", "ru.amediateka", "", "1"},
-        {"wink", "Wink", "ru.rt.video.app.tv", "", "1"},
-        {"spotify", "Spotify", "com.spotify.tv.android", "", "1"},
-        {"crunchyroll", "Crunchyroll", "com.crunchyroll.crunchyroid", "", "1"},
-        {"nuvio", "Nuvio", "com.nuvio.tv", "", "1"},
-        {"nuvio", "Nuvio", "com.nuvio.app", "", "1"},
-        {"localsend", "LocalSend", "org.localsend.localsend_app", "", "1"},
-    };
+    private static final String[][] SHELF = HomeAppsRules.SHELF;
     /**
      * Apps the shelf shows at once (it scrolls for the rest): 8, today's smallest tiles (178 wide in HomeView's 1760 of
      * content), so a shelf of up to 8 looks as it always did. The built-in list keeps 8, and low-memory TVs hold 8 at
@@ -144,32 +111,8 @@ final class HomeApps {
         return lowRam(c) ? FEW_APPS : Integer.MAX_VALUE;
     }
     /** Live TV apps of some brands (the antenna's channels open through the standard Android request first). */
-    static final String[] LIVE_TV_APPS = {"com.tcl.tv", "com.google.android.tv", "com.mediatek.wwtv.tvcenter", "com.sony.dtv.tvx",
-            "com.smartdevice.livetv", "com.mediatek.tv.oneworld.tvcenter", "com.amazon.tv.livetv", "com.amazon.mediatek.livetv"};
-    /** Kept out of "All Apps" (only hidden, still installed). Add the ones your TV shows that you never use. */
-    private static final Set<String> HIDDEN = new HashSet<>(java.util.Arrays.asList(
-            "com.google.android.play.games",        // Google Play Games
-            "com.tcl.t_solo",                       // TCL: T-Solo
-            "com.tcl.waterfall.overseas",           // TCL Channel
-            "com.tcl.dashboard",                    // TCL Home
-            "com.tcl.ocean.instructions",           // TCL: User Guide
-            "com.tcl.guard",                        // TCL: Safety Guard
-            "com.homwee.factory",                   // Philco: factory menu
-            "com.mstar.android.tv.disclaimercustomization",   // Philco: disclaimer
-            "com.homwee.chtvmanager",               // Philco: TV Manager (cleaner)
-            "com.homwee.multiscreenshare",          // Philco: Midiacast (Chromecast still works)
-            "com.xiaomi.mitv.manualhelp",           // Xiaomi: user manual
-            "com.Smartdevice.emanual",              // Skyworth: user manual
-            "com.google.android.videos",            // Google Play Movies (discontinued)
-            "com.disney.starplus",                  // Star+ (merged into Disney+)
-            "com.tcl.exhibit"));                    // TCL: T-Exhibition
-
-    /**
-     * System apps with only a phone launcher entry that still belong in "All Apps". Fire TV's Appstore has no TV banner
-     * (no LEANBACK_LAUNCHER entry), so without this a Fire TV had no way to its app store from this home screen.
-     */
-    private static final Set<String> SYSTEM_SHOWN = new HashSet<>(java.util.Arrays.asList(
-            "com.amazon.venezia"));                 // Amazon Appstore
+    static final String[] LIVE_TV_APPS = HomeAppsRules.LIVE_TV_APPS;
+    private static final Set<String> HIDDEN = HomeAppsRules.HIDDEN;
 
     private static final Map<String, Bitmap> TILES = new HashMap<>();       // key → ready card
     private static final Map<String, Bitmap> LOGOS = new HashMap<>();       // key → colored logo with no background
@@ -221,8 +164,7 @@ final class HomeApps {
     }
 
     private static String[] known(String pkg) {
-        for (String[] d : SHELF) if (d[2].equals(pkg)) return d;
-        return null;
+        return HomeAppsRules.knownShelf(pkg);
     }
 
     /** The shelf's packages in order: the user's list (Settings > Shelf), or the built-in one. */
@@ -249,7 +191,7 @@ final class HomeApps {
         for (String[] d : SHELF) if (launchIntent(pm, d[2]) != null && seen.add(d[2])) out.add(new String[] {d[2], d[1]});
         List<String[]> more = new ArrayList<>();
         for (String[] app : launchable(c)) {
-            if (app[0].equals(c.getPackageName()) || HIDDEN.contains(app[0]) || !seen.add(app[0])) continue;
+            if (app[0].equals(c.getPackageName()) || HomeAppsRules.isHidden(app[0]) || !seen.add(app[0])) continue;
             more.add(app);
         }
         Collections.sort(more, (a, b) -> a[1].toLowerCase(Locale.ROOT).compareTo(b[1].toLowerCase(Locale.ROOT)));
@@ -761,17 +703,15 @@ final class HomeApps {
      * channel (an app's, like RaiPlay's) instead, and Amazon's input player wants a permission only Amazon's apps have.
      * The switch takes the port's hardware number: HW2 is HDMI 1. Tested on a Xiaomi Fire TV (MediaTek, Fire OS 8).
      */
-    private static final Pattern HW = Pattern.compile("/HW(\\d+)$");
-
     private static boolean fireInput(Context c, Item it) {
-        Matcher m = HW.matcher(it.inputId);
-        if (!m.find()) return false;
+        int inputType = HomeAppsRules.fireInputNumber(it.inputId);
+        if (inputType < 0) return false;
         Intent sw = new Intent().setComponent(new ComponentName("com.amazon.tv.inputpreference.service",
                 "com.amazon.tv.inputpreference.service.KaminoInputSwitchService"));
         if (c.getPackageManager().resolveService(sw, 0) == null) return false;
         try {
-            if (c.startService(sw.putExtra("inputType", Integer.parseInt(m.group(1)))) == null) return false;
-            AppLog.w("Fire TV input: HW" + m.group(1) + " for " + it.label);   // another board may number its ports differently
+            if (c.startService(sw.putExtra("inputType", inputType)) == null) return false;
+            AppLog.w("Fire TV input: HW" + inputType + " for " + it.label);   // another board may number its ports differently
             return true;
         } catch (RuntimeException e) {
             AppLog.w("Amazon's input switch: " + e.getMessage());
@@ -850,11 +790,7 @@ final class HomeApps {
      * service's class name (Amlogic's ATVInputService), so a package with it in its name doesn't count as analog.
      */
     private static int tunerRank(String id) {
-        String s = id.toLowerCase(Locale.ROOT), cls = s.substring(Math.max(0, s.indexOf('/')));   // the service's class
-        int kind = s.contains("analog") || cls.contains(".atv") ? 2 : s.contains("cable") ? 1 : 0;
-        Matcher m = HW.matcher(id);
-        int hw = m.find() && m.group(1).length() <= 3 ? Integer.parseInt(m.group(1)) : 999;
-        return kind * 1000 + hw;
+        return HomeAppsRules.tunerRank(id);
     }
 
     static List<String[]> launchable(Context c) {
@@ -871,7 +807,7 @@ final class HomeApps {
             for (ResolveInfo ri : pm.queryIntentActivities(phone, 0)) {
                 String pkg = ri.activityInfo.packageName;
                 boolean system = (ri.activityInfo.applicationInfo.flags & ApplicationInfo.FLAG_SYSTEM) != 0;
-                if ((system && !SYSTEM_SHOWN.contains(pkg)) || !seen.add(pkg)) continue;
+                if ((system && !HomeAppsRules.isSystemShown(pkg)) || !seen.add(pkg)) continue;
                 out.add(new String[] {pkg, String.valueOf(ri.loadLabel(pm))});
             }
         } catch (RuntimeException e) {
