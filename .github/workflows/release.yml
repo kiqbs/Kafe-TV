@@ -82,7 +82,7 @@ jobs:
           bump_rank = {None: 0, "patch": 1, "minor": 2, "major": 3}
 
           def raise_bump(level):
-              nonlocal bump
+              global bump
               if bump_rank[level] > bump_rank[bump]:
                   bump = level
 
