@@ -24,7 +24,7 @@ final class Prefs {
     private Prefs() {}
 
     /** Remote keys we handle, with the app each opens until the user picks another. Codes read from the TCL's log. */
-    static final int KEY_NETFLIX = 4062, KEY_YOUTUBE = 190, KEY_PRIME = 4099, KEY_TCL_CHANNEL = 4020;
+    static final int KEY_NETFLIX = 4062, KEY_YOUTUBE = RemoteKeyRules.KEY_YOUTUBE, KEY_PRIME = 4099, KEY_TCL_CHANNEL = 4020;
     /** The Netflix button on Vestel TVs and Formovie projectors: STEM_1, which the TV hands to its Netflix key receiver (dumpsys window policy). */
     static final int KEY_STEM_NETFLIX = KeyEvent.KEYCODE_STEM_1;
     /** KTC's (NextStar) Tabii button: BUTTON_8, which the TV hands to its hot-key receiver (its log: "keycode = 195"). */
@@ -34,7 +34,7 @@ final class Prefs {
     /** Xiaomi's PatchWall button: BUTTON_5, which the TV hands to the same receiver to open PatchWall (its log: "192"). */
     static final int KEY_XIAOMI_PATCHWALL = KeyEvent.KEYCODE_BUTTON_5;
     /** Sony's app buttons, as SONY_KEY + scan code (read from a BRAVIA's log; the key codes are shared). */
-    static final int SONY_KEY = 100_000;
+    static final int SONY_KEY = RemoteKeyRules.SONY_KEY;
     static final int KEY_SONY_CORE = SONY_KEY + 496, KEY_SONY_NETFLIX = SONY_KEY + 583, KEY_SONY_DISNEY = SONY_KEY + 491,
             KEY_SONY_PRIME = SONY_KEY + 490, KEY_SONY_YOUTUBE = SONY_KEY + 485, KEY_SONY_CRUNCHYROLL = SONY_KEY + 507,
             KEY_SONY_PLAY = SONY_KEY + 587;   // the Google Play button of older remotes: BUTTON_8 (BRAVIA 4K UR3, Android 10)
@@ -221,6 +221,30 @@ final class Prefs {
     static boolean saverWatch() { return sp().getBoolean("saverWatch", false); }
     static void setSaverWatch(boolean on) { put("saverWatch", on); }
 
+    // MARK: - Accessibility
+
+    private static void putCommitted(String key, boolean value) {
+        sp().edit().putBoolean(key, value).commit();
+        version++;
+    }
+
+    static boolean largeText() { return app != null && sp().getBoolean("largeText", false); }
+    static void setLargeText(boolean on) { putCommitted("largeText", on); }
+
+    static boolean reduceTransparency() { return app != null && sp().getBoolean("reduceTransparency", false); }
+    static void setReduceTransparency(boolean on) { putCommitted("reduceTransparency", on); }
+
+    static boolean highContrastFocus() { return app != null && sp().getBoolean("highContrastFocus", false); }
+    static void setHighContrastFocus(boolean on) { putCommitted("highContrastFocus", on); }
+
+    static boolean reduceMotion() { return app != null && sp().getBoolean("reduceMotion", false); }
+    static void setReduceMotion(boolean on) { putCommitted("reduceMotion", on); }
+
+    static int accessibilityMask() {
+        return (largeText() ? 1 : 0) | (reduceTransparency() ? 2 : 0)
+                | (highContrastFocus() ? 4 : 0) | (reduceMotion() ? 8 : 0);
+    }
+
     // MARK: - Top of the home screen
 
     static final String TOP_PICKS = "picks", TOP_NONE = "none";
@@ -280,6 +304,16 @@ final class Prefs {
 
     static void setTmdbKey(String key) {   // committed: ScreensaverAlone reads it from the main process
         sp().edit().putString("tmdbKey", key).commit();
+        version++;
+    }
+
+    /** Generic player package for opening TMDB picks (e.g. Nuvio, Stremio), or "" for the original streaming apps. */
+    static String openWith() {
+        return Config.LITE || app == null ? "" : sp().getString("openWith", "").trim();
+    }
+
+    static void setOpenWith(String pkg) {   // committed: ScreensaverAlone reads it from the main process
+        sp().edit().putString("openWith", pkg == null ? "" : pkg.trim()).commit();
         version++;
     }
 
@@ -533,5 +567,35 @@ final class Prefs {
     static void clearSearchHistory() {
         sp().edit().remove("search_history").apply();
         version++;
+    }
+
+    static long updateLastCheck() {
+        return sp().getLong("update_last_check", 0L);
+    }
+
+    static String updateLatestTag() {
+        return sp().getString("update_latest_tag", "");
+    }
+
+    static String updateNotes() {
+        return sp().getString("update_notes", "");
+    }
+
+    static String updateApkUrl() {
+        return sp().getString("update_apk_url", "");
+    }
+
+    static long updateApkSize() {
+        return sp().getLong("update_apk_size", 0L);
+    }
+
+    static void setUpdateInfo(long checkedAt, String tag, String notes, String url, long size) {
+        sp().edit()
+                .putLong("update_last_check", checkedAt)
+                .putString("update_latest_tag", tag == null ? "" : tag)
+                .putString("update_notes", notes == null ? "" : notes)
+                .putString("update_apk_url", url == null ? "" : url)
+                .putLong("update_apk_size", Math.max(0L, size))
+                .apply();
     }
 }

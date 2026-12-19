@@ -34,6 +34,7 @@ final class ContextMenuPanel {
     HomeApps.Item appItem;
 
     private final String[] options = new String[MAX_OPTIONS];
+    private final String[] fittedOptions = new String[MAX_OPTIONS];
     private final int[] actions = new int[MAX_OPTIONS];
     private final boolean[] destructive = new boolean[MAX_OPTIONS];
     private int count;
@@ -43,7 +44,7 @@ final class ContextMenuPanel {
     private int w, h;
     private float k = 1;
 
-    private TextPaint titlePaint, subPaint;
+    private TextPaint titlePaint, subPaint, optionFit;
     private Paint optionPaint;
     private boolean okDown, backDown;
 
@@ -56,9 +57,11 @@ final class ContextMenuPanel {
         this.w = w;
         this.h = h;
         this.k = k;
-        titlePaint = new TextPaint(Ui.text(Ui.semibold, 34 * k, HomeView.L_INK));
-        subPaint = new TextPaint(Ui.text(Ui.medium, 25 * k, HomeView.L_DIM));
-        optionPaint = Ui.text(Ui.medium, 30 * k, HomeView.L_INK);
+        float ts = Ui.textScale();
+        titlePaint = new TextPaint(Ui.text(Ui.semibold, 34 * k * ts, HomeView.L_INK));
+        subPaint = new TextPaint(Ui.text(Ui.medium, 25 * k * ts, HomeView.L_DIM));
+        optionPaint = Ui.text(Ui.medium, 30 * k * ts, HomeView.L_INK);
+        optionFit = new TextPaint(optionPaint);
         if (open) layout();
     }
 
@@ -168,11 +171,18 @@ final class ContextMenuPanel {
     }
 
     private void layout() {
-        float rows = (PAD + 34 + (sub.isEmpty() ? 0 : 38) + 32
+        float subH = sub.isEmpty() ? 0 : 38 * Ui.textScale();
+        float rows = (PAD + 34 + subH + 32
                 + Math.max(0, count - 1) * STEP + ROW + INSET) * k;
         float left = (w - W * k) / 2, top = (h - rows) / 2;
         panel.set(left, top, left + W * k, top + rows);
-        optionsTop = top + (PAD + 34 + (sub.isEmpty() ? 0 : 38) + 32) * k;
+        optionsTop = top + (PAD + 34 + subH + 32) * k;
+        float optW = Math.max(1, (W - 2 * INSET - 56) * k);
+        for (int i = 0; i < count; i++) {
+            fittedOptions[i] = optionFit != null && options[i] != null
+                    ? TextUtils.ellipsize(options[i], optionFit, optW, TextUtils.TruncateAt.END).toString()
+                    : options[i];
+        }
     }
 
     private void rowRect(int i, RectF out) {
@@ -283,7 +293,7 @@ final class ContextMenuPanel {
         float v = openAnim.value, a = Ui.clamp(v);
         if (a <= 0.004f || titlePaint == null) return;
         fill.setShader(null);
-        fill.setColor(Ui.alpha(host.tone(0x38000000, 0x80000000), a));
+        fill.setColor(Ui.alpha(Ui.reduceTransparency() ? host.tone(0x80000000, 0xCC000000) : host.tone(0x38000000, 0x80000000), a));
         c.drawRect(screen, fill);
         float s = 0.92f + 0.08f * v, r = R * k;
         c.save();
@@ -300,21 +310,30 @@ final class ContextMenuPanel {
         titlePaint.setColor(Ui.alpha(host.tone(HomeView.L_INK, HomeView.WHITE), a));
         c.drawText(title, x, y, titlePaint);
         if (!sub.isEmpty()) {
-            subPaint.setColor(Ui.alpha(host.tone(HomeView.L_DIM, 0xFF98989D), a));
-            c.drawText(sub, x, y + 38 * k, subPaint);
+            subPaint.setColor(Ui.alpha(Ui.highContrast() ? host.tone(HomeView.L_INK, 0xE6FFFFFF) : host.tone(HomeView.L_DIM, 0xFF98989D), a));
+            c.drawText(sub, x, y + 38 * k * Ui.textScale(), subPaint);
         }
         float rowR = (R - INSET) * k, pick = pickAnim.value;
         rowRect(0, tmp);
         tmp.offset(0, pick * STEP * k);
         fill.setColor(Ui.alpha(host.tone(HomeView.L_INK, HomeView.WHITE), a));
         c.drawRoundRect(tmp, rowR, rowR, fill);
+        if (Ui.highContrast()) {
+            float prev = border.getStrokeWidth();
+            border.setStrokeWidth(4 * k);
+            border.setColor(Ui.alpha(host.tone(HomeView.L_INK, 0xFFFFFFFF), a));
+            tmp.inset(-3 * k, -3 * k);
+            c.drawRoundRect(tmp, rowR + 3 * k, rowR + 3 * k, border);
+            border.setStrokeWidth(prev);
+        }
         int ink = host.tone(HomeView.L_INK, HomeView.WHITE), onPill = host.tone(HomeView.WHITE, HomeView.L_INK);
         for (int i = 0; i < count; i++) {
             rowRect(i, tmp);
             float f = Ui.clamp(1 - Math.abs(pick - i));
             int base = destructive[i] ? host.tone(0xFFD70015, 0xFFFF6961) : ink;
             optionPaint.setColor(Ui.alpha(Ui.blend(base, onPill, f), a));
-            c.drawText(options[i], tmp.left + 28 * k, tmp.centerY() + Ui.halfCap(optionPaint), optionPaint);
+            String opt = fittedOptions[i] != null ? fittedOptions[i] : options[i];
+            c.drawText(opt, tmp.left + 28 * k, tmp.centerY() + Ui.halfCap(optionPaint), optionPaint);
         }
         c.restore();
     }

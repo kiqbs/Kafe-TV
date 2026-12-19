@@ -366,6 +366,30 @@ final class Ui {
         return (Math.round(base * Math.max(0, Math.min(1, a))) << 24) | (color & 0xFFFFFF);
     }
 
+    // MARK: - Accessibility
+
+    static float textScale() {
+        return Prefs.largeText() ? 1.18f : 1f;
+    }
+
+    static boolean highContrast() {
+        return Prefs.highContrastFocus();
+    }
+
+    static boolean reduceTransparency() {
+        return Prefs.reduceTransparency();
+    }
+
+    static boolean reduceMotion() {
+        return Prefs.reduceMotion();
+    }
+
+    static int boostAlpha(int color, int minAlpha) {
+        if (!highContrast()) return color;
+        int a = Math.max((color >>> 24) & 0xFF, Math.max(0, Math.min(255, minAlpha)));
+        return (a << 24) | (color & 0xFFFFFF);
+    }
+
     static float clamp(float v) {
         return Math.max(0, Math.min(1, v));
     }

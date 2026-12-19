@@ -200,19 +200,22 @@ final class DreamView extends View implements Choreographer.FrameCallback, HomeD
         k = w / 1920f;
         s = k * Ui.SCALE;
         chrome.setPosition(0, 0, w, h);
-        cornerDate = Ui.numbers(Ui.semibold, 30 * s, 0xEBFFFFFF);
-        cornerQuote = Ui.numbers(Ui.regular, 23 * s, 0xC7FFFFFF);
-        cornerClock = Ui.numbers(Ui.displaySemibold, CLOCK_SIZE * s, 0xF2FFFFFF);
-        labelPaint = Ui.text(Ui.medium, 25 * s, 0xB8FFFFFF);
+        float ts = Ui.textScale();
+        float titleScale = Prefs.largeText() ? 1.12f : 1f;
+        cornerDate = Ui.numbers(Ui.semibold, 30 * s * ts, Ui.boostAlpha(0xEBFFFFFF, 0xFF));
+        cornerQuote = Ui.numbers(Ui.regular, 23 * s * ts, Ui.boostAlpha(0xC7FFFFFF, 0xF0));
+        cornerClock = Ui.numbers(Ui.displaySemibold, CLOCK_SIZE * s, Ui.boostAlpha(0xF2FFFFFF, 0xFF));
+        labelPaint = Ui.text(Ui.medium, 25 * s * ts, Ui.boostAlpha(0xB8FFFFFF, 0xF0));
         labelPaint.setLetterSpacing(0.1f);
-        titlePaint = new TextPaint(Ui.text(Ui.displayMedium, 76 * s, 0xFFFFFFFF));
+        titlePaint = new TextPaint(Ui.text(Ui.displayMedium, 76 * s * titleScale, 0xFFFFFFFF));
         titlePaint.setLetterSpacing(0.005f);
-        metaPaint = Ui.text(Ui.medium, 29 * s, 0xC7FFFFFF);
-        hintPaint = Ui.text(Ui.regular, 24 * s, 0x99FFFFFF);
+        metaPaint = Ui.text(Ui.medium, 29 * s * ts, Ui.boostAlpha(0xC7FFFFFF, 0xF2));
+        hintPaint = Ui.text(Ui.regular, 24 * s * ts, Ui.boostAlpha(0x99FFFFFF, 0xE6));
         metaPaint.setLetterSpacing(0.014f);
         Symbols.warmWeather(getContext(), 30 * s);
+        int shadowCol = Ui.reduceTransparency() || Ui.highContrast() ? 0xA6000000 : 0x66000000;
         for (Paint p : new Paint[] {cornerDate, cornerQuote, cornerClock, labelPaint, titlePaint, metaPaint, barPaint}) {
-            p.setShadowLayer(18 * s, 0, 2 * s, 0x66000000);
+            p.setShadowLayer(18 * s, 0, 2 * s, shadowCol);
         }
         fitPlaying();
         glassFor = "";
@@ -346,6 +349,12 @@ final class DreamView extends View implements Choreographer.FrameCallback, HomeD
     }
 
     private void place(Slide s, long up, float[] out) {
+        if (Ui.reduceMotion()) {
+            out[0] = 0;
+            out[1] = 0;
+            out[2] = (float) w / s.image.getWidth();
+            return;
+        }
         float u = Ui.clamp((up - s.startedAt) / (float) (SHOW_MS + FADE_MS));
         float f = s.zoomIn ? u : 1 - u;
         float z = 1 + ZOOM * f;
@@ -367,7 +376,10 @@ final class DreamView extends View implements Choreographer.FrameCallback, HomeD
 
     @Override public void doFrame(long frameTimeNanos) {
         if (!running) return;
-        if (frameTimeNanos - lastFrame >= 45_000_000L) {
+        boolean quiet = Ui.reduceMotion() && current != null && incoming == null && playingCorner == null
+                && (SystemClock.uptimeMillis() - firstAt) >= FIRST_MS;
+        long interval = quiet ? 500_000_000L : 45_000_000L;
+        if (frameTimeNanos - lastFrame >= interval) {
             lastFrame = frameTimeNanos;
             invalidate();
         }
@@ -465,7 +477,8 @@ final class DreamView extends View implements Choreographer.FrameCallback, HomeD
     }
 
     private static float scrimStrength(float light, float base) {
-        return Math.max(base - 0.1f, Math.min(0.78f, base + (light - 0.3f) * 0.9f));
+        float extra = Ui.reduceTransparency() || Ui.highContrast() ? 0.14f : 0f;
+        return Math.max(base - 0.1f, Math.min(0.88f, base + extra + (light - 0.3f) * 0.9f));
     }
 
     // MARK: - Corner: date and weather, glass clock, now playing
@@ -489,7 +502,7 @@ final class DreamView extends View implements Choreographer.FrameCallback, HomeD
             c.drawText(date, x - cornerDate.measureText(date), DATE_BASE * k, cornerDate);
 
             GlassClock g = glass;
-            if (g != null && glassShader != null) {
+            if (g != null && glassShader != null && !Ui.reduceTransparency()) {
                 shadowPaint.setAlpha(140);
                 c.drawBitmap(g.shadow, g.x, g.y + 6 * s, shadowPaint);
             } else {
@@ -507,7 +520,7 @@ final class DreamView extends View implements Choreographer.FrameCallback, HomeD
 
     private void drawGlass(Canvas c, float alpha, float e) {
         GlassClock g = glass;
-        if (g == null || glassShader == null || alpha <= 0.004f) return;
+        if (g == null || glassShader == null || Ui.reduceTransparency() || alpha <= 0.004f) return;
         float f = (float) current.image.getWidth() / current.frost.getWidth();
         glassShader.setFloatUniform("placeA", placeA[0], placeA[1], placeA[2] * f);
         if (incoming != null) {
