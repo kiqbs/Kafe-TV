@@ -155,7 +155,8 @@ public class SettingsActivity extends Activity {
     static final class SettingsView extends View implements Choreographer.FrameCallback {
         private static final int MAIN = 0, HOME_CHOICE = 1, HOME_SETTINGS = 2, PICKS = 3, SAVER = 4, WEATHER = 5,
                 GENERAL = 6, REMOTE_KEYS = 7, POWER = 8, PICKER = 9, SHELF_EDIT = 10, TMDB_KEY = 11, PICK_FROM = 12,
-                WATCH_APPS = 13, MY_PHOTOS = 14, REMOTE_PAGE = 15, ACCESSIBILITY = 16, APPEARANCE = 17, REMOTES_DEVICES = 18;
+                WATCH_APPS = 13, MY_PHOTOS = 14, REMOTE_PAGE = 15, ACCESSIBILITY = 16, APPEARANCE = 17, REMOTES_DEVICES = 18,
+                UPDATE = 19;
         private static final int KIND_ACTION = 0, KIND_NAV = 1, KIND_TOGGLE = 2, KIND_CYCLE = 3;
         private static final float LIST_ROW_H = 68, LIST_ROW_GAP = 6;
         private static final int PICK_VISIBLE = 9;
@@ -280,6 +281,15 @@ public class SettingsActivity extends Activity {
             }
         };
 
+        private final Updater.Listener updateListener = () -> {
+            if (screen == UPDATE) {
+                int count = rowCount();
+                if (focus >= count) focus = Math.max(0, count - 1);
+                syncTopPane();
+            }
+            wake();
+        };
+
         private final Bitmap appIcon;
         private final RectF iconRect = new RectF();
         private final Paint iconPaint = new Paint(Paint.ANTI_ALIAS_FLAG | Paint.FILTER_BITMAP_FLAG);
@@ -356,7 +366,8 @@ public class SettingsActivity extends Activity {
                 case WEATHER:
                 case ACCESSIBILITY:
                 case REMOTE_KEYS:
-                case POWER: {
+                case POWER:
+                case UPDATE: {
                     boolean keys = screen == REMOTE_KEYS;
                     String[] labels = listLabels(), values = listValues();
                     int at = keys ? row : pickScroll + row;
@@ -478,6 +489,8 @@ public class SettingsActivity extends Activity {
             syncPopTargets(true);
             wake();
             if (!Config.LITE) startRemotePage(false);
+            Updater.addListener(updateListener);
+            Updater.silentCheckIfDue(getContext());
             spoken.readAgain();
             Photos.importInbox(getContext(), () -> {
                 refreshPhotoCount();
@@ -491,6 +504,7 @@ public class SettingsActivity extends Activity {
             animating = false;
             handler.removeCallbacks(poll);
             handler.removeCallbacks(askWatch);
+            Updater.removeListener(updateListener);
             Choreographer.getInstance().removeFrameCallback(this);
             if (keyPage != null) {
                 stopKeyPage();
@@ -680,6 +694,7 @@ public class SettingsActivity extends Activity {
                 case PICKER: return Math.min(PICK_VISIBLE, pickLabels.size());
                 case SHELF_EDIT: return Math.min(PICK_VISIBLE, shelfRows.size());
                 case POWER: return powerRows().length;
+                case UPDATE: return updateRows().length;
                 case TMDB_KEY: return keyQrScreen.rowIds.length;
                 case MY_PHOTOS: return photoQrScreen.rowIds.length;
                 case REMOTE_PAGE: return remoteQrScreen.rowIds.length;
@@ -1202,7 +1217,8 @@ public class SettingsActivity extends Activity {
         private static final String[] UNITS = {"auto", "C", "F"}, THEMES = {"auto", "light", "dark"};
         private static final int M_GENERAL = 0, M_APPEARANCE = 1, M_HOME_SCREEN = 2,
                 M_REMOTES_DEVICES = 3, M_ACCESSIBILITY = 4, M_TV_SETTINGS = 5;
-        private static final int GEN_LAUNCHER = 0, GEN_LANG = 1, GEN_SOUNDS = 2, GEN_POWER = 3;
+        private static final int GEN_LAUNCHER = 0, GEN_LANG = 1, GEN_SOUNDS = 2, GEN_POWER = 3, GEN_UPDATE = 4;
+        private static final int UPD_DOWNLOAD = 0, UPD_NOTES = 1, UPD_CANCEL = 2, UPD_CHECK = 3, UPD_PROGRESS = 4;
         private static final int APP_THEME = 0, APP_SAVER = 1;
         private static final int HS_TOP = 0, HS_PICKS = 1, HS_SHELF = 2, HS_TOP_BTNS = 3, HS_WEATHER = 4, HS_CALENDAR = 5, HS_PLAYING = 6;
         private static final int DEV_REMOTE = 0, DEV_AIRPLAY = 1, DEV_PHONE = 2;
@@ -1221,8 +1237,8 @@ public class SettingsActivity extends Activity {
         }
 
         private static int[] generalRows() {
-            return Config.LITE ? new int[] {GEN_LAUNCHER, GEN_LANG, GEN_SOUNDS}
-                    : new int[] {GEN_LAUNCHER, GEN_LANG, GEN_SOUNDS, GEN_POWER};
+            return Config.LITE ? new int[] {GEN_LAUNCHER, GEN_LANG, GEN_SOUNDS, GEN_UPDATE}
+                    : new int[] {GEN_LAUNCHER, GEN_LANG, GEN_SOUNDS, GEN_POWER, GEN_UPDATE};
         }
 
         private static int[] appearanceRows() {
@@ -1375,6 +1391,7 @@ public class SettingsActivity extends Activity {
                     case GEN_LANG: out[i] = Ui.tr("Language"); break;
                     case GEN_SOUNDS: out[i] = Ui.tr("Navigation sounds"); break;
                     case GEN_POWER: out[i] = Ui.tr("Sleep Timer"); break;
+                    case GEN_UPDATE: out[i] = Ui.tr("Updates"); break;
                 }
             }
             return out;
@@ -1398,9 +1415,142 @@ public class SettingsActivity extends Activity {
                     case GEN_LANG: out[i] = lang.equals("auto") ? Ui.tr("Automatic") : Ui.languageName(lang); break;
                     case GEN_SOUNDS: out[i] = onOff(Prefs.sounds()); break;
                     case GEN_POWER: out[i] = sleepLeft == 0 ? Ui.tr("Off") : Ui.trf("{time} left", "time", SleepTimer.duration(sleepLeft)); break;
+                    case GEN_UPDATE: {
+                        Context c = getContext();
+                        if (Updater.isDownloading()) {
+                            out[i] = Ui.trf("Downloading… {pct}%", "pct", Updater.progress());
+                        } else if (Updater.hasUpdate(c)) {
+                            out[i] = Ui.trf("{version} available", "version", Updater.displayTag(Prefs.updateLatestTag()));
+                        } else {
+                            out[i] = "v" + Updater.currentVersion(c);
+                        }
+                        break;
+                    }
                 }
             }
             return out;
+        }
+
+        private int[] updateRows() {
+            Context c = getContext();
+            boolean hasNotes = !Prefs.updateNotes().isEmpty();
+            if (Updater.isDownloading()) {
+                return hasNotes ? new int[] {UPD_PROGRESS, UPD_CANCEL, UPD_NOTES}
+                        : new int[] {UPD_PROGRESS, UPD_CANCEL};
+            }
+            if (Updater.hasUpdate(c)) {
+                return hasNotes ? new int[] {UPD_DOWNLOAD, UPD_NOTES, UPD_CHECK}
+                        : new int[] {UPD_DOWNLOAD, UPD_CHECK};
+            }
+            return hasNotes ? new int[] {UPD_CHECK, UPD_NOTES}
+                    : new int[] {UPD_CHECK};
+        }
+
+        private String[] updateLabels() {
+            int[] rows = updateRows();
+            String[] out = new String[rows.length];
+            for (int i = 0; i < rows.length; i++) {
+                switch (rows[i]) {
+                    case UPD_DOWNLOAD: out[i] = Ui.tr("Download and install"); break;
+                    case UPD_NOTES: out[i] = Ui.tr("Release notes"); break;
+                    case UPD_CANCEL: out[i] = Ui.tr("Cancel"); break;
+                    case UPD_PROGRESS: out[i] = Ui.tr("Downloading…"); break;
+                    case UPD_CHECK: out[i] = Updater.isChecking() ? Ui.tr("Checking…") : Ui.tr("Check for updates"); break;
+                }
+            }
+            return out;
+        }
+
+        private String[] updateValues() {
+            Context c = getContext();
+            int[] rows = updateRows();
+            String[] out = new String[rows.length];
+            for (int i = 0; i < rows.length; i++) {
+                switch (rows[i]) {
+                    case UPD_DOWNLOAD: {
+                        String tag = Updater.displayTag(Prefs.updateLatestTag());
+                        String size = UpdateRules.formatSize(Prefs.updateApkSize());
+                        out[i] = size.isEmpty() ? tag : tag + " · " + size;
+                        break;
+                    }
+                    case UPD_PROGRESS:
+                        out[i] = Updater.progress() + "%";
+                        break;
+                    case UPD_CHECK:
+                        out[i] = Updater.isChecking() ? ""
+                                : Updater.hasUpdate(c) ? ""
+                                : !Updater.error().isEmpty() ? ""
+                                : Prefs.updateLastCheck() > 0 ? Ui.tr("Up to date") : "";
+                        break;
+                    default:
+                        out[i] = "";
+                        break;
+                }
+            }
+            return out;
+        }
+
+        private String updateHint() {
+            Context c = getContext();
+            String err = Updater.error();
+            if (!err.isEmpty()) return err;
+            String cur = "v" + Updater.currentVersion(c);
+            if (Updater.isDownloading()) {
+                return Ui.trf("Downloading {version} from GitHub…", "version", Updater.displayTag(Prefs.updateLatestTag()));
+            }
+            if (Updater.hasUpdate(c)) {
+                return Ui.trf("Current: {current} · New: {next}", "current", cur,
+                        "next", Updater.displayTag(Prefs.updateLatestTag()));
+            }
+            return Ui.trf("Current version: {version}", "version", cur);
+        }
+
+        private void activateUpdate() {
+            Context c = getContext();
+            int[] rows = updateRows();
+            if (focus < 0 || focus >= rows.length) return;
+            switch (rows[focus]) {
+                case UPD_DOWNLOAD:
+                    click.open();
+                    Updater.downloadAndInstall(c);
+                    break;
+                case UPD_CANCEL:
+                    click.open();
+                    Updater.cancelDownload();
+                    break;
+                case UPD_NOTES:
+                    click.open();
+                    showReleaseNotesDialog();
+                    break;
+                case UPD_CHECK:
+                    if (!Updater.isChecking()) {
+                        click.open();
+                        Updater.checkAsync(c, false);
+                    }
+                    break;
+            }
+        }
+
+        private void showReleaseNotesDialog() {
+            String notes = Prefs.updateNotes();
+            if (notes.isEmpty()) return;
+            String tag = Updater.displayTag(Prefs.updateLatestTag());
+            String title = tag.isEmpty() ? Ui.tr("Release notes") : Ui.trf("Release notes · {version}", "version", tag);
+            boolean canDownload = Updater.hasUpdate(getContext()) && !Updater.isDownloading();
+            AlertDialog.Builder b = new AlertDialog.Builder(activity, android.R.style.Theme_DeviceDefault_Dialog_Alert)
+                    .setTitle(title)
+                    .setMessage(notes)
+                    .setNegativeButton(Ui.tr("Close"), (d, w) -> d.dismiss());
+            if (canDownload) {
+                b.setPositiveButton(Ui.tr("Download"), (d, w) -> {
+                    d.dismiss();
+                    Updater.downloadAndInstall(getContext());
+                });
+            }
+            AlertDialog dialog = b.create();
+            dialog.show();
+            android.widget.Button btn = dialog.getButton(canDownload ? AlertDialog.BUTTON_POSITIVE : AlertDialog.BUTTON_NEGATIVE);
+            if (btn != null) btn.requestFocus();
         }
 
         private String[] appearanceLabels() {
@@ -1611,6 +1761,7 @@ public class SettingsActivity extends Activity {
             switch (screen) {
                 case REMOTE_KEYS: return keyLabels();
                 case POWER: return powerLabels();
+                case UPDATE: return updateLabels();
                 case PICKS: return picksLabels();
                 case SAVER: return saverLabels();
                 case WEATHER: return weatherLabels();
@@ -1628,6 +1779,7 @@ public class SettingsActivity extends Activity {
                     if (cachedKeyValues == null) refreshKeyValues();
                     return cachedKeyValues.clone();
                 case POWER: return powerValues();
+                case UPDATE: return updateValues();
                 case PICKS: return picksValues();
                 case SAVER: return saverValues();
                 case WEATHER: return weatherValues();
@@ -2716,6 +2868,7 @@ public class SettingsActivity extends Activity {
             switch (screen) {
                 case REMOTE_KEYS: return Ui.tr("Remote Buttons");
                 case POWER: return Ui.tr("Sleep Timer");
+                case UPDATE: return Ui.tr("Updates");
                 case PICKS: return Ui.tr("Picks");
                 case SAVER: return Ui.tr("Screensaver");
                 case WEATHER: return Ui.tr("Weather");
@@ -2802,6 +2955,11 @@ public class SettingsActivity extends Activity {
         }
 
         private boolean rowDimmed(int row) {
+            if (screen == UPDATE) {
+                int[] rows = updateRows();
+                int id = row >= 0 && row < rows.length ? rows[row] : -1;
+                return id == UPD_PROGRESS || (id == UPD_CHECK && Updater.isChecking());
+            }
             return (screen == PICKS && picksRow(row) == PK_WATCH && watchLocked())
                     || (screen == WEATHER && row == WX_FORECAST && !Prefs.weather());
         }
@@ -2890,6 +3048,7 @@ public class SettingsActivity extends Activity {
                     : screen == POWER && powerRow() != P_SHOW && unavailable(focus) == null ? Ui.tr("OK opens the list. ← → change the value.")
                     : screen == PICKS && picksRow(focus) == PK_KEY ? Ui.tr("OK: send it from your phone, or type it.")
                     : screen == ACCESSIBILITY ? Ui.tr("Adjust text size, contrast, transparency, and animations.")
+                    : screen == UPDATE ? updateHint()
                     : Ui.tr("OK or the arrows change the value.");
             int hintW = Math.max(1, Math.round((LIST_R - LIST_X - 60) * k));
             StaticLayout hl = drawingPane != null ? drawingPane.hintLayout : null;
@@ -3009,6 +3168,10 @@ public class SettingsActivity extends Activity {
                 return;
             } else if (screen == POWER) {
                 activatePower();
+            } else if (screen == UPDATE) {
+                activateUpdate();
+                wake();
+                return;
             } else if (screen == GENERAL) {
                 int id = generalRows()[focus];
                 if (id == GEN_LAUNCHER) {
@@ -3018,6 +3181,11 @@ public class SettingsActivity extends Activity {
                     openPicker(PICK_LANGUAGE);
                 } else if (id == GEN_POWER) {
                     pushScreen(POWER, 0, 0);
+                } else if (id == GEN_UPDATE) {
+                    pushScreen(UPDATE, 0, 0);
+                    if (!Updater.hasUpdate(c) && !Updater.isChecking() && !Updater.isDownloading()) {
+                        Updater.checkAsync(c, false);
+                    }
                 } else {
                     adjust(1);
                     wake();
