@@ -1,5 +1,6 @@
 package io.kafetv;
 
+import android.content.ComponentName;
 import android.content.Context;
 import android.content.Intent;
 import android.graphics.Canvas;
@@ -20,20 +21,19 @@ import android.view.View;
 import java.util.List;
 
 /**
- * Right-docked Quick Settings (Control Center) overlay on the home screen.
- * 2x4 tile grid plus a wide footer button to open full Kafe TV Settings.
+ * Right-docked Apple tvOS Control Center style Quick Settings overlay.
+ * Compact 3x3 grid of rounded tiles with high-contrast icons and live states.
  */
 final class QuickSettingsPanel {
-    private static final float W = 680, MARGIN = 48, PAD = 36, R = 36;
-    private static final float HEADER_H = 88, FOOTER_H = 44;
-    private static final float TILE_GAP = 16, TILE_R = 24, BTN_H = 82, BTN_GAP = 22;
+    private static final float W = 500, MARGIN = 48, PAD = 28, R = 38;
+    private static final float HEADER_H = 104, GRID_GAP = 14, TILE_R = 26, FOOTER_H = 34, FOOTER_GAP = 18;
+    private static final float TILE_ICON_PT = 34;
     private static final long HOLD_MS = 550;
 
-    static final int T_THEME = 0, T_SLEEP = 1, T_AIRPLAY = 2, T_SCREENSAVER = 3,
-            T_NETWORK = 4, T_BLUETOOTH = 5, T_CLOSE_APPS = 6, T_TV_SETTINGS = 7,
-            T_KAFE_SETTINGS = 8;
-    private static final int TILE_COUNT = 8, TOTAL = 9;
-    private static final float TILE_ICON_PT = 25;
+    static final int T_THEME = 0, T_SLEEP = 1, T_AIRPLAY = 2,
+            T_SCREENSAVER = 3, T_NETWORK = 4, T_BLUETOOTH = 5,
+            T_CLOSE_APPS = 6, T_TV_SETTINGS = 7, T_KAFE_SETTINGS = 8;
+    private static final int COLS = 3, ROWS = 3, TOTAL = 9;
     private static final int[] SLEEP_PRESETS = {0, 15, 30, 60, 120};
 
     private static final int NET_OFFLINE = 0, NET_WIFI = 1, NET_ETHERNET = 2;
@@ -45,7 +45,6 @@ final class QuickSettingsPanel {
 
     boolean open;
     int index;
-    private int lastCol;
     private int w, h;
     private float k = 1, m = MARGIN;
 
@@ -55,7 +54,7 @@ final class QuickSettingsPanel {
     private final Paint iconStroke = new Paint(Paint.ANTI_ALIAS_FLAG);
     private final Paint iconFill = new Paint(Paint.ANTI_ALIAS_FLAG);
 
-    private TextPaint titlePaint, clockPaint, labelPaint, subPaint, btnPaint, hintPaint;
+    private TextPaint clockPaint, datePaint, headerTitlePaint, labelPaint, subPaint, hintPaint;
     private boolean okDown, okHeld, backDown, menuDown;
 
     // Cached live state (refreshed on open, on toggle, and on minute change)
@@ -66,9 +65,11 @@ final class QuickSettingsPanel {
     private int netState = NET_OFFLINE;
     private String netStatus = "";
     private String cachedClock = "";
+    private String cachedDate = "";
+    private String cachedHeaderTitle = "";
     private String cachedHint = "";
-    private final String[] cachedTitles = new String[TILE_COUNT];
-    private final String[] cachedSubs = new String[TILE_COUNT];
+    private final String[] cachedTitles = new String[TOTAL];
+    private final String[] cachedSubs = new String[TOTAL];
     private boolean closingBusy;
 
     private final Runnable holdStart = () -> {
@@ -93,37 +94,46 @@ final class QuickSettingsPanel {
         this.h = h;
         this.k = s;
         this.m = MARGIN * screenK;
-        titlePaint = new TextPaint(Ui.text(Ui.displaySemibold, 34 * k, HomeView.L_INK));
-        clockPaint = new TextPaint(Ui.text(Ui.medium, 26 * k, HomeView.L_DIM));
-        clockPaint.setTextAlign(Paint.Align.RIGHT);
-        labelPaint = new TextPaint(Ui.text(Ui.semibold, 24 * k, HomeView.L_INK));
-        subPaint = new TextPaint(Ui.text(Ui.regular, 20 * k, HomeView.L_DIM));
-        btnPaint = new TextPaint(Ui.text(Ui.semibold, 25 * k, HomeView.L_INK));
-        hintPaint = new TextPaint(Ui.text(Ui.medium, 20 * k, HomeView.L_DIM));
+        clockPaint = new TextPaint(Ui.text(Ui.displaySemibold, 52 * k, HomeView.WHITE));
+        datePaint = new TextPaint(Ui.text(Ui.medium, 21 * k, HomeView.L_DIM));
+        headerTitlePaint = new TextPaint(Ui.text(Ui.semibold, 20 * k, HomeView.L_DIM));
+        headerTitlePaint.setTextAlign(Paint.Align.RIGHT);
+        labelPaint = new TextPaint(Ui.text(Ui.semibold, 18 * k, HomeView.WHITE));
+        labelPaint.setTextAlign(Paint.Align.CENTER);
+        subPaint = new TextPaint(Ui.text(Ui.medium, 15 * k, HomeView.L_DIM));
+        subPaint.setTextAlign(Paint.Align.CENTER);
+        hintPaint = new TextPaint(Ui.text(Ui.medium, 17 * k, HomeView.L_DIM));
+        hintPaint.setTextAlign(Paint.Align.CENTER);
         layout();
     }
 
     private void layout() {
-        if (titlePaint == null || w == 0 || h == 0) return;
+        if (clockPaint == null || w == 0 || h == 0) return;
         float pw = W * k;
-        panel.set(w - pw - m, m, w - m, h - m);
-        float innerLeft = panel.left + PAD * k;
-        float innerRight = panel.right - PAD * k;
-        float innerW = innerRight - innerLeft;
-        float gridTop = panel.top + (PAD + HEADER_H) * k;
-        float footerTop = panel.bottom - (PAD + FOOTER_H) * k;
-        float btnTop = footerTop - BTN_H * k;
-        float gridBottom = btnTop - BTN_GAP * k;
-        float gap = TILE_GAP * k;
-        float tileW = (innerW - gap) / 2f;
-        float tileH = Math.max(0, (gridBottom - gridTop - gap * 3f) / 4f);
-        for (int i = 0; i < TILE_COUNT; i++) {
-            int row = i / 2, col = i % 2;
-            float left = innerLeft + col * (tileW + gap);
-            float top = gridTop + row * (tileH + gap);
-            rects[i].set(left, top, left + tileW, top + tileH);
+        float gap = GRID_GAP * k;
+        float innerW = pw - 2 * PAD * k;
+        float tileSize = (innerW - gap * (COLS - 1)) / COLS;
+        float gridH = tileSize * ROWS + gap * (ROWS - 1);
+        float ph = (PAD + HEADER_H) * k + gridH + (FOOTER_GAP + FOOTER_H + PAD) * k;
+        float maxH = h - 2 * m;
+        if (ph > maxH) {
+            float availGrid = Math.max(0, maxH - (PAD + HEADER_H + FOOTER_GAP + FOOTER_H + PAD) * k);
+            tileSize = Math.max(0, (availGrid - gap * (ROWS - 1)) / ROWS);
+            gridH = tileSize * ROWS + gap * (ROWS - 1);
+            ph = maxH;
         }
-        rects[T_KAFE_SETTINGS].set(innerLeft, btnTop, innerRight, btnTop + BTN_H * k);
+        float left = w - pw - m;
+        float top = m;
+        panel.set(left, top, left + pw, top + ph);
+
+        float gridLeft = panel.left + PAD * k;
+        float gridTop = panel.top + (PAD + HEADER_H) * k;
+        for (int i = 0; i < TOTAL; i++) {
+            int row = i / COLS, col = i % COLS;
+            float tx = gridLeft + col * (tileSize + gap);
+            float ty = gridTop + row * (tileSize + gap);
+            rects[i].set(tx, ty, tx + tileSize, ty + tileSize);
+        }
         rebuildText();
     }
 
@@ -135,7 +145,7 @@ final class QuickSettingsPanel {
     }
 
     void open() {
-        if (open || titlePaint == null) return;
+        if (open || clockPaint == null) return;
         Context c = host.getContext();
         float iconPt = TILE_ICON_PT * k;
         Symbols.warm(c, "sunny", iconPt);
@@ -146,11 +156,9 @@ final class QuickSettingsPanel {
         Symbols.warm(c, "play", iconPt);
         Symbols.warm(c, "sparkles", iconPt);
         Symbols.warm(c, "tv_settings", iconPt);
-        Symbols.warm(c, "settings", 26 * k);
-        Symbols.warm(c, "chevron_right", 22 * k);
+        Symbols.warm(c, "settings", iconPt);
         open = true;
         index = 0;
-        lastCol = 0;
         refreshState();
         okDown = okHeld = backDown = menuDown = false;
         openAnim.target = 1;
@@ -192,23 +200,25 @@ final class QuickSettingsPanel {
 
     private void refreshState() {
         Context c = host.getContext();
+        long now = System.currentTimeMillis();
         themeMode = Prefs.theme();
         sleepMissing = Capabilities.missing(c, Capabilities.NEED_ADB);
         sleepLeft = sleepMissing == null ? SleepTimer.minutesLeft(c) : 0;
         airplayOn = !Config.LITE && Prefs.airplayEnabled();
-        cachedClock = Ui.clock(System.currentTimeMillis());
+        cachedClock = Ui.clock(now);
+        cachedDate = Ui.date(now);
         readNetwork(c);
         rebuildText();
     }
 
     private void rebuildText() {
         if (labelPaint == null || subPaint == null || hintPaint == null || panel.isEmpty()) return;
-        float padX = 22 * k, badgeR = 23 * k;
-        for (int i = 0; i < TILE_COUNT; i++) {
-            float tx = rects[i].left + padX + badgeR * 2 + 16 * k;
-            float maxTextW = Math.max(10 * k, rects[i].right - padX - tx);
-            cachedTitles[i] = TextUtils.ellipsize(tileTitle(i), labelPaint, maxTextW, TextUtils.TruncateAt.END).toString();
-            cachedSubs[i] = TextUtils.ellipsize(tileSub(i), subPaint, maxTextW, TextUtils.TruncateAt.END).toString();
+        for (int i = 0; i < TOTAL; i++) {
+            float maxW = Math.max(10 * k, rects[i].width() - 16 * k);
+            cachedTitles[i] = TextUtils.ellipsize(tileTitle(i), labelPaint, maxW, TextUtils.TruncateAt.END).toString();
+            String sub = tileSub(i);
+            cachedSubs[i] = sub.isEmpty() ? ""
+                    : TextUtils.ellipsize(sub, subPaint, maxW, TextUtils.TruncateAt.END).toString();
         }
         String hint = (index == T_SLEEP && sleepMissing == null)
                 ? (sleepLeft > 0 ? Ui.tr("OK to cycle · Hold OK to turn off · Back to close")
@@ -216,6 +226,10 @@ final class QuickSettingsPanel {
                 : Ui.tr("← or Back to close");
         float maxHintW = Math.max(10 * k, panel.width() - 2 * PAD * k);
         cachedHint = TextUtils.ellipsize(hint, hintPaint, maxHintW, TextUtils.TruncateAt.END).toString();
+        float clockW = cachedClock.isEmpty() ? 0 : clockPaint.measureText(cachedClock);
+        float maxHeaderW = Math.max(10 * k, panel.width() - 2 * PAD * k - clockW - 16 * k);
+        cachedHeaderTitle = TextUtils.ellipsize(Ui.tr("Quick Settings"), headerTitlePaint, maxHeaderW,
+                TextUtils.TruncateAt.END).toString();
     }
 
     private void readNetwork(Context c) {
@@ -254,34 +268,15 @@ final class QuickSettingsPanel {
     }
 
     private void move(int dx, int dy) {
-        int next = index;
-        if (dx < 0) {
-            if (index == T_KAFE_SETTINGS || index % 2 == 0) {
-                close(false);
-                host.click.move();
-                return;
-            }
-            next = index - 1;
-            lastCol = 0;
-        } else if (dx > 0) {
-            if (index < TILE_COUNT && index % 2 == 0) {
-                next = index + 1;
-                lastCol = 1;
-            }
-        } else if (dy < 0) {
-            if (index == T_KAFE_SETTINGS) {
-                next = 6 + lastCol;
-            } else if (index >= 2) {
-                next = index - 2;
-            }
-        } else if (dy > 0) {
-            if (index >= 6 && index < TILE_COUNT) {
-                lastCol = index % 2;
-                next = T_KAFE_SETTINGS;
-            } else if (index < 6) {
-                next = index + 2;
-            }
+        int row = index / COLS, col = index % COLS;
+        if (dx < 0 && col == 0) {
+            close(false);
+            host.click.move();
+            return;
         }
+        int nc = Math.max(0, Math.min(COLS - 1, col + dx));
+        int nr = Math.max(0, Math.min(ROWS - 1, row + dy));
+        int next = nr * COLS + nc;
         if (next == index) return;
         index = next;
         rebuildText();
@@ -381,13 +376,13 @@ final class QuickSettingsPanel {
             case T_NETWORK: {
                 close(true);
                 host.click.open();
-                openSystemSettings(Settings.ACTION_WIFI_SETTINGS, Ui.tr("Network"));
+                openNetworkSettings();
                 break;
             }
             case T_BLUETOOTH: {
                 close(true);
                 host.click.open();
-                openSystemSettings(Settings.ACTION_BLUETOOTH_SETTINGS, Ui.tr("Bluetooth"));
+                openBluetoothSettings();
                 break;
             }
             case T_CLOSE_APPS: {
@@ -419,20 +414,35 @@ final class QuickSettingsPanel {
         }
     }
 
-    private void openSystemSettings(String action, String label) {
-        Context c = host.getContext();
-        Intent primary = new Intent(action).addFlags(Intent.FLAG_ACTIVITY_NEW_TASK);
+    private boolean tryStart(Intent intent) {
         try {
-            if (primary.resolveActivity(c.getPackageManager()) != null) {
-                c.startActivity(primary);
-                return;
-            }
+            intent.addFlags(Intent.FLAG_ACTIVITY_NEW_TASK);
+            host.getContext().startActivity(intent);
+            return true;
         } catch (RuntimeException ignored) {
+            return false;
         }
-        try {
-            c.startActivity(new Intent(Settings.ACTION_SETTINGS).addFlags(Intent.FLAG_ACTIVITY_NEW_TASK));
-        } catch (RuntimeException e) {
-            host.showToast(Ui.trf("Couldn't open {app}.", "app", label));
+    }
+
+    private void openBluetoothSettings() {
+        if (tryStart(new Intent(Settings.ACTION_BLUETOOTH_SETTINGS).setPackage("com.android.tv.settings"))) return;
+        if (tryStart(new Intent(Settings.ACTION_BLUETOOTH_SETTINGS))) return;
+        if (tryStart(new Intent("com.android.tv.settings.ACCESSORIES"))) return;
+        if (tryStart(new Intent().setComponent(new ComponentName("com.android.tv.settings",
+                "com.android.tv.settings.accessories.AddAccessoryActivity")))) return;
+        if (tryStart(new Intent(Settings.ACTION_SETTINGS).setPackage("com.android.tv.settings"))) return;
+        if (!tryStart(new Intent(Settings.ACTION_SETTINGS))) {
+            host.showToast(Ui.trf("Couldn't open {app}.", "app", Ui.tr("Bluetooth")));
+        }
+    }
+
+    private void openNetworkSettings() {
+        if (tryStart(new Intent(Settings.ACTION_WIFI_SETTINGS).setPackage("com.android.tv.settings"))) return;
+        if (tryStart(new Intent(Settings.ACTION_WIFI_SETTINGS))) return;
+        if (tryStart(new Intent(Settings.ACTION_WIRELESS_SETTINGS))) return;
+        if (tryStart(new Intent(Settings.ACTION_SETTINGS).setPackage("com.android.tv.settings"))) return;
+        if (!tryStart(new Intent(Settings.ACTION_SETTINGS))) {
+            host.showToast(Ui.trf("Couldn't open {app}.", "app", Ui.tr("Network")));
         }
     }
 
@@ -526,7 +536,7 @@ final class QuickSettingsPanel {
             case T_SLEEP:
                 return sleepMissing != null ? Ui.tr("Unavailable")
                         : sleepLeft == 0 ? Ui.tr("Off")
-                        : Ui.trf("{time} left", "time", SleepTimer.duration(sleepLeft));
+                        : SleepTimer.duration(sleepLeft);
             case T_AIRPLAY:
                 return Config.LITE ? Ui.tr("Unavailable")
                         : airplayOn ? Ui.tr("On") : Ui.tr("Off");
@@ -535,7 +545,7 @@ final class QuickSettingsPanel {
             case T_BLUETOOTH: return Ui.tr("Accessories");
             case T_CLOSE_APPS: return closingBusy ? Ui.tr("Closing…") : Ui.tr("Free memory");
             case T_TV_SETTINGS: return Ui.tr("System");
-            default: return "";
+            default: return "Kafe TV";
         }
     }
 
@@ -575,7 +585,6 @@ final class QuickSettingsPanel {
     void a11yFocus(int i) {
         if (i >= 0 && i < TOTAL && i != index) {
             index = i;
-            if (i < TILE_COUNT) lastCol = i % 2;
             rebuildText();
             layer.invalidate();
             host.click.move();
@@ -584,122 +593,130 @@ final class QuickSettingsPanel {
 
     void draw(Canvas c, RectF screen, Paint fill, Paint border, Paint shadowDeep, Shadows shadows, float deepBlur) {
         float v = openAnim.value, a = Ui.clamp(v);
-        if (a <= 0.004f || titlePaint == null) return;
+        if (a <= 0.004f || clockPaint == null) return;
+
+        // Subtle backdrop dim
         fill.setShader(null);
-        fill.setColor(Ui.alpha(host.tone(0x38000000, 0x80000000), a));
+        fill.setColor(Ui.alpha(host.tone(0x2E000000, 0x6E000000), a));
         c.drawRect(screen, fill);
 
-        float r = R * k, slide = (1 - v) * 64 * k;
+        float r = R * k, slide = (1 - v) * 56 * k;
         c.save();
         c.translate(slide, 0);
 
+        // Panel shadow
         tmp.set(panel);
         tmp.offset(0, 18 * k);
-        shadowDeep.setColor(Ui.alpha(0xFF000000, host.tone(0.22f, 0.5f) * a));
+        shadowDeep.setColor(Ui.alpha(0xFF000000, host.tone(0.24f, 0.56f) * a));
         shadows.draw(c, tmp, r, deepBlur, shadowDeep);
 
-        int bgColor = host.tone(0xF5F5F5F7, 0xF51C1C1E);
-        int bgStroke = host.tone(0x22000000, 0x26FFFFFF);
-        int surface = host.tone(0xFFE5E5EA, 0xFF2C2C2E);
-        int activeSurface = host.tone(0xFF007AFF, 0xFF0A84FF);
-        int focusSurface = host.tone(0xFFFFFFFF, 0xFFF5F5F7);
-        int focusStroke = host.tone(0x29000000, 0x00000000);
-        int ink = host.tone(0xFF1D1D1F, 0xFFF5F5F7);
-        int dim = host.tone(0xFF6E6E73, 0xFF98989D);
+        // Apple tvOS Control Center palette
+        int bgColor = host.tone(0xECF5F5F7, 0xEB1C1C1E);
+        int bgStroke = host.tone(0x24000000, 0x2EFFFFFF);
+        int tileGlass = host.tone(0x14000000, 0x26FFFFFF);
+        int tileBorder = host.tone(0x14000000, 0x1FFFFFFF);
+        int activeBg = host.tone(0xFF007AFF, 0xFF0A84FF);
+        int focusBg = 0xFFFFFFFF;
+        int focusStroke = host.tone(0x26000000, 0x00000000);
+        int ink = host.tone(0xFF1D1D1F, 0xFFFFFFFF);
+        int dim = host.tone(0xFF5A5A60, 0xCCFFFFFF);
         int focusInk = 0xFF1D1D1F;
-        int focusDim = host.tone(0xFF6E6E73, 0xFF55555C);
+        int focusDim = 0xFF636366;
 
         fill.setColor(Ui.alpha(bgColor, a));
         c.drawRoundRect(panel, r, r, fill);
         border.setColor(Ui.alpha(bgStroke, a));
         c.drawRoundRect(panel, r, r, border);
 
-        // Header: sliders icon + title left, clock right
-        float hx = panel.left + PAD * k, hcy = panel.top + (PAD + 22) * k;
-        drawTuneIcon(c, hx + 14 * k, hcy, 13 * k, Ui.alpha(ink, a));
-        titlePaint.setColor(Ui.alpha(ink, a));
-        c.drawText(Ui.tr("Quick Settings"), hx + 42 * k, hcy + Ui.halfCap(titlePaint), titlePaint);
+        // Header: tvOS-style clock + date left, subtle title right
+        float hx = panel.left + PAD * k;
+        float hy = panel.top + PAD * k;
         if (!cachedClock.isEmpty()) {
-            clockPaint.setColor(Ui.alpha(dim, a));
-            c.drawText(cachedClock, panel.right - PAD * k, hcy + Ui.halfCap(clockPaint), clockPaint);
+            clockPaint.setColor(Ui.alpha(ink, a));
+            c.drawText(cachedClock, hx, hy + 46 * k, clockPaint);
         }
+        if (!cachedDate.isEmpty()) {
+            datePaint.setColor(Ui.alpha(dim, a));
+            c.drawText(cachedDate, hx, hy + 78 * k, datePaint);
+        }
+        headerTitlePaint.setColor(Ui.alpha(dim, a));
+        c.drawText(cachedHeaderTitle, panel.right - PAD * k, hy + 26 * k, headerTitlePaint);
 
-        // Divider
-        float divY = panel.top + (PAD + HEADER_H - 18) * k;
+        // Subtle divider
+        float divY = panel.top + (PAD + HEADER_H - 14) * k;
         fill.setColor(Ui.alpha(bgStroke, a));
         c.drawRect(hx, divY, panel.right - PAD * k, divY + Math.max(1, k), fill);
 
+        // 3x3 compact control grid: draw unfocused tiles first so focused tile renders on top
         Context ctx = host.getContext();
         float tr = TILE_R * k;
-        for (int i = 0; i < TILE_COUNT; i++) {
-            RectF tile = rects[i];
-            boolean focused = index == i;
-            boolean active = tileActive(i);
-            boolean dimmed = tileDimmed(i);
-            float tileAlpha = dimmed && !focused ? a * 0.55f : a;
-
-            c.save();
-            if (focused) c.scale(1.028f, 1.028f, tile.centerX(), tile.centerY());
-            int cardBg = focused ? focusSurface : active ? activeSurface : surface;
-            fill.setColor(Ui.alpha(cardBg, tileAlpha));
-            c.drawRoundRect(tile, tr, tr, fill);
-            if (focused && (focusStroke >>> 24) != 0) {
-                border.setColor(Ui.alpha(focusStroke, a));
-                c.drawRoundRect(tile, tr, tr, border);
+        for (int i = 0; i < TOTAL; i++) {
+            if (i != index) {
+                drawTile(ctx, c, i, false, a, tr, fill, border, shadowDeep, shadows,
+                        tileGlass, tileBorder, activeBg, focusBg, focusStroke, ink, dim, focusInk, focusDim);
             }
-
-            int fg = focused ? focusInk : active ? 0xFFFFFFFF : ink;
-            int sg = focused ? focusDim : active ? 0xD9FFFFFF : dim;
-            int iconColor = focused && active ? activeSurface : fg;
-
-            float padX = 22 * k;
-            float badgeR = 23 * k;
-            float icx = tile.left + padX + badgeR;
-            float icy = tile.centerY();
-
-            // Subtle circular badge behind icon
-            int badgeColor = focused
-                    ? (active ? Ui.alpha(activeSurface, 0.14f * tileAlpha) : Ui.alpha(0xFF000000, 0.06f * tileAlpha))
-                    : active ? Ui.alpha(0xFFFFFFFF, 0.22f * tileAlpha)
-                    : host.tone(Ui.alpha(0xFF000000, 0.06f * tileAlpha), Ui.alpha(0xFFFFFFFF, 0.09f * tileAlpha));
-            fill.setColor(badgeColor);
-            c.drawCircle(icx, icy, badgeR, fill);
-
-            drawTileIcon(ctx, c, i, icx, icy, Ui.alpha(iconColor, tileAlpha));
-
-            float tx = icx + badgeR + 16 * k;
-            labelPaint.setColor(Ui.alpha(fg, tileAlpha));
-            subPaint.setColor(Ui.alpha(sg, tileAlpha));
-            String title = cachedTitles[i];
-            String sub = cachedSubs[i];
-            if (title != null) c.drawText(title, tx, icy - 4 * k, labelPaint);
-            if (sub != null) c.drawText(sub, tx, icy + 23 * k, subPaint);
-            c.restore();
+        }
+        if (index >= 0 && index < TOTAL) {
+            drawTile(ctx, c, index, true, a, tr, fill, border, shadowDeep, shadows,
+                    tileGlass, tileBorder, activeBg, focusBg, focusStroke, ink, dim, focusInk, focusDim);
         }
 
-        // Footer wide button: Kafe TV Settings
-        RectF btn = rects[T_KAFE_SETTINGS];
-        boolean btnFocused = index == T_KAFE_SETTINGS;
-        c.save();
-        if (btnFocused) c.scale(1.018f, 1.018f, btn.centerX(), btn.centerY());
-        fill.setColor(Ui.alpha(btnFocused ? focusSurface : surface, a));
-        c.drawRoundRect(btn, tr, tr, fill);
-        if (btnFocused && (focusStroke >>> 24) != 0) {
-            border.setColor(Ui.alpha(focusStroke, a));
-            c.drawRoundRect(btn, tr, tr, border);
-        }
-        int btnInk = btnFocused ? focusInk : ink;
-        int btnDim = btnFocused ? focusDim : dim;
-        Symbols.draw(ctx, c, "settings", btn.left + 38 * k, btn.centerY(), 26 * k, Ui.alpha(btnInk, a));
-        btnPaint.setColor(Ui.alpha(btnInk, a));
-        c.drawText(Ui.tr("Kafe TV Settings"), btn.left + 68 * k, btn.centerY() + Ui.halfCap(btnPaint), btnPaint);
-        Symbols.draw(ctx, c, "chevron_right", btn.right - 34 * k, btn.centerY(), 22 * k, Ui.alpha(btnDim, a));
-        c.restore();
-
-        // Hint line
+        // Bottom hint
         hintPaint.setColor(Ui.alpha(dim, a));
-        c.drawText(cachedHint, hx, panel.bottom - PAD * k + 6 * k, hintPaint);
+        c.drawText(cachedHint, panel.centerX(), panel.bottom - PAD * k + 2 * k, hintPaint);
 
+        c.restore();
+    }
+
+    private void drawTile(Context ctx, Canvas c, int i, boolean focused, float a, float tr,
+            Paint fill, Paint border, Paint shadowDeep, Shadows shadows,
+            int tileGlass, int tileBorder, int activeBg, int focusBg, int focusStroke,
+            int ink, int dim, int focusInk, int focusDim) {
+        RectF tile = rects[i];
+        boolean active = tileActive(i);
+        boolean dimmed = tileDimmed(i);
+        float ta = dimmed && !focused ? a * 0.52f : a;
+
+        c.save();
+        if (focused) c.scale(1.06f, 1.06f, tile.centerX(), tile.centerY());
+
+        if (focused) {
+            tmp.set(tile);
+            tmp.offset(0, 8 * k);
+            shadowDeep.setColor(Ui.alpha(0xFF000000, host.tone(0.18f, 0.42f) * a));
+            shadows.draw(c, tmp, tr, 14 * k, shadowDeep);
+        }
+
+        int cardBg = focused ? focusBg : active ? activeBg : tileGlass;
+        fill.setColor(Ui.alpha(cardBg, ta));
+        c.drawRoundRect(tile, tr, tr, fill);
+
+        if (focused && (focusStroke >>> 24) != 0) {
+            border.setColor(Ui.alpha(focusStroke, a));
+            c.drawRoundRect(tile, tr, tr, border);
+        } else if (!focused && !active) {
+            border.setColor(Ui.alpha(tileBorder, ta));
+            c.drawRoundRect(tile, tr, tr, border);
+        }
+
+        // Crisp 100% pure white (dark mode) or dark ink (light mode) — no faded circle behind
+        int iconColor = focused ? (active ? activeBg : focusInk)
+                : active ? 0xFFFFFFFF : ink;
+        int fg = focused ? focusInk : active ? 0xFFFFFFFF : ink;
+        int sg = focused ? focusDim : active ? 0xE6FFFFFF : dim;
+
+        float cx = tile.centerX();
+        float icy = tile.top + tile.height() * 0.37f;
+        drawTileIcon(ctx, c, i, cx, icy, Ui.alpha(iconColor, ta));
+
+        labelPaint.setColor(Ui.alpha(fg, ta));
+        String title = cachedTitles[i];
+        String sub = cachedSubs[i];
+        if (title != null) c.drawText(title, cx, tile.bottom - 34 * k, labelPaint);
+        if (sub != null && !sub.isEmpty()) {
+            subPaint.setColor(Ui.alpha(sg, ta));
+            c.drawText(sub, cx, tile.bottom - 14 * k, subPaint);
+        }
         c.restore();
     }
 
@@ -721,11 +738,11 @@ final class QuickSettingsPanel {
                 Symbols.draw(ctx, c, "play", cx, cy, iconPt, color);
                 break;
             case T_NETWORK:
-                if (netState == NET_ETHERNET) drawEthernetIcon(c, cx, cy, 11 * k, color);
-                else drawWifiIcon(c, cx, cy, 12 * k, color, netState == NET_OFFLINE);
+                if (netState == NET_ETHERNET) drawEthernetIcon(c, cx, cy, 16 * k, color);
+                else drawWifiIcon(c, cx, cy, 17 * k, color, netState == NET_OFFLINE);
                 break;
             case T_BLUETOOTH:
-                drawBluetoothIcon(c, cx, cy, 11 * k, color);
+                drawBluetoothIcon(c, cx, cy, 15 * k, color);
                 break;
             case T_CLOSE_APPS:
                 Symbols.draw(ctx, c, "sparkles", cx, cy, iconPt, color);
@@ -733,62 +750,51 @@ final class QuickSettingsPanel {
             case T_TV_SETTINGS:
                 Symbols.draw(ctx, c, "tv_settings", cx, cy, iconPt, color);
                 break;
+            case T_KAFE_SETTINGS:
+                Symbols.draw(ctx, c, "settings", cx, cy, iconPt, color);
+                break;
         }
-    }
-
-    private void drawTuneIcon(Canvas c, float cx, float cy, float r, int color) {
-        iconStroke.setColor(color);
-        iconStroke.setStrokeWidth(Math.max(1.8f, 2.5f * k));
-        iconFill.setColor(color);
-        float y1 = cy - r * 0.55f, y2 = cy, y3 = cy + r * 0.55f;
-        float lx = cx - r, rx = cx + r;
-        c.drawLine(lx, y1, rx, y1, iconStroke);
-        c.drawLine(lx, y2, rx, y2, iconStroke);
-        c.drawLine(lx, y3, rx, y3, iconStroke);
-        c.drawCircle(cx - r * 0.35f, y1, r * 0.22f, iconFill);
-        c.drawCircle(cx + r * 0.38f, y2, r * 0.22f, iconFill);
-        c.drawCircle(cx - r * 0.15f, y3, r * 0.22f, iconFill);
     }
 
     private void drawWifiIcon(Canvas c, float cx, float cy, float r, int color, boolean offline) {
         iconStroke.setColor(color);
-        iconStroke.setStrokeWidth(Math.max(1.8f, 2.3f * k));
+        iconStroke.setStrokeWidth(Math.max(2.6f, 3.2f * k));
         iconFill.setColor(color);
-        float by = cy + r * 0.58f;
-        c.drawCircle(cx, by, r * 0.15f, iconFill);
+        float by = cy + r * 0.56f;
+        c.drawCircle(cx, by, r * 0.16f, iconFill);
         for (int i = 1; i <= 3; i++) {
-            float rad = r * (0.38f * i + 0.06f);
+            float rad = r * (0.39f * i + 0.06f);
             tmp.set(cx - rad, by - rad, cx + rad, by + rad);
             c.drawArc(tmp, -135, 90, false, iconStroke);
         }
         if (offline) {
-            c.drawLine(cx - r * 0.8f, cy - r * 0.7f, cx + r * 0.8f, cy + r * 0.7f, iconStroke);
+            c.drawLine(cx - r * 0.78f, cy - r * 0.68f, cx + r * 0.78f, cy + r * 0.68f, iconStroke);
         }
     }
 
     private void drawEthernetIcon(Canvas c, float cx, float cy, float r, int color) {
         iconStroke.setColor(color);
-        iconStroke.setStrokeWidth(Math.max(1.6f, 2.2f * k));
+        iconStroke.setStrokeWidth(Math.max(2.4f, 3.0f * k));
         tmp.set(cx - r * 0.85f, cy - r * 0.7f, cx + r * 0.85f, cy + r * 0.7f);
         c.drawRoundRect(tmp, r * 0.22f, r * 0.22f, iconStroke);
         iconFill.setColor(color);
-        float py = cy + r * 0.25f;
+        float py = cy + r * 0.26f;
         for (int i = -1; i <= 1; i++) {
-            c.drawCircle(cx + i * r * 0.36f, py, r * 0.11f, iconFill);
+            c.drawCircle(cx + i * r * 0.36f, py, r * 0.12f, iconFill);
         }
-        c.drawLine(cx, cy - r * 0.35f, cx, cy - r * 0.05f, iconStroke);
+        c.drawLine(cx, cy - r * 0.36f, cx, cy - r * 0.04f, iconStroke);
     }
 
     private void drawBluetoothIcon(Canvas c, float cx, float cy, float r, int color) {
         iconStroke.setColor(color);
-        iconStroke.setStrokeWidth(Math.max(1.8f, 2.2f * k));
+        iconStroke.setStrokeWidth(Math.max(2.6f, 3.2f * k));
         iconPath.reset();
-        iconPath.moveTo(cx - r * 0.45f, cy - r * 0.42f);
+        iconPath.moveTo(cx - r * 0.46f, cy - r * 0.42f);
         iconPath.lineTo(cx + r * 0.48f, cy + r * 0.42f);
         iconPath.lineTo(cx, cy + r * 0.88f);
         iconPath.lineTo(cx, cy - r * 0.88f);
         iconPath.lineTo(cx + r * 0.48f, cy - r * 0.42f);
-        iconPath.lineTo(cx - r * 0.45f, cy + r * 0.42f);
+        iconPath.lineTo(cx - r * 0.46f, cy + r * 0.42f);
         c.drawPath(iconPath, iconStroke);
     }
 }
