@@ -66,7 +66,7 @@ final class HomeView extends ViewGroup implements Choreographer.FrameCallback, H
     static final int L_INK = 0xFF1D1D1F, L_DIM = 0xFF6E6E73, L_FAINT = 0xFF8E8E93;
     private static final long TOAST_MS = 6000, FADE_MS = 800;
     private static final float SHADOW_BLUR = 26, DEEP_BLUR = 30;
-    private static final int SKY = 0, HERO = 1, STATUS = 2, PLATTER = 3, TILES = 4, DRAWER = 5, SHEET = 6, TOAST = 7, MENU = 8, NOTIF = 9;
+    private static final int SKY = 0, HERO = 1, STATUS = 2, PLATTER = 3, TILES = 4, DRAWER = 5, SHEET = 6, TOAST = 7, MENU = 8, NOTIF = 9, QUICK = 10;
     private static final int Z_SHELF = 2, Z_DRAWER = 3, Z_TOP = 4, Z_CARDS = 5;
     private static final ExecutorService LOADER = Executors.newSingleThreadExecutor();
     /** Dedicated thread for Continue Watching queries so they never wait behind HomeApps / PackageManager scans. */
@@ -105,11 +105,12 @@ final class HomeView extends ViewGroup implements Choreographer.FrameCallback, H
         }
     });
     private final RectF a11yRect = new RectF();
-    private final Layer sky, heroLayer, status, platter, tiles, drawerLayer, sheetLayer, toastLayer, menuLayer, notifLayer;
+    private final Layer sky, heroLayer, status, platter, tiles, drawerLayer, sheetLayer, toastLayer, menuLayer, notifLayer, quickLayer;
     private final HomeDrawer drawer;
     private final AllAppsSheet sheet;
     private final ContextMenuPanel menuPanel;
     private final NotificationPanel notifPanel;
+    private final QuickSettingsPanel quickPanel;
     private int zone = Z_SHELF;
 
     // Night look: darker from sunset to sunrise, with a 2 s transition.
@@ -260,6 +261,7 @@ final class HomeView extends ViewGroup implements Choreographer.FrameCallback, H
                 case SHEET: sheet.draw(c, shadows, shadow, sheen, veil, border, rim, SHADOW_BLUR * s); break;
                 case MENU: menuPanel.draw(c, screen, fill, border, shadowDeep, shadows, DEEP_BLUR * s); break;
                 case NOTIF: notifPanel.draw(c, screen, fill, border, shadowDeep, shadows, DEEP_BLUR * s); break;
+                case QUICK: quickPanel.draw(c, screen, fill, border, shadowDeep, shadows, DEEP_BLUR * s); break;
                 default: drawToast(c); break;
             }
             scene.setOffset(0, 0);
@@ -327,15 +329,17 @@ final class HomeView extends ViewGroup implements Choreographer.FrameCallback, H
         toastLayer = new Layer(a, TOAST);
         menuLayer = new Layer(a, MENU);
         notifLayer = new Layer(a, NOTIF);
+        quickLayer = new Layer(a, QUICK);
         drawer = new HomeDrawer(this, data);
         sheet = new AllAppsSheet(this);
         menuPanel = new ContextMenuPanel(this, menuLayer);
         notifPanel = new NotificationPanel(this, ui, notifLayer);
+        quickPanel = new QuickSettingsPanel(this, quickLayer);
 
         for (View v : new View[] {heroLayer, status, platter, tiles, drawerLayer, sheetLayer}) {
             v.setLayerType(Ui.LEGACY ? LAYER_TYPE_NONE : LAYER_TYPE_HARDWARE, null);
         }
-        for (View v : new View[] {sky, heroLayer, status, platter, tiles, drawerLayer, sheetLayer, menuLayer, notifLayer, toastLayer}) {
+        for (View v : new View[] {sky, heroLayer, status, platter, tiles, drawerLayer, sheetLayer, menuLayer, notifLayer, quickLayer, toastLayer}) {
             v.setImportantForAccessibility(IMPORTANT_FOR_ACCESSIBILITY_NO);
             addView(v);
         }
@@ -343,6 +347,7 @@ final class HomeView extends ViewGroup implements Choreographer.FrameCallback, H
         drawerLayer.setVisibility(INVISIBLE);
         menuLayer.setVisibility(INVISIBLE);
         notifLayer.setVisibility(INVISIBLE);
+        quickLayer.setVisibility(INVISIBLE);
         sheetLayer.setVisibility(INVISIBLE);
         for (int i = 0; i < topFocus.length; i++) {
             topFocus[i] = new Spring(0.26f, 0.85f, 0);
@@ -427,6 +432,7 @@ final class HomeView extends ViewGroup implements Choreographer.FrameCallback, H
         okHeld = holdArmed = false;
         menuPanel.close(true);
         notifPanel.close(true);
+        quickPanel.close(true);
         Choreographer.getInstance().removeFrameCallback(this);
         handler.removeCallbacks(tick);
         handler.removeCallbacks(reloadSoon);
@@ -476,6 +482,7 @@ final class HomeView extends ViewGroup implements Choreographer.FrameCallback, H
         cancelReorder(!animated);
         menuPanel.close(!animated);
         notifPanel.close(!animated);
+        quickPanel.close(!animated);
         zone = Z_SHELF;
         shelfIndex = 0;
         cardIndex = 0;
@@ -500,6 +507,23 @@ final class HomeView extends ViewGroup implements Choreographer.FrameCallback, H
     void onUnreadChanged() {
         statusDirty = true;
         status.invalidate();
+    }
+
+    void onThemeChanged() {
+        checkNight(true);
+        wake();
+    }
+
+    void onSleepChanged() {
+        updateSleep();
+        status.invalidate();
+        wake();
+    }
+
+    void openItemFromPanel(HomeApps.Item it, RectF r) {
+        boolean opened = HomeApps.open(activity, it, this, Math.round(r.left), Math.round(r.top),
+                Math.round(r.width()), Math.round(r.height()));
+        if (!opened) showToast(Ui.trf("Couldn't open {app}.", "app", it.label));
     }
 
     private void setLightButtons(List<HomeApps.Item> list) {
@@ -585,6 +609,7 @@ final class HomeView extends ViewGroup implements Choreographer.FrameCallback, H
         measure(sheetLayer, width, height);
         measure(menuLayer, width, height);
         measure(notifLayer, width, height);
+        measure(quickLayer, width, height);
         measure(toastLayer, width, Math.round(220 * kk));
         setMeasuredDimension(width, height);
     }
@@ -605,6 +630,7 @@ final class HomeView extends ViewGroup implements Choreographer.FrameCallback, H
         sheetLayer.layout(0, 0, width, height);
         menuLayer.layout(0, 0, width, height);
         notifLayer.layout(0, 0, width, height);
+        quickLayer.layout(0, 0, width, height);
         sheetLayer.setPivotX(width / 2f);
         sheetLayer.setPivotY(height / 2f);
         place(toastLayer, 0, 0);
@@ -669,6 +695,7 @@ final class HomeView extends ViewGroup implements Choreographer.FrameCallback, H
         sheet.makePaints(w, h, s);
         menuPanel.makePaints(w, h, s);
         notifPanel.makePaints(w, h, k, s);
+        quickPanel.makePaints(w, h, k, s);
         shadow.setMaskFilter(new BlurMaskFilter(SHADOW_BLUR * s, BlurMaskFilter.Blur.NORMAL));
         shadowDeep.setMaskFilter(new BlurMaskFilter(DEEP_BLUR * s, BlurMaskFilter.Blur.NORMAL));
         border.setStyle(Paint.Style.STROKE);
@@ -702,6 +729,7 @@ final class HomeView extends ViewGroup implements Choreographer.FrameCallback, H
         boolean nightMoving = tickNight(up);
         boolean menuMoving = menuPanel.step(dt, nightMoving);
         boolean notifMoving = notifPanel.step(dt, nightMoving);
+        boolean quickMoving = quickPanel.step(dt, nightMoving);
 
         boolean drawerStep = drawerMoving || drawerWasMoving;
         if (drawerStep || sheetMoving || motionDirty) updateMotion();
@@ -717,10 +745,11 @@ final class HomeView extends ViewGroup implements Choreographer.FrameCallback, H
         if (updateClock()) {
             status.invalidate();
             heroLayer.invalidate();
+            quickPanel.onMinuteTick();
         }
 
         boolean busy = tilesMoving || heroMoving || drawerItemsMoving || gridMoving || drawerMoving || cueMoving
-                || menuMoving || notifMoving || sheetMoving || toastFading || bgFading || nightMoving || !toasts.isEmpty();
+                || menuMoving || notifMoving || quickMoving || sheetMoving || toastFading || bgFading || nightMoving || !toasts.isEmpty();
         idle = !busy;
         if (busy) {
             Choreographer.getInstance().postFrameCallback(this);
@@ -1615,6 +1644,7 @@ final class HomeView extends ViewGroup implements Choreographer.FrameCallback, H
         wake();
         if (menuPanel.open) return menuPanel.onKey(e);
         if (notifPanel.open) return notifPanel.onKey(e);
+        if (quickPanel.open) return quickPanel.onKey(e);
         boolean down = e.getAction() == KeyEvent.ACTION_DOWN;
         if (reordering) return reorderKey(e, down);
         int code = e.getKeyCode();
@@ -1655,6 +1685,9 @@ final class HomeView extends ViewGroup implements Choreographer.FrameCallback, H
                     if (okDown && !okHeld && !e.isCanceled() && spoken.keyClick()) activate();
                     okDown = okHeld = false;
                 }
+                return true;
+            case KeyEvent.KEYCODE_MENU:
+                if (down && e.getRepeatCount() == 0 && !sheet.open) quickPanel.open();
                 return true;
             case KeyEvent.KEYCODE_SETTINGS:
             case KeyEvent.KEYCODE_NOTIFICATION:
@@ -1753,6 +1786,10 @@ final class HomeView extends ViewGroup implements Choreographer.FrameCallback, H
             notifPanel.pick();
             return;
         }
+        if (quickPanel.open) {
+            quickPanel.pick();
+            return;
+        }
         HomeApps.Item it;
         RectF r;
         if (!sheet.open && zone == WIDGETS) return;
@@ -1802,8 +1839,12 @@ final class HomeView extends ViewGroup implements Choreographer.FrameCallback, H
             notifPanel.open();
             return;
         }
+        if (it.kind == HomeApps.SETTINGS && zone == Z_TOP) {
+            quickPanel.open();
+            return;
+        }
         if (it.kind == HomeApps.CLOSE_APPS) {
-            closeOpenApps();
+            closeOpenApps(true);
             return;
         }
         if (it.kind == HomeApps.INPUTS) {
@@ -1828,15 +1869,17 @@ final class HomeView extends ViewGroup implements Choreographer.FrameCallback, H
         if (!opened) showToast(Ui.trf("Couldn't open {app}.", "app", it.label));
     }
 
-    private void closeOpenApps() {
+    void closeOpenApps(boolean closeDrawerFirst) {
         if (closingApps) return;
         closingApps = true;
-        closeDrawer();
+        quickPanel.setClosingApps(true);
+        if (closeDrawerFirst) closeDrawer();
         final Context app = getContext().getApplicationContext();
         LOADER.execute(() -> {
             final int count = HomeApps.closeOpenApps(app);
             handler.post(() -> {
                 closingApps = false;
+                quickPanel.setClosingApps(false);
                 showToast(count > 0 ? Ui.trf("Closed {n} app(s).", "n", String.valueOf(count))
                         : Ui.tr("Background apps closed."));
             });
@@ -1846,6 +1889,10 @@ final class HomeView extends ViewGroup implements Choreographer.FrameCallback, H
     // MARK: - Holding OK & Context menu callbacks
 
     private void hold() {
+        if (quickPanel.open) {
+            if (quickPanel.index == QuickSettingsPanel.T_SLEEP) quickPanel.holdSleep();
+            return;
+        }
         if (sheet.open) {
             if (!sheet.canToggleShelf(sheet.index)) return;
             handler.removeCallbacks(holdStart);
@@ -2189,7 +2236,7 @@ final class HomeView extends ViewGroup implements Choreographer.FrameCallback, H
 
     // MARK: - TalkBack (Spoken)
 
-    private static final int WIDGETS = 8, GRID = 9, MENU_ITEMS = 10, NOTIF_ITEMS = 11;
+    private static final int WIDGETS = 8, GRID = 9, MENU_ITEMS = 10, NOTIF_ITEMS = 11, QUICK_ITEMS = 12;
 
     static int a11yId(int group, int index) {
         return group * 1000 + index + 1;
@@ -2200,6 +2247,10 @@ final class HomeView extends ViewGroup implements Choreographer.FrameCallback, H
     }
 
     private void a11yItems(List<Integer> out) {
+        if (quickPanel.open) {
+            quickPanel.a11yItems(QUICK_ITEMS, out);
+            return;
+        }
         if (notifPanel.open) {
             notifPanel.a11yItems(NOTIF_ITEMS, out);
             return;
@@ -2227,6 +2278,7 @@ final class HomeView extends ViewGroup implements Choreographer.FrameCallback, H
     private String a11yText(int id) {
         int group = (id - 1) / 1000, i = (id - 1) % 1000;
         switch (group) {
+            case QUICK_ITEMS: return quickPanel.a11yText(i);
             case NOTIF_ITEMS: return notifPanel.a11yText(i);
             case MENU_ITEMS: return menuPanel.a11yText(i);
             case GRID: return sheet.a11yText(i);
@@ -2258,6 +2310,10 @@ final class HomeView extends ViewGroup implements Choreographer.FrameCallback, H
         int group = (id - 1) / 1000, i = (id - 1) % 1000;
         float dy;
         switch (group) {
+            case QUICK_ITEMS:
+                if (!quickPanel.a11yBounds(i, a11yRect)) return false;
+                dy = 0;
+                break;
             case NOTIF_ITEMS:
                 if (!notifPanel.a11yBounds(i, a11yRect)) return false;
                 dy = 0;
@@ -2314,6 +2370,7 @@ final class HomeView extends ViewGroup implements Choreographer.FrameCallback, H
 
     private boolean a11yHolds(int id) {
         int group = (id - 1) / 1000, i = (id - 1) % 1000;
+        if (group == QUICK_ITEMS) return i == QuickSettingsPanel.T_SLEEP;
         if (group == GRID) return sheet.canToggleShelf(i);
         if (group == Z_SHELF) {
             return !reordering && !menuPanel.open && !sheet.open && !drawer.open && i < shelf.size()
@@ -2323,6 +2380,7 @@ final class HomeView extends ViewGroup implements Choreographer.FrameCallback, H
     }
 
     private int a11yFocused() {
+        if (quickPanel.open) return quickPanel.a11yFocused(QUICK_ITEMS);
         if (notifPanel.open) return notifPanel.a11yFocused(NOTIF_ITEMS);
         if (menuPanel.open) return menuPanel.a11yFocused(MENU_ITEMS);
         if (sheet.open) return sheet.a11yFocused(GRID);
@@ -2346,6 +2404,10 @@ final class HomeView extends ViewGroup implements Choreographer.FrameCallback, H
     private void a11yFocus(int id) {
         wake();
         int group = (id - 1) / 1000, i = (id - 1) % 1000;
+        if (quickPanel.open) {
+            if (group == QUICK_ITEMS) quickPanel.a11yFocus(i);
+            return;
+        }
         if (notifPanel.open) {
             if (group == NOTIF_ITEMS) notifPanel.a11yFocus(i);
             return;
