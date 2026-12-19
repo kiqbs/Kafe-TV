@@ -32,6 +32,7 @@ if [ "$what" = all ] || [ "$what" = tests ]; then
     app/src/io/kafetv/RemoteKeyRules.java \
     app/src/io/kafetv/HomeAppsRules.java \
     app/src/io/kafetv/UpdateRules.java \
+    app/src/io/kafetv/QuickSettingsPalette.java \
     $(find tests -name '*.java')
   "$JAVA" -cp "$TEST_OUT" io.kafetv.TestRunner
 fi
