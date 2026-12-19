@@ -74,6 +74,7 @@ final class TestRunner {
         runSuite("HomeModeRulesTest", HomeModeRulesTest::runAll);
         runSuite("RemoteKeyRulesTest", RemoteKeyRulesTest::runAll);
         runSuite("HomeAppsRulesTest", HomeAppsRulesTest::runAll);
+        runSuite("UpdateRulesTest", UpdateRulesTest::runAll);
 
         System.out.println();
         System.out.println("Results: " + passed + " passed, " + failed + " failed.");

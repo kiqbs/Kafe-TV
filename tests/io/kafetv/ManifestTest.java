@@ -30,6 +30,7 @@ final class ManifestTest {
         Map<String, Element> activities = byAndroidName(app, "activity");
         Map<String, Element> services = byAndroidName(app, "service");
         Map<String, Element> receivers = byAndroidName(app, "receiver");
+        Map<String, Element> providers = byAndroidName(app, "provider");
         Set<String> permissions = namesOf(manifest, "uses-permission");
         Set<String> queryPackages = queryPackageNames(manifest);
 
@@ -47,7 +48,8 @@ final class ManifestTest {
                     "android.permission.RECEIVE_BOOT_COMPLETED",
                     "android.permission.SYSTEM_ALERT_WINDOW",
                     "android.permission.FOREGROUND_SERVICE",
-                    "android.permission.READ_TV_LISTINGS"
+                    "android.permission.READ_TV_LISTINGS",
+                    "android.permission.REQUEST_INSTALL_PACKAGES"
             );
             for (String p : required) {
                 TestRunner.assertTrue(permissions.contains(p), "missing permission: " + p);
@@ -107,6 +109,16 @@ final class ManifestTest {
             Set<String> actions = intentActions(receiver);
             TestRunner.assertTrue(actions.contains("android.intent.action.BOOT_COMPLETED"), "missing BOOT_COMPLETED");
             TestRunner.assertTrue(actions.contains("android.intent.action.MY_PACKAGE_REPLACED"), "missing MY_PACKAGE_REPLACED");
+        });
+
+        TestRunner.test("ApkProvider is private with grantUriPermissions", () -> {
+            Element apk = providers.get(".ApkProvider");
+            TestRunner.assertNotNull(apk, "missing provider: .ApkProvider");
+            TestRunner.assertEquals("false", attr(apk, "exported"), ".ApkProvider must not be exported");
+            TestRunner.assertEquals("true", attr(apk, "grantUriPermissions"),
+                    ".ApkProvider must grantUriPermissions");
+            TestRunner.assertEquals("io.kafetv.apk", attr(apk, "authorities"),
+                    ".ApkProvider authority");
         });
 
         TestRunner.test("no component sets directBootAware unexpectedly", () -> {
