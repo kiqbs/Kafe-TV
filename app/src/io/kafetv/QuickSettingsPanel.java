@@ -3,10 +3,13 @@ package io.kafetv;
 import android.content.ComponentName;
 import android.content.Context;
 import android.content.Intent;
+import android.graphics.BlurMaskFilter;
 import android.graphics.Canvas;
+import android.graphics.LinearGradient;
 import android.graphics.Paint;
 import android.graphics.Path;
 import android.graphics.RectF;
+import android.graphics.Shader;
 import android.net.ConnectivityManager;
 import android.net.Network;
 import android.net.NetworkCapabilities;
@@ -53,6 +56,12 @@ final class QuickSettingsPanel {
     private final Path iconPath = new Path();
     private final Paint iconStroke = new Paint(Paint.ANTI_ALIAS_FLAG);
     private final Paint iconFill = new Paint(Paint.ANTI_ALIAS_FLAG);
+    private final Paint panelLight = new Paint(Paint.ANTI_ALIAS_FLAG);
+    private final Paint panelDark = new Paint(Paint.ANTI_ALIAS_FLAG);
+    private final Paint dividerPaint = new Paint(Paint.ANTI_ALIAS_FLAG);
+    private final Paint sheenPaint = new Paint(Paint.ANTI_ALIAS_FLAG);
+    private final Paint glowPaint = new Paint(Paint.ANTI_ALIAS_FLAG);
+    private final Paint focusBorderPaint = new Paint(Paint.ANTI_ALIAS_FLAG);
 
     private TextPaint clockPaint, datePaint, headerTitlePaint, labelPaint, subPaint, hintPaint;
     private boolean okDown, okHeld, backDown, menuDown;
@@ -87,6 +96,7 @@ final class QuickSettingsPanel {
         iconStroke.setStrokeCap(Paint.Cap.ROUND);
         iconStroke.setStrokeJoin(Paint.Join.ROUND);
         iconFill.setStyle(Paint.Style.FILL);
+        focusBorderPaint.setStyle(Paint.Style.STROKE);
     }
 
     void makePaints(int w, int h, float screenK, float s) {
@@ -104,6 +114,7 @@ final class QuickSettingsPanel {
         subPaint.setTextAlign(Paint.Align.CENTER);
         hintPaint = new TextPaint(Ui.text(Ui.medium, 17 * k, HomeView.L_DIM));
         hintPaint.setTextAlign(Paint.Align.CENTER);
+        glowPaint.setMaskFilter(new BlurMaskFilter(Math.max(1f, 16 * k), BlurMaskFilter.Blur.NORMAL));
         layout();
     }
 
@@ -134,6 +145,15 @@ final class QuickSettingsPanel {
             float ty = gridTop + row * (tileSize + gap);
             rects[i].set(tx, ty, tx + tileSize, ty + tileSize);
         }
+        panelLight.setShader(new LinearGradient(0, panel.top, 0, panel.bottom,
+                QuickSettingsPalette.LAV_TOP, QuickSettingsPalette.LAV_BOTTOM, Shader.TileMode.CLAMP));
+        panelDark.setShader(new LinearGradient(0, panel.top, 0, panel.bottom,
+                QuickSettingsPalette.INDIGO_TOP, QuickSettingsPalette.INDIGO_BOTTOM, Shader.TileMode.CLAMP));
+        dividerPaint.setShader(new LinearGradient(panel.left + PAD * k, 0, panel.right - PAD * k, 0,
+                Ui.alpha(QuickSettingsPalette.VIOLET, 0.35f), Ui.alpha(QuickSettingsPalette.CYAN, 0.35f),
+                Shader.TileMode.CLAMP));
+        sheenPaint.setShader(new LinearGradient(0, 0, 0, Math.max(1, tileSize),
+                0x26FFFFFF, 0x00FFFFFF, Shader.TileMode.CLAMP));
         rebuildText();
     }
 
@@ -595,9 +615,13 @@ final class QuickSettingsPanel {
         float v = openAnim.value, a = Ui.clamp(v);
         if (a <= 0.004f || clockPaint == null) return;
 
-        // Subtle backdrop dim
+        float night = host.dark();
+        boolean hc = Ui.highContrast();
+        boolean opaque = Ui.reduceTransparency();
+
+        // Indigo scrim behind the floating panel (tone(float, float) preserves alpha)
         fill.setShader(null);
-        fill.setColor(Ui.alpha(host.tone(0x2E000000, 0x6E000000), a));
+        fill.setColor(Ui.alpha(QuickSettingsPalette.INDIGO_TOP, host.tone(0.20f, 0.60f) * a));
         c.drawRect(screen, fill);
 
         float r = R * k, slide = (1 - v) * 56 * k;
@@ -610,25 +634,29 @@ final class QuickSettingsPanel {
         shadowDeep.setColor(Ui.alpha(0xFF000000, host.tone(0.24f, 0.56f) * a));
         shadows.draw(c, tmp, r, deepBlur, shadowDeep);
 
-        // Apple tvOS Control Center palette
-        int bgColor = host.tone(0xECF5F5F7, 0xEB1C1C1E);
-        int bgStroke = host.tone(0x24000000, 0x2EFFFFFF);
-        int tileGlass = host.tone(0x14000000, 0x26FFFFFF);
-        int tileBorder = host.tone(0x14000000, 0x1FFFFFFF);
-        int activeBg = host.tone(0xFF007AFF, 0xFF0A84FF);
-        int focusBg = 0xFFFFFFFF;
-        int focusStroke = host.tone(0x26000000, 0x00000000);
-        int ink = host.tone(0xFF1D1D1F, 0xFFFFFFFF);
-        int dim = host.tone(0xFF5A5A60, 0xCCFFFFFF);
-        int focusInk = 0xFF1D1D1F;
-        int focusDim = 0xFF636366;
+        // Vertical gradient surface cross-faded between light lavender and dark Kafe indigo
+        float panelA = (opaque ? 1f : 0.96f) * a;
+        if (night < 0.999f) {
+            panelLight.setAlpha(Math.round(255 * panelA * (1 - night)));
+            c.drawRoundRect(panel, r, r, panelLight);
+        }
+        if (night > 0.001f) {
+            panelDark.setAlpha(Math.round(255 * panelA * night));
+            c.drawRoundRect(panel, r, r, panelDark);
+        }
 
-        fill.setColor(Ui.alpha(bgColor, a));
-        c.drawRoundRect(panel, r, r, fill);
-        border.setColor(Ui.alpha(bgStroke, a));
+        int panelStrokeRgb = host.tone(QuickSettingsPalette.VIOLET, QuickSettingsPalette.LAVENDER_INK);
+        border.setColor(Ui.alpha(panelStrokeRgb, (hc ? 0.45f : 0.20f) * a));
         c.drawRoundRect(panel, r, r, border);
 
-        // Header: tvOS-style clock + date left, subtle title right
+        // Typography & accent colors (apply alpha after host.tone so Ui.blend doesn't strip it)
+        int ink = host.tone(QuickSettingsPalette.INK_LIGHT, QuickSettingsPalette.INK_DARK);
+        int dimRgb = host.tone(QuickSettingsPalette.INK_LIGHT,
+                hc ? QuickSettingsPalette.INK_DARK : QuickSettingsPalette.LAVENDER_INK);
+        int dim = Ui.alpha(dimRgb, host.tone(hc ? 1f : 0.70f, hc ? 0.90f : 1f));
+        int headerAccent = host.tone(QuickSettingsPalette.CYAN_LIGHT, QuickSettingsPalette.CYAN);
+
+        // Header: tvOS-style clock + date left, cyan Quick Settings title right
         float hx = panel.left + PAD * k;
         float hy = panel.top + PAD * k;
         if (!cachedClock.isEmpty()) {
@@ -639,26 +667,24 @@ final class QuickSettingsPanel {
             datePaint.setColor(Ui.alpha(dim, a));
             c.drawText(cachedDate, hx, hy + 78 * k, datePaint);
         }
-        headerTitlePaint.setColor(Ui.alpha(dim, a));
+        headerTitlePaint.setColor(Ui.alpha(headerAccent, a));
         c.drawText(cachedHeaderTitle, panel.right - PAD * k, hy + 26 * k, headerTitlePaint);
 
-        // Subtle divider
+        // Subtle violet -> cyan gradient divider
         float divY = panel.top + (PAD + HEADER_H - 14) * k;
-        fill.setColor(Ui.alpha(bgStroke, a));
-        c.drawRect(hx, divY, panel.right - PAD * k, divY + Math.max(1, k), fill);
+        dividerPaint.setAlpha(Math.round(255 * a));
+        c.drawRect(hx, divY, panel.right - PAD * k, divY + Math.max(1.5f, 1.5f * k), dividerPaint);
 
         // 3x3 compact control grid: draw unfocused tiles first so focused tile renders on top
         Context ctx = host.getContext();
         float tr = TILE_R * k;
         for (int i = 0; i < TOTAL; i++) {
             if (i != index) {
-                drawTile(ctx, c, i, false, a, tr, fill, border, shadowDeep, shadows,
-                        tileGlass, tileBorder, activeBg, focusBg, focusStroke, ink, dim, focusInk, focusDim);
+                drawTile(ctx, c, i, false, a, tr, hc, opaque, fill, border, shadowDeep, shadows, ink, dim);
             }
         }
         if (index >= 0 && index < TOTAL) {
-            drawTile(ctx, c, index, true, a, tr, fill, border, shadowDeep, shadows,
-                    tileGlass, tileBorder, activeBg, focusBg, focusStroke, ink, dim, focusInk, focusDim);
+            drawTile(ctx, c, index, true, a, tr, hc, opaque, fill, border, shadowDeep, shadows, ink, dim);
         }
 
         // Bottom hint
@@ -669,52 +695,79 @@ final class QuickSettingsPanel {
     }
 
     private void drawTile(Context ctx, Canvas c, int i, boolean focused, float a, float tr,
-            Paint fill, Paint border, Paint shadowDeep, Shadows shadows,
-            int tileGlass, int tileBorder, int activeBg, int focusBg, int focusStroke,
-            int ink, int dim, int focusInk, int focusDim) {
+            boolean hc, boolean opaque, Paint fill, Paint border, Paint shadowDeep, Shadows shadows,
+            int ink, int dim) {
         RectF tile = rects[i];
         boolean active = tileActive(i);
         boolean dimmed = tileDimmed(i);
-        float ta = dimmed && !focused ? a * 0.52f : a;
+        float ta = dimmed && !focused ? a * 0.50f : a;
+
+        int accent = host.tone(QuickSettingsPalette.ACCENT_LIGHT[i], QuickSettingsPalette.ACCENT_DARK[i]);
+        int restBg = host.tone(QuickSettingsPalette.TILE_LIGHT, QuickSettingsPalette.TILE_DARK);
+        int fillColor = active ? accent : restBg;
+        if (focused) {
+            fillColor = active
+                    ? Ui.blend(accent, host.tone(QuickSettingsPalette.INDIGO_TOP, 0xFFFFFFFF), host.tone(0.10f, 0.18f))
+                    : host.tone(0xFFFFFFFF, Ui.blend(QuickSettingsPalette.TILE_DARK, 0xFFFFFFFF, 0.14f));
+        }
 
         c.save();
         if (focused) c.scale(1.06f, 1.06f, tile.centerX(), tile.centerY());
 
+        // Cyan glow + drop shadow on focused tile (matching SettingsActivity)
         if (focused) {
+            if (!opaque) {
+                glowPaint.setColor(Ui.alpha(host.tone(QuickSettingsPalette.CYAN_LIGHT, QuickSettingsPalette.CYAN), 0.28f * a));
+                shadows.draw(c, tile, tr, 16 * k, glowPaint);
+            }
             tmp.set(tile);
             tmp.offset(0, 8 * k);
             shadowDeep.setColor(Ui.alpha(0xFF000000, host.tone(0.18f, 0.42f) * a));
             shadows.draw(c, tmp, tr, 14 * k, shadowDeep);
         }
 
-        int cardBg = focused ? focusBg : active ? activeBg : tileGlass;
-        fill.setColor(Ui.alpha(cardBg, ta));
+        fill.setColor(Ui.alpha(fillColor, ta));
         c.drawRoundRect(tile, tr, tr, fill);
 
-        if (focused && (focusStroke >>> 24) != 0) {
-            border.setColor(Ui.alpha(focusStroke, a));
-            c.drawRoundRect(tile, tr, tr, border);
-        } else if (!focused && !active) {
-            border.setColor(Ui.alpha(tileBorder, ta));
+        // Subtle top sheen on active or focused tiles (skipped in high contrast)
+        if ((active || focused) && !hc) {
+            c.save();
+            c.translate(tile.left, tile.top);
+            sheenPaint.setAlpha(Math.round(255 * ta));
+            tmp.set(0, 0, tile.width(), tile.height());
+            c.drawRoundRect(tmp, tr, tr, sheenPaint);
+            c.restore();
+        }
+
+        if (focused) {
+            focusBorderPaint.setStrokeWidth((hc ? 4.0f : 2.5f) * k);
+            int focusStroke = host.tone(hc ? QuickSettingsPalette.INDIGO_TOP : QuickSettingsPalette.CYAN_LIGHT,
+                    QuickSettingsPalette.CYAN);
+            focusBorderPaint.setColor(Ui.alpha(focusStroke, (hc ? 1f : 0.85f) * a));
+            c.drawRoundRect(tile, tr, tr, focusBorderPaint);
+        } else if (!active) {
+            int tileStrokeRgb = host.tone(QuickSettingsPalette.VIOLET, QuickSettingsPalette.LAVENDER_INK);
+            float tileStrokeAlpha = host.tone(hc ? 0.35f : 0.20f, hc ? 0.30f : 0.14f);
+            border.setColor(Ui.alpha(tileStrokeRgb, tileStrokeAlpha * ta));
             c.drawRoundRect(tile, tr, tr, border);
         }
 
-        // Crisp 100% pure white (dark mode) or dark ink (light mode) — no faded circle behind
-        int iconColor = focused ? (active ? activeBg : focusInk)
-                : active ? 0xFFFFFFFF : ink;
-        int fg = focused ? focusInk : active ? 0xFFFFFFFF : ink;
-        int sg = focused ? focusDim : active ? 0xE6FFFFFF : dim;
+        // High-contrast content colors: active tiles use indigo ink in dark mode, white ink in light mode
+        int onActive = host.tone(QuickSettingsPalette.INK_DARK, QuickSettingsPalette.INDIGO_TOP);
+        int iconColor = active ? onActive : accent;
+        int titleColor = active ? onActive : ink;
+        int subColor = active ? Ui.alpha(onActive, hc ? 1f : 0.85f) : dim;
 
         float cx = tile.centerX();
         float icy = tile.top + tile.height() * 0.37f;
         drawTileIcon(ctx, c, i, cx, icy, Ui.alpha(iconColor, ta));
 
-        labelPaint.setColor(Ui.alpha(fg, ta));
+        labelPaint.setColor(Ui.alpha(titleColor, ta));
         String title = cachedTitles[i];
         String sub = cachedSubs[i];
         if (title != null) c.drawText(title, cx, tile.bottom - 34 * k, labelPaint);
         if (sub != null && !sub.isEmpty()) {
-            subPaint.setColor(Ui.alpha(sg, ta));
+            subPaint.setColor(Ui.alpha(subColor, ta));
             c.drawText(sub, cx, tile.bottom - 14 * k, subPaint);
         }
         c.restore();
