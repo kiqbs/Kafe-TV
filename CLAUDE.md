@@ -180,7 +180,7 @@ entries; its system pieces are in `PROTECTED`. USB debugging opens ADB on 5555 t
 - Continue Watching gets `READ_TV_LISTINGS` with `pm grant` through the TV's own ADB when Kafe TV mode is turned on with
   *Top of the screen* set to *Content* (or when picked in Home Settings / Picks); *Original* revokes it with `pm revoke`.
   Watch Next pictures load only from the TV (`content://`, `android.resource://`), never from the network. On Android,
-  the app talks only to TMDB, Open-Meteo, Watchmode (with a `watchmode_key`) and your Plex server (with a `plex_url`):
+  the app talks only to TMDB, Open-Meteo, Watchmode (with a `watchmode_key`), GitHub Releases (`api.github.com`, in-app updater) and your Plex server (with a `plex_url`):
   new sources (such as Stremio) must not add network calls
   without the owner's OK.
 - On-screen text: `Ui.tr("English")`, translated from `app/assets/i18n/<lang>.json` (keyed by the English; one

@@ -568,4 +568,34 @@ final class Prefs {
         sp().edit().remove("search_history").apply();
         version++;
     }
+
+    static long updateLastCheck() {
+        return sp().getLong("update_last_check", 0L);
+    }
+
+    static String updateLatestTag() {
+        return sp().getString("update_latest_tag", "");
+    }
+
+    static String updateNotes() {
+        return sp().getString("update_notes", "");
+    }
+
+    static String updateApkUrl() {
+        return sp().getString("update_apk_url", "");
+    }
+
+    static long updateApkSize() {
+        return sp().getLong("update_apk_size", 0L);
+    }
+
+    static void setUpdateInfo(long checkedAt, String tag, String notes, String url, long size) {
+        sp().edit()
+                .putLong("update_last_check", checkedAt)
+                .putString("update_latest_tag", tag == null ? "" : tag)
+                .putString("update_notes", notes == null ? "" : notes)
+                .putString("update_apk_url", url == null ? "" : url)
+                .putLong("update_apk_size", Math.max(0L, size))
+                .apply();
+    }
 }

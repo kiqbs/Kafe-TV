@@ -1,0 +1,250 @@
+# Automatically bumps versionCode/versionName, builds and signs KafeTV.apk and KafeTV-Lite.apk,
+# tags the commit, and publishes a GitHub Release with generated release notes on every merge to main.
+#
+# Required repository secrets:
+#   KAFETV_KEYSTORE_B64   base64-encoded kafetv.keystore
+#   KAFETV_KEYSTORE_PASS  keystore password
+#
+# Required workflow permissions:
+#   Settings -> Actions -> General -> Workflow permissions -> Read and write permissions
+name: Release
+
+on:
+  push:
+    branches: [main]
+  workflow_dispatch:
+
+permissions:
+  contents: write
+
+concurrency:
+  group: release-main
+  cancel-in-progress: false
+
+jobs:
+  release:
+    name: Build & Publish Release
+    runs-on: ubuntu-latest
+    if: github.event_name == 'workflow_dispatch' || !contains(github.event.head_commit.message, '[skip ci]')
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v7
+        with:
+          fetch-depth: 0
+
+      - name: Determine next version and generate release notes
+        id: version
+        env:
+          EVENT_NAME: ${{ github.event_name }}
+        run: |
+          python3 - <<'PY'
+          import os, re, subprocess, pathlib
+
+          def run(*cmd):
+              return subprocess.check_output(cmd, text=True).strip()
+
+          manifest_path = pathlib.Path("app/AndroidManifest.xml")
+          manifest = manifest_path.read_text(encoding="utf-8")
+          code_m = re.search(r'android:versionCode="(\d+)"', manifest)
+          name_m = re.search(r'android:versionName="([^"]+)"', manifest)
+          if not code_m or not name_m:
+              raise SystemExit("Could not find versionCode/versionName in app/AndroidManifest.xml")
+          cur_code = int(code_m.group(1))
+          cur_name = name_m.group(1)
+
+          def parse_semver(raw):
+              m = re.match(r"^v?(\d+)\.(\d+)\.(\d+)", raw.strip())
+              return tuple(int(g) for g in m.groups()) if m else None
+
+          tags = run("git", "tag", "--merged", "HEAD", "--sort=-v:refname").splitlines()
+          last_tag = ""
+          last_tag_ver = None
+          for t in tags:
+              v = parse_semver(t.strip())
+              if v is not None and re.match(r"^v?\d+\.\d+\.\d+$", t.strip()):
+                  last_tag = t.strip()
+                  last_tag_ver = v
+                  break
+
+          manifest_ver = parse_semver(cur_name) or (0, 0, 0)
+          if last_tag and last_tag_ver is not None:
+              rev_range = f"{last_tag}..HEAD"
+              major, minor, patch = max(last_tag_ver, manifest_ver)
+          else:
+              rev_range = "HEAD"
+              major, minor, patch = manifest_ver
+
+          raw_log = run("git", "log", rev_range, "--no-merges", "--format=%s%x1f%b%x1e")
+          commits = [c for c in raw_log.split("\x1e") if c.strip()]
+
+          bump = None
+          features, fixes, perfs, refactors = [], [], [], []
+          bump_rank = {None: 0, "patch": 1, "minor": 2, "major": 3}
+
+          def raise_bump(level):
+              nonlocal bump
+              if bump_rank[level] > bump_rank[bump]:
+                  bump = level
+
+          for entry in commits:
+              subject, _, body = entry.partition("\x1f")
+              subject = subject.strip()
+              if not subject or "[skip ci]" in subject or subject.startswith("chore(release):"):
+                  continue
+              if "BREAKING CHANGE" in body or re.match(r"^[a-z]+(\([^)]+\))?!:", subject):
+                  raise_bump("major")
+              m = re.match(r"^([a-z]+)(\([^)]+\))?!?:\s*(.+)$", subject)
+              if not m:
+                  continue
+              ctype, scope, desc = m.group(1), m.group(2) or "", m.group(3)
+              bullet = f"- **{scope[1:-1]}:** {desc}" if scope else f"- {desc}"
+              if ctype == "feat":
+                  raise_bump("minor")
+                  features.append(bullet)
+              elif ctype == "fix":
+                  raise_bump("patch")
+                  fixes.append(bullet)
+              elif ctype == "perf":
+                  raise_bump("patch")
+                  perfs.append(bullet)
+              elif ctype == "refactor":
+                  raise_bump("patch")
+                  refactors.append(bullet)
+
+          if bump is None and os.environ.get("EVENT_NAME") == "workflow_dispatch":
+              bump = "patch"
+
+          gh_out = os.environ["GITHUB_OUTPUT"]
+          if bump is None:
+              print("No releasable commits since", last_tag or "start")
+              with open(gh_out, "a", encoding="utf-8") as f:
+                  f.write("release=false\n")
+              raise SystemExit(0)
+
+          if bump == "major":
+              major, minor, patch = major + 1, 0, 0
+          elif bump == "minor":
+              minor, patch = minor + 1, 0
+          else:
+              patch += 1
+
+          next_name = f"{major}.{minor}.{patch}"
+          next_code = cur_code + 1
+          next_tag = f"v{next_name}"
+
+          # Build readable release notes for GitHub Releases and the in-app updater dialog.
+          lines = []
+          if features:
+              lines += ["## Features", *features, ""]
+          if fixes:
+              lines += ["## Fixes", *fixes, ""]
+          if perfs:
+              lines += ["## Performance", *perfs, ""]
+          if refactors:
+              lines += ["## Refactors", *refactors, ""]
+          if not lines:
+              lines = [f"Maintenance release {next_tag}."]
+          if last_tag:
+              lines.append(f"Full changelog: {last_tag}...{next_tag}")
+
+          pathlib.Path("release_notes.md").write_text("\n".join(lines).strip() + "\n", encoding="utf-8")
+
+          print(f"Bump: {bump} | {cur_name} ({cur_code}) -> {next_name} ({next_code}) | tag={next_tag}")
+          with open(gh_out, "a", encoding="utf-8") as f:
+              f.write("release=true\n")
+              f.write(f"tag={next_tag}\n")
+              f.write(f"version_name={next_name}\n")
+              f.write(f"version_code={next_code}\n")
+          PY
+
+      - name: Setup JDK 17
+        if: steps.version.outputs.release == 'true'
+        uses: actions/setup-java@v5
+        with:
+          distribution: temurin
+          java-version: "17"
+
+      - name: Setup Android SDK (build-tools 34, android-34, NDK)
+        if: steps.version.outputs.release == 'true'
+        run: |
+          yes | "$ANDROID_HOME/cmdline-tools/latest/bin/sdkmanager" --sdk_root="$RUNNER_TEMP/sdk" \
+            "build-tools;34.0.0" "platforms;android-34" > /dev/null
+          if [ -d "$ANDROID_HOME/ndk" ]; then
+            ln -s "$ANDROID_HOME/ndk" "$RUNNER_TEMP/sdk/ndk"
+          fi
+          echo "ANDROID_HOME=$RUNNER_TEMP/sdk" >> "$GITHUB_ENV"
+
+      - name: Run unit tests and translation checks
+        if: steps.version.outputs.release == 'true'
+        run: |
+          ./tools/check.sh tests
+          ./tools/check.sh i18n
+
+      - name: Decode signing keystore
+        if: steps.version.outputs.release == 'true'
+        env:
+          KEYSTORE_B64: ${{ secrets.KAFETV_KEYSTORE_B64 }}
+          KEYSTORE_PASS: ${{ secrets.KAFETV_KEYSTORE_PASS }}
+        run: |
+          if [ -z "$KEYSTORE_B64" ] || [ -z "$KEYSTORE_PASS" ]; then
+            echo "::error::Missing KAFETV_KEYSTORE_B64 or KAFETV_KEYSTORE_PASS repository secret."
+            exit 1
+          fi
+          printf '%s' "$KEYSTORE_B64" | tr -d '\r\n ' | base64 --decode > "$RUNNER_TEMP/kafetv.keystore"
+
+      - name: Bump version in AndroidManifest.xml
+        if: steps.version.outputs.release == 'true'
+        env:
+          NEXT_NAME: ${{ steps.version.outputs.version_name }}
+          NEXT_CODE: ${{ steps.version.outputs.version_code }}
+        run: |
+          python3 - <<'PY'
+          import os, re, pathlib
+          p = pathlib.Path("app/AndroidManifest.xml")
+          text = p.read_text(encoding="utf-8")
+          text, n1 = re.subn(r'android:versionCode="\d+"', f'android:versionCode="{os.environ["NEXT_CODE"]}"', text, count=1)
+          text, n2 = re.subn(r'android:versionName="[^"]+"', f'android:versionName="{os.environ["NEXT_NAME"]}"', text, count=1)
+          if n1 != 1 or n2 != 1:
+              raise SystemExit("Failed to update versionCode/versionName in app/AndroidManifest.xml")
+          p.write_text(text, encoding="utf-8")
+          PY
+
+      - name: Build and sign APKs (full & Lite)
+        if: steps.version.outputs.release == 'true'
+        env:
+          KAFETV_KEYSTORE: ${{ runner.temp }}/kafetv.keystore
+          KAFETV_KEYSTORE_PASS: ${{ secrets.KAFETV_KEYSTORE_PASS }}
+        run: |
+          ./build.sh --generic --all
+          unzip -l KafeTV.apk | grep -q libairplay.so || { echo "::error::libairplay.so missing from KafeTV.apk"; exit 1; }
+          BT="$ANDROID_HOME/build-tools/$(ls "$ANDROID_HOME/build-tools" | sort -V | tail -1)"
+          "$BT/apksigner" verify --print-certs KafeTV.apk
+          "$BT/apksigner" verify --print-certs KafeTV-Lite.apk
+
+      - name: Commit version bump and push tag
+        if: steps.version.outputs.release == 'true'
+        env:
+          NEXT_TAG: ${{ steps.version.outputs.tag }}
+        run: |
+          git config user.name "github-actions[bot]"
+          git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
+          git add app/AndroidManifest.xml
+          git commit -m "chore(release): bump version to ${NEXT_TAG} [skip ci]"
+          git tag -a "${NEXT_TAG}" -m "Release ${NEXT_TAG}"
+          git push origin HEAD:main
+          git push origin "${NEXT_TAG}"
+
+      - name: Publish GitHub Release
+        if: steps.version.outputs.release == 'true'
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+          NEXT_TAG: ${{ steps.version.outputs.tag }}
+        run: |
+          gh release create "${NEXT_TAG}" KafeTV.apk KafeTV-Lite.apk \
+            --title "Kafe TV ${NEXT_TAG}" \
+            --notes-file release_notes.md \
+            --latest
+
+      - name: Clean up keystore
+        if: always()
+        run: rm -f "$RUNNER_TEMP/kafetv.keystore" release_notes.md
