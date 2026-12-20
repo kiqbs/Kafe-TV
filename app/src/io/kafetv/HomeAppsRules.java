@@ -3,6 +3,7 @@ package io.kafetv;
 import java.util.Arrays;
 import java.util.Collections;
 import java.util.HashSet;
+import java.util.List;
 import java.util.Locale;
 import java.util.Set;
 import java.util.regex.Matcher;
@@ -124,5 +125,17 @@ final class HomeAppsRules {
         Matcher m = HW.matcher(id);
         int hw = m.find() && m.group(1).length() <= 3 ? Integer.parseInt(m.group(1)) : 999;
         return kind * 1000 + hw;
+    }
+
+    /**
+     * Index of the Settings button within the top-right button list (for focusing Settings first when pressing UP),
+     * falling back to the last item or -1 when empty.
+     */
+    static int topSettingsIndex(List<String> keys) {
+        if (keys == null || keys.isEmpty()) return -1;
+        for (int i = 0; i < keys.size(); i++) {
+            if ("settings".equals(keys.get(i))) return i;
+        }
+        return keys.size() - 1;
     }
 }

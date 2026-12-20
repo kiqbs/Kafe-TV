@@ -54,5 +54,14 @@ final class HomeAppsRulesTest {
             TestRunner.assertTrue(HomeAppsRules.isSystemShown("com.amazon.venezia"), "Amazon Appstore shown");
             TestRunner.assertFalse(HomeAppsRules.isSystemShown("com.netflix.ninja"), "Netflix not in SYSTEM_SHOWN");
         });
+
+        TestRunner.test("topSettingsIndex lands on settings regardless of editable buttons", () -> {
+            TestRunner.assertEquals(2, HomeAppsRules.topSettingsIndex(Arrays.asList("live", "inputs", "settings")), "Live + Inputs + Settings");
+            TestRunner.assertEquals(1, HomeAppsRules.topSettingsIndex(Arrays.asList("inputs", "settings")), "Inputs + Settings");
+            TestRunner.assertEquals(0, HomeAppsRules.topSettingsIndex(Arrays.asList("settings")), "Settings only");
+            TestRunner.assertEquals(1, HomeAppsRules.topSettingsIndex(Arrays.asList("live", "inputs")), "fallback to last when missing");
+            TestRunner.assertEquals(-1, HomeAppsRules.topSettingsIndex(Arrays.asList()), "empty list");
+            TestRunner.assertEquals(-1, HomeAppsRules.topSettingsIndex(null), "null list");
+        });
     }
 }
