@@ -82,6 +82,14 @@ final class HomeView extends ViewGroup implements Choreographer.FrameCallback, H
     private static final String[] TAB_KIND = {null, "movie", "tv"};
 
     private final Activity activity;
+
+    Activity activity() {
+        return activity;
+    }
+
+    void onBluetoothPermissionResult() {
+        quickPanel.onBluetoothPermissionResult();
+    }
     final Scene scene = new Scene();
     private final HomeData data;
     private final Recs recs;
@@ -1921,7 +1929,7 @@ final class HomeView extends ViewGroup implements Choreographer.FrameCallback, H
 
     private void hold() {
         if (quickPanel.open) {
-            if (quickPanel.index == QuickSettingsPanel.T_SLEEP) quickPanel.holdSleep();
+            if (!quickPanel.inBluetoothView() && quickPanel.index == QuickSettingsPanel.T_SLEEP) quickPanel.holdSleep();
             return;
         }
         if (sheet.open) {

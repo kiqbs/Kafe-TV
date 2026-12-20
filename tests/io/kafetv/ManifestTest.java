@@ -49,7 +49,8 @@ final class ManifestTest {
                     "android.permission.SYSTEM_ALERT_WINDOW",
                     "android.permission.FOREGROUND_SERVICE",
                     "android.permission.READ_TV_LISTINGS",
-                    "android.permission.REQUEST_INSTALL_PACKAGES"
+                    "android.permission.REQUEST_INSTALL_PACKAGES",
+                    "android.permission.BLUETOOTH_CONNECT"
             );
             for (String p : required) {
                 TestRunner.assertTrue(permissions.contains(p), "missing permission: " + p);
