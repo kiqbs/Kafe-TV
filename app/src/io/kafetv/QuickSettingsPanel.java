@@ -10,6 +10,7 @@ import android.graphics.Paint;
 import android.graphics.Path;
 import android.graphics.RectF;
 import android.graphics.Shader;
+import android.media.AudioManager;
 import android.net.ConnectivityManager;
 import android.net.Network;
 import android.net.NetworkCapabilities;
@@ -21,6 +22,7 @@ import android.text.TextUtils;
 import android.view.KeyEvent;
 import android.view.View;
 
+import java.util.ArrayList;
 import java.util.List;
 
 /**
@@ -41,13 +43,45 @@ final class QuickSettingsPanel {
 
     private static final int NET_OFFLINE = 0, NET_WIFI = 1, NET_ETHERNET = 2;
 
+    // Bluetooth & Audio drill-down row types
+    private static final int BT_VOLUME = 0, BT_TV_OUTPUT = 1, BT_PERMISSION = 2,
+            BT_DEVICE = 3, BT_EMPTY = 4, BT_PAIR = 5;
+    private static final float BT_VOL_H = 104, BT_ROW_H = 76, BT_ROW_GAP = 10, BT_ROW_R = 20;
+
+    private static final class BtRow {
+        final int type;
+        final String title, sub;
+        final BluetoothAudioRules.Device device;
+        final boolean active;
+        float top, height;
+        String cachedTitle = "", cachedSub = "";
+
+        BtRow(int type, String title, String sub, BluetoothAudioRules.Device device, boolean active) {
+            this.type = type;
+            this.title = title;
+            this.sub = sub;
+            this.device = device;
+            this.active = active;
+        }
+    }
+
     private final HomeView host;
     private final View layer;
+    private final BluetoothAudio btAudio;
     private final Handler handler = new Handler(Looper.getMainLooper());
     final Spring openAnim = new Spring(0.26f, 0.86f, 0);
+    private final Spring btScroll = new Spring(0.28f, 0.86f, 0);
 
     boolean open;
     int index;
+    private boolean btView;
+    private int btIndex;
+    private String btBusyAddress;
+    private BluetoothAudio.State btState = new BluetoothAudio.State();
+    private final List<BtRow> btRows = new ArrayList<>();
+    private float btListTop, btListBottom, btContentH;
+    private final RectF btClip = new RectF(), btRowRect = new RectF(), btTrackRect = new RectF();
+    private String cachedBtTitle = "", cachedBtSub = "";
     private int w, h;
     private float k = 1, m = MARGIN;
 
@@ -64,6 +98,7 @@ final class QuickSettingsPanel {
     private final Paint focusBorderPaint = new Paint(Paint.ANTI_ALIAS_FLAG);
 
     private TextPaint clockPaint, datePaint, headerTitlePaint, labelPaint, subPaint, hintPaint;
+    private TextPaint btTitlePaint, btRowTitlePaint, btRowSubPaint, btVolValuePaint;
     private boolean okDown, okHeld, backDown, menuDown;
 
     // Cached live state (refreshed on open, on toggle, and on minute change)
@@ -91,12 +126,17 @@ final class QuickSettingsPanel {
     QuickSettingsPanel(HomeView host, View layer) {
         this.host = host;
         this.layer = layer;
+        this.btAudio = new BluetoothAudio(host.getContext());
         for (int i = 0; i < TOTAL; i++) rects[i] = new RectF();
         iconStroke.setStyle(Paint.Style.STROKE);
         iconStroke.setStrokeCap(Paint.Cap.ROUND);
         iconStroke.setStrokeJoin(Paint.Join.ROUND);
         iconFill.setStyle(Paint.Style.FILL);
         focusBorderPaint.setStyle(Paint.Style.STROKE);
+    }
+
+    boolean inBluetoothView() {
+        return btView;
     }
 
     void makePaints(int w, int h, float screenK, float s) {
@@ -114,6 +154,11 @@ final class QuickSettingsPanel {
         subPaint.setTextAlign(Paint.Align.CENTER);
         hintPaint = new TextPaint(Ui.text(Ui.medium, 17 * k, HomeView.L_DIM));
         hintPaint.setTextAlign(Paint.Align.CENTER);
+        btTitlePaint = new TextPaint(Ui.text(Ui.displaySemibold, 30 * k, HomeView.WHITE));
+        btRowTitlePaint = new TextPaint(Ui.text(Ui.semibold, 20 * k, HomeView.WHITE));
+        btRowSubPaint = new TextPaint(Ui.text(Ui.medium, 16 * k, HomeView.L_DIM));
+        btVolValuePaint = new TextPaint(Ui.numbers(Ui.semibold, 20 * k, HomeView.WHITE));
+        btVolValuePaint.setTextAlign(Paint.Align.RIGHT);
         glowPaint.setMaskFilter(new BlurMaskFilter(Math.max(1f, 16 * k), BlurMaskFilter.Blur.NORMAL));
         layout();
     }
@@ -154,11 +199,15 @@ final class QuickSettingsPanel {
                 Shader.TileMode.CLAMP));
         sheenPaint.setShader(new LinearGradient(0, 0, 0, Math.max(1, tileSize),
                 0x26FFFFFF, 0x00FFFFFF, Shader.TileMode.CLAMP));
+        btListTop = panel.top + (PAD + HEADER_H) * k;
+        btListBottom = panel.bottom - (PAD + FOOTER_H + FOOTER_GAP) * k;
+        btClip.set(panel.left, btListTop - 6 * k, panel.right, btListBottom + 6 * k);
         rebuildText();
+        if (btView) rebuildBluetoothRows();
     }
 
     boolean step(float dt, boolean nightMoving) {
-        boolean moving = openAnim.step(dt);
+        boolean moving = openAnim.step(dt) | btScroll.step(dt);
         if (moving || (nightMoving && open)) layer.invalidate();
         else if (!open && layer.getVisibility() == View.VISIBLE) layer.setVisibility(View.INVISIBLE);
         return moving;
@@ -177,8 +226,18 @@ final class QuickSettingsPanel {
         Symbols.warm(c, "sparkles", iconPt);
         Symbols.warm(c, "tv_settings", iconPt);
         Symbols.warm(c, "settings", iconPt);
+        Symbols.warm(c, "speaker", 24 * k);
+        Symbols.warm(c, "tv", 24 * k);
+        Symbols.warm(c, "gamepad", 24 * k);
+        Symbols.warm(c, "check", 22 * k);
+        Symbols.warm(c, "chevron_right", 22 * k);
         open = true;
         index = 0;
+        btView = false;
+        btIndex = 0;
+        btBusyAddress = null;
+        btScroll.snap(0);
+        btAudio.start(this::onBluetoothChanged);
         refreshState();
         okDown = okHeld = backDown = menuDown = false;
         openAnim.target = 1;
@@ -191,9 +250,12 @@ final class QuickSettingsPanel {
 
     void close(boolean snap) {
         handler.removeCallbacks(holdStart);
+        btAudio.stop();
         if (!open && !snap) return;
         boolean was = open;
         open = false;
+        btView = false;
+        btBusyAddress = null;
         okDown = okHeld = backDown = menuDown = false;
         openAnim.target = 0;
         if (snap) {
@@ -203,6 +265,19 @@ final class QuickSettingsPanel {
         layer.invalidate();
         host.wake();
         if (was) host.spoken.focusMoved();
+    }
+
+    void onBluetoothPermissionResult() {
+        btAudio.bindProfiles();
+        onBluetoothChanged();
+    }
+
+    private void onBluetoothChanged() {
+        if (!open) return;
+        btState = btAudio.readState();
+        rebuildText();
+        if (btView) rebuildBluetoothRows();
+        layer.invalidate();
     }
 
     void setClosingApps(boolean busy) {
@@ -228,7 +303,9 @@ final class QuickSettingsPanel {
         cachedClock = Ui.clock(now);
         cachedDate = Ui.date(now);
         readNetwork(c);
+        btState = btAudio.readState();
         rebuildText();
+        if (btView) rebuildBluetoothRows();
     }
 
     private void rebuildText() {
@@ -240,10 +317,15 @@ final class QuickSettingsPanel {
             cachedSubs[i] = sub.isEmpty() ? ""
                     : TextUtils.ellipsize(sub, subPaint, maxW, TextUtils.TruncateAt.END).toString();
         }
-        String hint = (index == T_SLEEP && sleepMissing == null)
-                ? (sleepLeft > 0 ? Ui.tr("OK to cycle · Hold OK to turn off · Back to close")
-                        : Ui.tr("OK to cycle · Hold OK for more · Back to close"))
-                : Ui.tr("← or Back to close");
+        String hint;
+        if (btView) {
+            hint = btHint();
+        } else {
+            hint = (index == T_SLEEP && sleepMissing == null)
+                    ? (sleepLeft > 0 ? Ui.tr("OK to cycle · Hold OK to turn off · Back to close")
+                            : Ui.tr("OK to cycle · Hold OK for more · Back to close"))
+                    : Ui.tr("← or Back to close");
+        }
         float maxHintW = Math.max(10 * k, panel.width() - 2 * PAD * k);
         cachedHint = TextUtils.ellipsize(hint, hintPaint, maxHintW, TextUtils.TruncateAt.END).toString();
         float clockW = cachedClock.isEmpty() ? 0 : clockPaint.measureText(cachedClock);
@@ -326,6 +408,10 @@ final class QuickSettingsPanel {
     }
 
     void pick() {
+        if (btView) {
+            pickBluetoothRow();
+            return;
+        }
         Context c = host.getContext();
         switch (index) {
             case T_THEME: {
@@ -400,9 +486,7 @@ final class QuickSettingsPanel {
                 break;
             }
             case T_BLUETOOTH: {
-                close(true);
-                host.click.open();
-                openBluetoothSettings();
+                openBluetoothView();
                 break;
             }
             case T_CLOSE_APPS: {
@@ -421,6 +505,226 @@ final class QuickSettingsPanel {
                 openKafeSettings();
                 break;
             }
+        }
+    }
+
+    private void openBluetoothView() {
+        btView = true;
+        btIndex = 0;
+        btBusyAddress = null;
+        btScroll.snap(0);
+        btAudio.ensurePermission(host.activity(), this::onBluetoothChanged);
+        btState = btAudio.readState();
+        rebuildBluetoothRows();
+        rebuildText();
+        layer.invalidate();
+        host.wake();
+        host.click.open();
+        host.spoken.focusMoved();
+    }
+
+    private void exitBluetoothView() {
+        if (!btView) return;
+        btView = false;
+        btBusyAddress = null;
+        rebuildText();
+        layer.invalidate();
+        host.wake();
+        host.click.move();
+        host.spoken.focusMoved();
+    }
+
+    private void rebuildBluetoothRows() {
+        btRows.clear();
+        // 1. Media Volume row
+        String volLabel = btState.muted ? Ui.tr("Muted")
+                : BluetoothAudioRules.volumePercent(btState.volume, btState.maxVolume) + "%";
+        btRows.add(new BtRow(BT_VOLUME, Ui.tr("Media Volume"), volLabel, null, false));
+
+        // 2. TV Speakers / HDMI output row
+        String tvSub = btState.tvOutputActive ? Ui.tr("Active output") : Ui.tr("Switch to TV audio");
+        btRows.add(new BtRow(BT_TV_OUTPUT, btState.tvOutputLabel, tvSub, null, btState.tvOutputActive));
+
+        // 3. Permission prompt or paired Bluetooth devices
+        if (btState.permissionMissing) {
+            btRows.add(new BtRow(BT_PERMISSION, Ui.tr("Allow Bluetooth access"),
+                    Ui.tr("Needed to list paired devices"), null, false));
+        }
+        if (!btState.supported) {
+            btRows.add(new BtRow(BT_EMPTY, Ui.tr("Bluetooth unavailable"),
+                    Ui.tr("This TV has no Bluetooth adapter"), null, false));
+        } else if (!btState.enabled) {
+            btRows.add(new BtRow(BT_EMPTY, Ui.tr("Bluetooth is off"),
+                    Ui.tr("Turn it on in TV Bluetooth settings"), null, false));
+        } else if (btState.devices.isEmpty() && !btState.permissionMissing) {
+            btRows.add(new BtRow(BT_EMPTY, Ui.tr("No paired devices"),
+                    Ui.tr("Pair headphones, speakers or remotes"), null, false));
+        } else {
+            for (BluetoothAudioRules.Device d : btState.devices) {
+                btRows.add(new BtRow(BT_DEVICE, d.name, deviceSub(d), d, d.activeAudio));
+            }
+        }
+
+        // 4. Pair new device / native TV Bluetooth settings
+        btRows.add(new BtRow(BT_PAIR, Ui.tr("Pair new device"), Ui.tr("TV Bluetooth settings"), null, false));
+
+        if (btIndex >= btRows.size()) btIndex = Math.max(0, btRows.size() - 1);
+
+        // Layout rows vertically and pre-ellipsize strings so onDraw never allocates
+        float y = btListTop;
+        float textRoom = Math.max(10 * k, panel.width() - 2 * PAD * k - 108 * k);
+        for (int i = 0; i < btRows.size(); i++) {
+            BtRow r = btRows.get(i);
+            r.top = y;
+            r.height = (r.type == BT_VOLUME ? BT_VOL_H : BT_ROW_H) * k;
+            y += r.height + BT_ROW_GAP * k;
+            if (btRowTitlePaint != null && btRowSubPaint != null) {
+                r.cachedTitle = TextUtils.ellipsize(r.title, btRowTitlePaint, textRoom,
+                        TextUtils.TruncateAt.END).toString();
+                r.cachedSub = r.sub.isEmpty() ? ""
+                        : TextUtils.ellipsize(r.sub, btRowSubPaint, textRoom, TextUtils.TruncateAt.END).toString();
+            }
+        }
+        btContentH = Math.max(0, y - btListTop - BT_ROW_GAP * k);
+        if (btTitlePaint != null && datePaint != null && !panel.isEmpty()) {
+            float titleRoom = Math.max(10 * k, panel.width() - 2 * PAD * k - 140 * k);
+            cachedBtTitle = TextUtils.ellipsize("‹ " + Ui.tr("Audio & Bluetooth"), btTitlePaint, titleRoom,
+                    TextUtils.TruncateAt.END).toString();
+            String sub = btState.tvOutputActive ? btState.tvOutputLabel : btState.activeAudioName;
+            cachedBtSub = TextUtils.ellipsize(sub, datePaint, panel.width() - 2 * PAD * k,
+                    TextUtils.TruncateAt.END).toString();
+        }
+        ensureBtVisible();
+    }
+
+    private String deviceSub(BluetoothAudioRules.Device d) {
+        if (btBusyAddress != null && btBusyAddress.equalsIgnoreCase(d.address)) {
+            return d.connected ? Ui.tr("Disconnecting…") : Ui.tr("Connecting…");
+        }
+        String status = d.activeAudio ? Ui.tr("Active output")
+                : d.connected ? Ui.tr("Connected")
+                : Ui.tr("Disconnected");
+        StringBuilder sb = new StringBuilder(status);
+        if (d.leAudio) sb.append(" · LE Audio");
+        if (d.battery >= 0) sb.append(" · ").append(d.battery).append('%');
+        return sb.toString();
+    }
+
+    private String btHint() {
+        if (btIndex < 0 || btIndex >= btRows.size()) return Ui.tr("← or Back to return");
+        BtRow r = btRows.get(btIndex);
+        switch (r.type) {
+            case BT_VOLUME:
+                return Ui.tr("←/→ Volume · OK Mute · Back");
+            case BT_TV_OUTPUT:
+                return r.active ? Ui.tr("← or Back to return") : Ui.tr("OK to switch · Back to return");
+            case BT_DEVICE:
+                if (r.device != null && r.device.isAudio()) {
+                    return r.device.connected ? Ui.tr("OK to disconnect · Back to return")
+                            : Ui.tr("OK to connect · Back to return");
+                }
+                return Ui.tr("OK to manage · Back to return");
+            case BT_PERMISSION:
+            case BT_PAIR:
+                return Ui.tr("OK to open · Back to return");
+            default:
+                return Ui.tr("← or Back to return");
+        }
+    }
+
+    private void ensureBtVisible() {
+        if (btRows.isEmpty() || btIndex < 0 || btIndex >= btRows.size()) return;
+        float viewH = Math.max(1, btListBottom - btListTop);
+        float maxScroll = Math.max(0, btContentH - viewH);
+        if (maxScroll <= 0) {
+            btScroll.target = 0;
+            return;
+        }
+        BtRow r = btRows.get(btIndex);
+        float relTop = r.top - btListTop;
+        float relBot = relTop + r.height;
+        float cur = btScroll.target;
+        if (relTop < cur + 12 * k) cur = relTop - 12 * k;
+        else if (relBot > cur + viewH - 12 * k) cur = relBot - viewH + 12 * k;
+        btScroll.target = Math.max(0, Math.min(maxScroll, cur));
+    }
+
+    private void moveBluetooth(int dy) {
+        if (btRows.isEmpty()) return;
+        int next = Math.max(0, Math.min(btRows.size() - 1, btIndex + dy));
+        if (next == btIndex) return;
+        btIndex = next;
+        ensureBtVisible();
+        rebuildText();
+        layer.invalidate();
+        host.wake();
+        host.click.move();
+        host.spoken.focusMoved();
+    }
+
+    private void pickBluetoothRow() {
+        if (btIndex < 0 || btIndex >= btRows.size()) return;
+        BtRow r = btRows.get(btIndex);
+        switch (r.type) {
+            case BT_VOLUME:
+                btAudio.toggleMute();
+                btState = btAudio.readState();
+                rebuildBluetoothRows();
+                rebuildText();
+                layer.invalidate();
+                host.click.move();
+                host.spoken.focusMoved();
+                break;
+            case BT_TV_OUTPUT:
+                if (btState.tvOutputActive) return;
+                host.click.open();
+                btAudio.switchToTvSpeakers(btState.devices, ok -> {
+                    if (!open || !btView) return;
+                    if (!ok) {
+                        host.showToast(Ui.tr("Opening TV Bluetooth settings…"));
+                        close(true);
+                        openBluetoothSettings();
+                    } else {
+                        onBluetoothChanged();
+                    }
+                });
+                break;
+            case BT_PERMISSION:
+                host.click.open();
+                btAudio.ensurePermission(host.activity(), this::onBluetoothChanged);
+                break;
+            case BT_DEVICE:
+                if (r.device == null) return;
+                if (!r.device.isAudio()) {
+                    close(true);
+                    host.click.open();
+                    openBluetoothSettings();
+                    return;
+                }
+                if (btBusyAddress != null) return;
+                boolean wantConnect = !r.device.connected;
+                btBusyAddress = r.device.address;
+                rebuildBluetoothRows();
+                layer.invalidate();
+                host.click.open();
+                btAudio.setAudioDeviceConnected(r.device, wantConnect, ok -> {
+                    btBusyAddress = null;
+                    if (!open || !btView) return;
+                    if (!ok) {
+                        host.showToast(Ui.tr("Opening TV Bluetooth settings…"));
+                        close(true);
+                        openBluetoothSettings();
+                    } else {
+                        onBluetoothChanged();
+                    }
+                });
+                break;
+            case BT_PAIR:
+            case BT_EMPTY:
+                close(true);
+                host.click.open();
+                openBluetoothSettings();
+                break;
         }
     }
 
@@ -476,16 +780,50 @@ final class QuickSettingsPanel {
         }
         switch (code) {
             case KeyEvent.KEYCODE_DPAD_LEFT:
-                if (down) move(-1, 0);
+                if (down) {
+                    if (btView) {
+                        if (btIndex >= 0 && btIndex < btRows.size() && btRows.get(btIndex).type == BT_VOLUME) {
+                            btAudio.adjustVolume(AudioManager.ADJUST_LOWER);
+                            btState = btAudio.readState();
+                            rebuildBluetoothRows();
+                            layer.invalidate();
+                            host.click.move();
+                            host.spoken.focusMoved();
+                        } else {
+                            exitBluetoothView();
+                        }
+                    } else {
+                        move(-1, 0);
+                    }
+                }
                 return true;
             case KeyEvent.KEYCODE_DPAD_RIGHT:
-                if (down) move(1, 0);
+                if (down) {
+                    if (btView) {
+                        if (btIndex >= 0 && btIndex < btRows.size() && btRows.get(btIndex).type == BT_VOLUME) {
+                            btAudio.adjustVolume(AudioManager.ADJUST_RAISE);
+                            btState = btAudio.readState();
+                            rebuildBluetoothRows();
+                            layer.invalidate();
+                            host.click.move();
+                            host.spoken.focusMoved();
+                        }
+                    } else {
+                        move(1, 0);
+                    }
+                }
                 return true;
             case KeyEvent.KEYCODE_DPAD_UP:
-                if (down) move(0, -1);
+                if (down) {
+                    if (btView) moveBluetooth(-1);
+                    else move(0, -1);
+                }
                 return true;
             case KeyEvent.KEYCODE_DPAD_DOWN:
-                if (down) move(0, 1);
+                if (down) {
+                    if (btView) moveBluetooth(1);
+                    else move(0, 1);
+                }
                 return true;
             case KeyEvent.KEYCODE_DPAD_CENTER:
             case KeyEvent.KEYCODE_ENTER:
@@ -495,11 +833,14 @@ final class QuickSettingsPanel {
                         okDown = true;
                         okHeld = false;
                         handler.removeCallbacks(holdStart);
-                        if (index == T_SLEEP) handler.postDelayed(holdStart, HOLD_MS);
+                        if (!btView && index == T_SLEEP) handler.postDelayed(holdStart, HOLD_MS);
                     }
                 } else {
                     handler.removeCallbacks(holdStart);
-                    if (okDown && !okHeld && !e.isCanceled() && host.spoken.keyClick()) pick();
+                    if (okDown && !okHeld && !e.isCanceled() && host.spoken.keyClick()) {
+                        if (btView) pickBluetoothRow();
+                        else pick();
+                    }
                     okDown = okHeld = false;
                 }
                 return true;
@@ -508,8 +849,11 @@ final class QuickSettingsPanel {
                     if (e.getRepeatCount() == 0) backDown = true;
                 } else {
                     if (backDown && !e.isCanceled()) {
-                        close(false);
-                        host.click.move();
+                        if (btView) exitBluetoothView();
+                        else {
+                            close(false);
+                            host.click.move();
+                        }
                     }
                     backDown = false;
                 }
@@ -562,7 +906,10 @@ final class QuickSettingsPanel {
                         : airplayOn ? Ui.tr("On") : Ui.tr("Off");
             case T_SCREENSAVER: return Ui.tr("Start now");
             case T_NETWORK: return netStatus;
-            case T_BLUETOOTH: return Ui.tr("Accessories");
+            case T_BLUETOOTH:
+                if (!btState.activeAudioName.isEmpty()) return btState.activeAudioName;
+                if (btState.supported && !btState.enabled) return Ui.tr("Off");
+                return Ui.tr("Accessories");
             case T_CLOSE_APPS: return closingBusy ? Ui.tr("Closing…") : Ui.tr("Free memory");
             case T_TV_SETTINGS: return Ui.tr("System");
             default: return "Kafe TV";
@@ -574,6 +921,7 @@ final class QuickSettingsPanel {
             case T_SLEEP: return sleepMissing == null && sleepLeft > 0;
             case T_AIRPLAY: return !Config.LITE && airplayOn;
             case T_NETWORK: return netState != NET_OFFLINE;
+            case T_BLUETOOTH: return !btState.activeAudioName.isEmpty();
             default: return false;
         }
     }
@@ -583,26 +931,50 @@ final class QuickSettingsPanel {
     }
 
     void a11yItems(int group, List<Integer> out) {
-        for (int i = 0; i < TOTAL; i++) out.add(HomeView.a11yId(group, i));
+        int count = btView ? btRows.size() : TOTAL;
+        for (int i = 0; i < count; i++) out.add(HomeView.a11yId(group, i));
     }
 
     String a11yText(int i) {
-        if (!open || i < 0 || i >= TOTAL) return "";
+        if (!open || i < 0) return "";
+        if (btView) {
+            if (i >= btRows.size()) return "";
+            BtRow r = btRows.get(i);
+            return r.sub.isEmpty() ? r.title : r.title + ", " + r.sub;
+        }
+        if (i >= TOTAL) return "";
         if (i == T_KAFE_SETTINGS) return Ui.tr("Kafe TV Settings");
         return tileTitle(i) + ", " + tileSub(i);
     }
 
     boolean a11yBounds(int i, RectF out) {
-        if (!open || i < 0 || i >= TOTAL) return false;
+        if (!open || i < 0) return false;
+        if (btView) {
+            if (i >= btRows.size()) return false;
+            BtRow r = btRows.get(i);
+            out.set(panel.left + PAD * k, r.top - btScroll.value, panel.right - PAD * k, r.top + r.height - btScroll.value);
+            return true;
+        }
+        if (i >= TOTAL) return false;
         out.set(rects[i]);
         return true;
     }
 
     int a11yFocused(int group) {
-        return HomeView.a11yId(group, index);
+        return HomeView.a11yId(group, btView ? btIndex : index);
     }
 
     void a11yFocus(int i) {
+        if (btView) {
+            if (i >= 0 && i < btRows.size() && i != btIndex) {
+                btIndex = i;
+                ensureBtVisible();
+                rebuildText();
+                layer.invalidate();
+                host.click.move();
+            }
+            return;
+        }
         if (i >= 0 && i < TOTAL && i != index) {
             index = i;
             rebuildText();
@@ -656,16 +1028,23 @@ final class QuickSettingsPanel {
         int dim = Ui.alpha(dimRgb, host.tone(hc ? 1f : 0.70f, hc ? 0.90f : 1f));
         int headerAccent = host.tone(QuickSettingsPalette.CYAN_LIGHT, QuickSettingsPalette.CYAN);
 
-        // Header: tvOS-style clock + date left, cyan Quick Settings title right
+        // Header
         float hx = panel.left + PAD * k;
         float hy = panel.top + PAD * k;
-        if (!cachedClock.isEmpty()) {
-            clockPaint.setColor(Ui.alpha(ink, a));
-            c.drawText(cachedClock, hx, hy + 46 * k, clockPaint);
-        }
-        if (!cachedDate.isEmpty()) {
-            datePaint.setColor(Ui.alpha(dim, a));
-            c.drawText(cachedDate, hx, hy + 78 * k, datePaint);
+        if (btView) {
+            btTitlePaint.setColor(Ui.alpha(ink, a));
+            c.drawText(cachedBtTitle, hx, hy + 40 * k, btTitlePaint);
+            datePaint.setColor(Ui.alpha(btState.tvOutputActive ? dim : headerAccent, a));
+            c.drawText(cachedBtSub, hx, hy + 74 * k, datePaint);
+        } else {
+            if (!cachedClock.isEmpty()) {
+                clockPaint.setColor(Ui.alpha(ink, a));
+                c.drawText(cachedClock, hx, hy + 46 * k, clockPaint);
+            }
+            if (!cachedDate.isEmpty()) {
+                datePaint.setColor(Ui.alpha(dim, a));
+                c.drawText(cachedDate, hx, hy + 78 * k, datePaint);
+            }
         }
         headerTitlePaint.setColor(Ui.alpha(headerAccent, a));
         c.drawText(cachedHeaderTitle, panel.right - PAD * k, hy + 26 * k, headerTitlePaint);
@@ -675,16 +1054,20 @@ final class QuickSettingsPanel {
         dividerPaint.setAlpha(Math.round(255 * a));
         c.drawRect(hx, divY, panel.right - PAD * k, divY + Math.max(1.5f, 1.5f * k), dividerPaint);
 
-        // 3x3 compact control grid: draw unfocused tiles first so focused tile renders on top
         Context ctx = host.getContext();
-        float tr = TILE_R * k;
-        for (int i = 0; i < TOTAL; i++) {
-            if (i != index) {
-                drawTile(ctx, c, i, false, a, tr, hc, opaque, fill, border, shadowDeep, shadows, ink, dim);
+        if (btView) {
+            drawBluetoothView(ctx, c, a, hc, opaque, fill, border, shadowDeep, shadows, ink, dim);
+        } else {
+            // 3x3 compact control grid: draw unfocused tiles first so focused tile renders on top
+            float tr = TILE_R * k;
+            for (int i = 0; i < TOTAL; i++) {
+                if (i != index) {
+                    drawTile(ctx, c, i, false, a, tr, hc, opaque, fill, border, shadowDeep, shadows, ink, dim);
+                }
             }
-        }
-        if (index >= 0 && index < TOTAL) {
-            drawTile(ctx, c, index, true, a, tr, hc, opaque, fill, border, shadowDeep, shadows, ink, dim);
+            if (index >= 0 && index < TOTAL) {
+                drawTile(ctx, c, index, true, a, tr, hc, opaque, fill, border, shadowDeep, shadows, ink, dim);
+            }
         }
 
         // Bottom hint
@@ -692,6 +1075,163 @@ final class QuickSettingsPanel {
         c.drawText(cachedHint, panel.centerX(), panel.bottom - PAD * k + 2 * k, hintPaint);
 
         c.restore();
+    }
+
+    private void drawBluetoothView(Context ctx, Canvas c, float a, boolean hc, boolean opaque,
+            Paint fill, Paint border, Paint shadowDeep, Shadows shadows, int ink, int dim) {
+        c.save();
+        c.clipRect(btClip);
+        float scrollY = btScroll.value;
+        float rowLeft = panel.left + PAD * k;
+        float rowRight = panel.right - PAD * k;
+        float rr = BT_ROW_R * k;
+        int btAccent = host.tone(QuickSettingsPalette.ACCENT_LIGHT[T_BLUETOOTH],
+                QuickSettingsPalette.ACCENT_DARK[T_BLUETOOTH]);
+        int cyan = host.tone(QuickSettingsPalette.CYAN_LIGHT, QuickSettingsPalette.CYAN);
+        int restBg = host.tone(QuickSettingsPalette.TILE_LIGHT, QuickSettingsPalette.TILE_DARK);
+        int onActive = host.tone(QuickSettingsPalette.INK_DARK, QuickSettingsPalette.INDIGO_TOP);
+
+        for (int i = 0; i < btRows.size(); i++) {
+            BtRow row = btRows.get(i);
+            float top = row.top - scrollY;
+            float bot = top + row.height;
+            if (bot < btListTop - 20 * k || top > btListBottom + 20 * k) continue;
+
+            boolean focused = i == btIndex;
+            boolean active = row.active;
+            btRowRect.set(rowLeft, top, rowRight, bot);
+
+            int bg = active ? btAccent : restBg;
+            if (focused) {
+                bg = active
+                        ? Ui.blend(btAccent, host.tone(QuickSettingsPalette.INDIGO_TOP, 0xFFFFFFFF), host.tone(0.10f, 0.18f))
+                        : host.tone(0xFFFFFFFF, Ui.blend(QuickSettingsPalette.TILE_DARK, 0xFFFFFFFF, 0.14f));
+            }
+
+            if (focused) {
+                if (!opaque) {
+                    glowPaint.setColor(Ui.alpha(cyan, 0.24f * a));
+                    shadows.draw(c, btRowRect, rr, 14 * k, glowPaint);
+                }
+                tmp.set(btRowRect);
+                tmp.offset(0, 6 * k);
+                shadowDeep.setColor(Ui.alpha(0xFF000000, host.tone(0.14f, 0.34f) * a));
+                shadows.draw(c, tmp, rr, 12 * k, shadowDeep);
+            }
+
+            fill.setColor(Ui.alpha(bg, a));
+            c.drawRoundRect(btRowRect, rr, rr, fill);
+
+            if ((active || focused) && !hc) {
+                c.save();
+                c.translate(btRowRect.left, btRowRect.top);
+                sheenPaint.setAlpha(Math.round(255 * a));
+                tmp.set(0, 0, btRowRect.width(), btRowRect.height());
+                c.drawRoundRect(tmp, rr, rr, sheenPaint);
+                c.restore();
+            }
+
+            if (focused) {
+                focusBorderPaint.setStrokeWidth((hc ? 4.0f : 2.5f) * k);
+                int focusStroke = host.tone(hc ? QuickSettingsPalette.INDIGO_TOP : QuickSettingsPalette.CYAN_LIGHT,
+                        QuickSettingsPalette.CYAN);
+                focusBorderPaint.setColor(Ui.alpha(focusStroke, (hc ? 1f : 0.85f) * a));
+                c.drawRoundRect(btRowRect, rr, rr, focusBorderPaint);
+            } else if (!active) {
+                int tileStrokeRgb = host.tone(QuickSettingsPalette.VIOLET, QuickSettingsPalette.LAVENDER_INK);
+                float tileStrokeAlpha = host.tone(hc ? 0.35f : 0.20f, hc ? 0.30f : 0.14f);
+                border.setColor(Ui.alpha(tileStrokeRgb, tileStrokeAlpha * a));
+                c.drawRoundRect(btRowRect, rr, rr, border);
+            }
+
+            int titleCol = active ? onActive : ink;
+            int subCol = active ? Ui.alpha(onActive, hc ? 1f : 0.85f) : dim;
+            int iconCol = active ? onActive : (row.type == BT_VOLUME ? cyan : btAccent);
+
+            if (row.type == BT_VOLUME) {
+                drawVolumeRow(ctx, c, row, a, titleCol, iconCol, cyan, fill);
+            } else {
+                drawDeviceRow(ctx, c, row, a, titleCol, subCol, iconCol, btAccent);
+            }
+        }
+        c.restore();
+    }
+
+    private void drawVolumeRow(Context ctx, Canvas c, BtRow row, float a, int titleCol,
+            int iconCol, int barColor, Paint fill) {
+        float padX = 20 * k;
+        float iconCx = btRowRect.left + padX + 14 * k;
+        float topCy = btRowRect.top + 32 * k;
+        Symbols.draw(ctx, c, "speaker", iconCx, topCy, 24 * k, Ui.alpha(iconCol, a));
+
+        btRowTitlePaint.setColor(Ui.alpha(titleCol, a));
+        c.drawText(row.cachedTitle, btRowRect.left + padX + 40 * k, topCy + 7 * k, btRowTitlePaint);
+
+        int mutedColor = host.tone(QuickSettingsPalette.ACCENT_LIGHT[T_THEME], QuickSettingsPalette.ACCENT_DARK[T_THEME]);
+        btVolValuePaint.setColor(Ui.alpha(btState.muted ? mutedColor : titleCol, a));
+        c.drawText(row.cachedSub, btRowRect.right - padX, topCy + 7 * k, btVolValuePaint);
+
+        float trackTop = btRowRect.bottom - 30 * k;
+        float trackH = 10 * k;
+        float trackLeft = btRowRect.left + padX;
+        float trackRight = btRowRect.right - padX;
+        btTrackRect.set(trackLeft, trackTop, trackRight, trackTop + trackH);
+        fill.setColor(Ui.alpha(titleCol, 0.18f * a));
+        c.drawRoundRect(btTrackRect, trackH / 2, trackH / 2, fill);
+
+        float frac = btState.muted ? 0f : Ui.clamp(btState.volume / (float) Math.max(1, btState.maxVolume));
+        if (frac > 0.005f) {
+            float fillR = trackLeft + Math.max(trackH, (trackRight - trackLeft) * frac);
+            btTrackRect.set(trackLeft, trackTop, fillR, trackTop + trackH);
+            fill.setColor(Ui.alpha(barColor, a));
+            c.drawRoundRect(btTrackRect, trackH / 2, trackH / 2, fill);
+        }
+    }
+
+    private void drawDeviceRow(Context ctx, Canvas c, BtRow row, float a,
+            int titleCol, int subCol, int iconCol, int btAccent) {
+        float padX = 20 * k;
+        float cy = btRowRect.centerY();
+        float iconCx = btRowRect.left + padX + 16 * k;
+        int ic = Ui.alpha(iconCol, a);
+
+        switch (row.type) {
+            case BT_TV_OUTPUT:
+                Symbols.draw(ctx, c, "tv", iconCx, cy, 24 * k, ic);
+                break;
+            case BT_DEVICE:
+                if (row.device != null && row.device.kind == BluetoothAudioRules.KIND_AUDIO) {
+                    Symbols.draw(ctx, c, "speaker", iconCx, cy, 24 * k, ic);
+                } else if (row.device != null && row.device.kind == BluetoothAudioRules.KIND_GAMEPAD) {
+                    Symbols.draw(ctx, c, "gamepad", iconCx, cy, 24 * k, ic);
+                } else {
+                    drawBluetoothIcon(c, iconCx, cy, 12 * k, ic);
+                }
+                break;
+            default:
+                drawBluetoothIcon(c, iconCx, cy, 12 * k, ic);
+                break;
+        }
+
+        float textX = btRowRect.left + padX + 46 * k;
+        btRowTitlePaint.setColor(Ui.alpha(titleCol, a));
+        if (row.cachedSub.isEmpty()) {
+            c.drawText(row.cachedTitle, textX, cy + 7 * k, btRowTitlePaint);
+        } else {
+            c.drawText(row.cachedTitle, textX, cy - 4 * k, btRowTitlePaint);
+            btRowSubPaint.setColor(Ui.alpha(subCol, a));
+            c.drawText(row.cachedSub, textX, cy + 20 * k, btRowSubPaint);
+        }
+
+        float rightCx = btRowRect.right - padX - 10 * k;
+        if (row.active) {
+            Symbols.draw(ctx, c, "check", rightCx, cy, 22 * k, Ui.alpha(titleCol, a));
+        } else if (row.type == BT_DEVICE && row.device != null && row.device.connected) {
+            iconFill.setColor(Ui.alpha(btAccent, a));
+            c.drawCircle(rightCx, cy, 5 * k, iconFill);
+        } else if (row.type == BT_PAIR || row.type == BT_PERMISSION) {
+            Symbols.draw(ctx, c, "chevron_right", rightCx, cy, 20 * k, Ui.alpha(subCol, a));
+        }
     }
 
     private void drawTile(Context ctx, Canvas c, int i, boolean focused, float a, float tr,
