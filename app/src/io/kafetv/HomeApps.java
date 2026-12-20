@@ -56,8 +56,6 @@ final class HomeApps {
     static final int APP = 0, LIVE_TV = 1, INPUT = 2, ALL_APPS = 3, SETTINGS = 4, ANDROID_SETTINGS = 5, DEVICE = 6;
     /** The "HDMI Inputs" button: opens the bottom drawer on the inputs (the home screen handles it). */
     static final int INPUTS = 7;
-    /** The "Notifications" button: opens the notification center overlay on the home screen. */
-    static final int NOTIFICATIONS = 8;
     /** The "Close Apps" shortcut in the bottom drawer: stops running user apps to free RAM. */
     static final int CLOSE_APPS = 9;
     /** Image size of each card (16:9; on screen it shows up to ~330 px wide). */
@@ -201,14 +199,12 @@ final class HomeApps {
 
     // MARK: - Top buttons (the round ones at the top right)
 
-    static final String TOP_LIVE = "live", TOP_INPUTS = "inputs", TOP_SETTINGS = "settings",
-            TOP_NOTIFICATIONS = "notifications";
+    static final String TOP_LIVE = "live", TOP_INPUTS = "inputs", TOP_SETTINGS = "settings";
     static final List<String> TOP_DEFAULT = Collections.unmodifiableList(java.util.Arrays.asList(TOP_LIVE, TOP_INPUTS));
     static final List<String> TOP_EDITABLE = Collections.unmodifiableList(java.util.Arrays.asList(
             TOP_LIVE, TOP_INPUTS));
-    /** Always shown at the far right, in order: Notifications to the left of Settings. */
-    static final List<String> TOP_FIXED = Collections.unmodifiableList(java.util.Arrays.asList(
-            TOP_NOTIFICATIONS, TOP_SETTINGS));
+    /** Always shown at the far right: Settings. */
+    static final List<String> TOP_FIXED = Collections.unmodifiableList(Collections.singletonList(TOP_SETTINGS));
     static final int MAX_TOP = TOP_EDITABLE.size() + TOP_FIXED.size();
 
     static boolean hasInputs(Context c) {
@@ -232,14 +228,14 @@ final class HomeApps {
         return keys;
     }
 
-    /** All top button keys, in order: user-picked buttons first, then Notifications and Settings fixed on the right. */
+    /** All top button keys, in order: user-picked buttons first, then Settings fixed on the right. */
     static List<String> topButtonKeys(Context c) {
         List<String> keys = new ArrayList<>(topEditableKeys(c));
         keys.addAll(TOP_FIXED);
         return keys;
     }
 
-    /** The top buttons, ready to draw (editable ones + fixed Notifications and Settings on the right). */
+    /** The top buttons, ready to draw (editable ones + fixed Settings on the right). */
     static List<Item> topButtons(Context c) {
         List<Item> items = new ArrayList<>();
         for (String key : topButtonKeys(c)) items.add(topButton(key));
@@ -250,7 +246,6 @@ final class HomeApps {
         switch (key) {
             case TOP_LIVE: return action(LIVE_TV, TOP_LIVE, Ui.tr("light|Live TV"), "live_tv");
             case TOP_INPUTS: return action(INPUTS, TOP_INPUTS, Ui.tr("HDMI Inputs"), "hdmi");
-            case TOP_NOTIFICATIONS: return action(NOTIFICATIONS, TOP_NOTIFICATIONS, Ui.tr("Notifications"), "bell");
             default: return action(SETTINGS, TOP_SETTINGS, Ui.tr("light|Settings"), "settings");
         }
     }
