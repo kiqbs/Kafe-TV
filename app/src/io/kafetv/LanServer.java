@@ -231,6 +231,17 @@ final class LanServer {
         respond(out, status, "application/json; charset=utf-8", json.getBytes(StandardCharsets.UTF_8));
     }
 
+    static void respondDownload(OutputStream out, String type, String fileName, byte[] body) throws IOException {
+        String safe = fileName == null ? "backup.json" : fileName.replaceAll("[^a-zA-Z0-9._-]", "_");
+        String head = "HTTP/1.1 200 OK\r\nContent-Type: " + type + "\r\nContent-Disposition: attachment; filename=\"" + safe
+                + "\"\r\nContent-Length: " + body.length
+                + "\r\nCache-Control: no-store\r\nReferrer-Policy: no-referrer\r\nX-Content-Type-Options: nosniff"
+                + "\r\nConnection: close\r\n\r\n";
+        out.write(head.getBytes(StandardCharsets.ISO_8859_1));
+        out.write(body);
+        out.flush();
+    }
+
     static String esc(String s) {
         if (s == null) return "";
         StringBuilder b = new StringBuilder(s.length() + 16);
