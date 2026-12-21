@@ -19,6 +19,7 @@ import java.util.Collections;
 import java.util.HashSet;
 import java.util.List;
 import java.util.Set;
+import java.util.concurrent.atomic.AtomicInteger;
 import java.util.regex.Matcher;
 import java.util.regex.Pattern;
 
@@ -1077,5 +1078,109 @@ final class HomeMode {
         List<String> list = new ArrayList<>(set);
         Collections.sort(list);
         return list;
+    }
+
+    // MARK: - HDMI-CEC wake and auto-unmute (Amlogic TVs/projectors where /dev/cec is writable by ADB shell)
+
+    /** The newest HDMI input opened from Kafe TV: an older input's CEC threads stop automatically. */
+    private static final AtomicInteger INPUT_OPEN = new AtomicInteger();
+
+    /**
+     * Called when an HDMI input is opened (HomeApps.open, on the UI thread: only cheap checks before starting threads).
+     * Runs only in Kafe TV mode (where local ADB is already authorized) and only when cec_wake or cec_unmute is set.
+     */
+    static void inputOpened(Context c) {
+        String wake = cecWakeFrame();
+        if (wake == null && !Config.CEC_UNMUTE) return;
+        Context app = c.getApplicationContext();
+        if (!Capabilities.adb(app)) return;
+        int open = INPUT_OPEN.incrementAndGet();
+        if (wake != null) new Thread(() -> sendCecWake(app, wake, open), "cec-wake").start();
+        if (Config.CEC_UNMUTE) new Thread(() -> keepAudioSystemUnmuted(app, 60_000, open), "cec-unmute").start();
+    }
+
+    /** cec_wake's <Set Stream Path> as printf escapes ("\x0f\x86\x11\x00" for 1.1.0.0), or null when unset/invalid. */
+    static String cecWakeFrame() {
+        return Cec.streamPath(Cec.address(Config.CEC_WAKE));
+    }
+
+    /**
+     * Sends <Set Stream Path> after a short delay so it arrives after the TV's own input routing, waking a box
+     * behind a soundbar that sleeps out of the TV's CEC reach. Retries briefly if local ADB is contended.
+     */
+    private static void sendCecWake(Context app, String wake, int open) {
+        SystemClock.sleep(1_500);
+        for (int attempt = 0; attempt < 3 && open == INPUT_OPEN.get(); attempt++) {
+            try (Adb adb = Adb.connect(app, 10_000, null)) {
+                if (open != INPUT_OPEN.get()) return;
+                if (!adb.shell("[ -w /dev/cec ] && echo yes").contains("yes")) {
+                    AppLog.w("input: cec_wake: this TV's /dev/cec isn't open to ADB's shell");
+                    return;
+                }
+                adb.shell("printf '" + wake + "' > /dev/cec");
+                AppLog.w("input: CEC <Set Stream Path> " + Config.CEC_WAKE.trim() + ", to wake the box there");
+                return;
+            } catch (IOException | RuntimeException e) {
+                AppLog.w("input: cec_wake: " + e.getMessage());
+                if (attempt < 2) SystemClock.sleep(1_000);
+            }
+        }
+    }
+
+    /**
+     * Undoes the CEC Mute (0x43) that some Amlogic TVs/projectors send to a soundbar on startup. Checks once via
+     * <Give Audio Status> right after opening the input, then watches `dumpsys hdmi_control` for `windowMs`.
+     */
+    private static void keepAudioSystemUnmuted(Context app, long windowMs, int open) {
+        long until = SystemClock.elapsedRealtime() + windowMs;
+        String handled = "";
+        boolean first = true;
+        boolean said = false;
+        Adb adb = null;
+        try {
+            while (open == INPUT_OPEN.get() && SystemClock.elapsedRealtime() < until) {
+                try {
+                    if (adb == null) {
+                        adb = Adb.connect(app, 10_000, null);
+                        if (!adb.shell("[ -w /dev/cec ] && echo yes").contains("yes")) {
+                            AppLog.w("input: cec_unmute: this TV's /dev/cec isn't open to ADB's shell");
+                            break;
+                        }
+                    }
+                    if (first) {
+                        adb.shell("printf '\\x05\\x71' > /dev/cec; sleep 1.5");
+                    }
+                    String history = adb.shell("dumpsys hdmi_control | grep -E 'Report Audio Status|User Control Pressed'");
+                    String lastMute = Cec.lastTvMute(history);
+                    int status = Cec.audioStatus(history);
+                    boolean news = first || lastMute.compareTo(handled) > 0;
+                    if (status >= 0x80 && news) {
+                        unmuteAudioSystem(adb, status & 0x7F);
+                        AppLog.w(first ? "input: the soundbar was muted; unmuted it"
+                                : "input: the TV muted the soundbar over CEC (" + lastMute + "); unmuted it");
+                    }
+                    if (news) handled = lastMute;
+                    first = false;
+                } catch (IOException | RuntimeException e) {
+                    if (!said) AppLog.w("input: soundbar mute: " + e.getMessage() + "; trying again");
+                    said = true;
+                    if (adb != null) adb.close();
+                    adb = null;
+                }
+                SystemClock.sleep(1_500);
+            }
+        } finally {
+            if (adb != null) adb.close();
+        }
+    }
+
+    /** Volume Up unmutes reliably across soundbars; Volume Down restores the previous level if volume increased. */
+    private static void unmuteAudioSystem(Adb adb, int volume) throws IOException {
+        adb.shell("printf '\\x05\\x44\\x41' > /dev/cec; sleep 0.15; printf '\\x05\\x45' > /dev/cec; sleep 1;"
+                + " printf '\\x05\\x71' > /dev/cec; sleep 1.5");
+        int now = Cec.audioStatus(adb.shell("dumpsys hdmi_control | grep 'Report Audio Status'"));
+        if (now >= 0 && (now & 0x7F) > volume) {
+            adb.shell("printf '\\x05\\x44\\x42' > /dev/cec; sleep 0.15; printf '\\x05\\x45' > /dev/cec");
+        }
     }
 }

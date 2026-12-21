@@ -74,6 +74,7 @@ fi
 ASSIST=false; [ "$(prop disable_assistant false)" = "true" ] && ASSIST=true
 ANIMATION=false; ! $LITE && [ "$(prop hide_animation false)" = "true" ] && ANIMATION=true
 SAVER=true; { $LITE || [ "$(prop screensaver true)" = "false" ]; } && SAVER=false
+CEC_UNMUTE=false; [ "$(prop cec_unmute false)" = "true" ] && CEC_UNMUTE=true
 OUT_APK="KafeTV.apk"; $LITE && OUT_APK="KafeTV-Lite.apk"
 
 rm -rf out && mkdir -p out/gen/io/kafetv out/classes
@@ -100,6 +101,8 @@ final class Config {
     static final boolean DISABLE_ASSISTANT = $ASSIST;
     static final boolean HIDE_ANIMATION = $ANIMATION;
     static final boolean SCREENSAVER = $SAVER;   // false: the TV keeps its own
+    static final String CEC_WAKE = "$(prop cec_wake '')";   // box behind an HDMI input to wake over CEC ("1.1.0.0")
+    static final boolean CEC_UNMUTE = $CEC_UNMUTE;   // undo the Mute an Amlogic TV presses on a soundbar at start
 }
 EOF
 
