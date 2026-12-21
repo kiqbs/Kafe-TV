@@ -79,6 +79,7 @@ final class TestRunner {
         runSuite("BluetoothAudioRulesTest", BluetoothAudioRulesTest::runAll);
         runSuite("BackupRulesTest", BackupRulesTest::runAll);
         runSuite("CecTest", CecTest::runAll);
+        runSuite("RecsRulesTest", RecsRulesTest::runAll);
 
         System.out.println();
         System.out.println("Results: " + passed + " passed, " + failed + " failed.");

@@ -15,7 +15,6 @@ import android.net.Network;
 import android.net.Uri;
 import android.os.Handler;
 import android.os.Looper;
-import android.os.SystemClock;
 
 import org.json.JSONArray;
 import org.json.JSONObject;
@@ -39,8 +38,10 @@ import java.util.List;
 import java.util.Locale;
 import java.util.Map;
 import java.util.Set;
+import java.util.concurrent.ConcurrentHashMap;
 import java.util.concurrent.ExecutorService;
 import java.util.concurrent.Executors;
+import java.util.concurrent.Future;
 import java.util.concurrent.PriorityBlockingQueue;
 import java.util.concurrent.ThreadPoolExecutor;
 import java.util.concurrent.TimeUnit;
@@ -206,6 +207,7 @@ final class Recs {
         {"com.stremio.one", "stremio", "Stremio"},
     };
     private static volatile List<GenericPlayer> cachedPlayers;
+    private static final ConcurrentHashMap<String, Boolean> installedPkgs = new ConcurrentHashMap<>();
 
     static final String REGION = Place.region();
     static final String NO_APPS = "none of the TV's streaming services are on TMDB";
@@ -267,12 +269,13 @@ final class Recs {
     private final Map<String, Backdrop> images = new LinkedHashMap<>(16, 0.75f, true);
     private final Set<String> pending = new HashSet<>();
     private final Set<String> posterPending = new HashSet<>();
+    private final ConcurrentHashMap<String, Integer> pickFailures = new ConcurrentHashMap<>();
     private volatile List<Pick> picks = new ArrayList<>();
     private volatile int period = -1;
     private volatile long listAt;
     private volatile boolean fetching, pendingRefresh;
     private volatile String error = "";
-    private volatile long failedAt, keyStamp;
+    private volatile long failedAt, keyStamp, attemptedStamp;
     private volatile String listLanguage = "";
 
     private Recs(Context c) {
@@ -291,6 +294,7 @@ final class Recs {
             listAt = cache.getLong("listAt", 0);
             listLanguage = cache.getString("language", cache.getBoolean("english", false) ? "en" : "pt");
             keyStamp = cache.getLong("keyStamp", 0);
+            attemptedStamp = keyStamp;
         } catch (Exception ignored) {
         }
         if (Prefs.topContent().equals(Prefs.TOP_PICKS) && WatchNext.allowed(c)) {
@@ -301,9 +305,13 @@ final class Recs {
             ConnectivityManager cm = c.getSystemService(ConnectivityManager.class);
             if (cm != null) cm.registerDefaultNetworkCallback(new ConnectivityManager.NetworkCallback() {
                 @Override public void onAvailable(Network network) {
-                    boolean retryPicks = failedAt != 0, retryWatch = watchEnricher.failedAt != 0;
+                    boolean retryPicks = failedAt != 0 || !pickFailures.isEmpty();
+                    boolean retryWatch = watchEnricher.failedAt != 0;
                     if (!retryPicks && !retryWatch) return;
-                    if (retryPicks) failedAt = 0;
+                    if (retryPicks) {
+                        failedAt = 0;
+                        pickFailures.clear();
+                    }
                     if (retryWatch) watchEnricher.failedAt = 0;
                     main.postDelayed(() -> {
                         if (listeners.isEmpty()) return;
@@ -333,43 +341,17 @@ final class Recs {
         }
     }
 
-    void waitInitial(List<Pick> visible, long maxMs) {
-        if (visible == null || visible.isEmpty() || maxMs <= 0) return;
-        List<String> keys = new ArrayList<>(3);
-        int limit = Math.min(3, visible.size());
-        for (int i = 0; i < limit; i++) {
-            Pick p = visible.get(i);
-            if (p.backdrop != null && hasImage(p)) {
-                if (i == 0) backdrop(p, true);
-                else cardBackdrop(p, true);
-                keys.add(p.backdrop);
-            }
-        }
-        if (keys.isEmpty()) return;
-        long deadline = SystemClock.uptimeMillis() + maxMs;
-        synchronized (images) {
-            while (true) {
-                boolean waiting = false;
-                for (int i = 0; i < keys.size(); i++) {
-                    String key = keys.get(i);
-                    Backdrop have = images.get(key);
-                    boolean ready = have != null && (i > 0 || have.hasBackground());
-                    if (!ready && pending.contains(key)) {
-                        waiting = true;
-                        break;
-                    }
-                }
-                if (!waiting) return;
-                long left = deadline - SystemClock.uptimeMillis();
-                if (left <= 0) return;
-                try {
-                    images.wait(left);
-                } catch (InterruptedException e) {
-                    Thread.currentThread().interrupt();
-                    return;
-                }
-            }
-        }
+    private int failCount(Pick p) {
+        Integer n = pickFailures.get(key(p));
+        return n == null ? 0 : n;
+    }
+
+    private void recordFailure(Pick p) {
+        pickFailures.merge(key(p), 1, Integer::sum);
+    }
+
+    private void clearFailure(Pick p) {
+        pickFailures.remove(key(p));
     }
 
     void addListener(Listener l) { if (!listeners.contains(l)) listeners.add(l); }
@@ -466,38 +448,32 @@ final class Recs {
     }
 
     private List<Pick> nowFrom(List<Pick> source, String kind, boolean onlyReady) {
-        List<Pick> list = new ArrayList<>();
-        if (!hasKey(context)) return list;
+        if (!hasKey(context) || source == null || source.isEmpty()) return new ArrayList<>();
         boolean hasPlayer = activePlayer(context) != null;
         Map<String, Boolean> have = new HashMap<>();
-        for (Pick p : source) {
-            if ((kind == null || kind.equals(p.kind)) && (!onlyReady || (p.detailed && hasImage(p)))
-                    && (!p.detailed || (p.pkg != null && ((hasPlayer && p.id > 0) || (!isGenericApp(p.app) && have.computeIfAbsent(p.pkg, this::installed)))))) {
-                list.add(p);
-            }
-        }
-        if (list.isEmpty()) return list;
         long hour = System.currentTimeMillis() / 3600_000L;
-        List<Pick> out = new ArrayList<>();
-        Set<String> seen = new HashSet<>();
         int cards = Prefs.cards();
-        boolean plex = false;
-        for (int i = 0; i < list.size() && out.size() < cards; i++) {
-            Pick p = list.get((int) ((hour * cards + i) % list.size()));
-            if (p.id < 0 && plex) continue;
-            if (seen.add(franchise(p.title))) {
-                out.add(p);
-                plex |= p.id < 0;
-            }
+        if (!onlyReady) {
+            return RecsRules.select(source, hour, cards,
+                    p -> (kind == null || kind.equals(p.kind))
+                            && (p.detailed || RecsRules.shouldRetryPick(failCount(p)))
+                            && (!p.detailed || (p.pkg != null && ((hasPlayer && p.id > 0)
+                                    || (!isGenericApp(p.app) && have.computeIfAbsent(p.pkg, this::installed))))),
+                    p -> p.title,
+                    p -> p.id < 0);
         }
-        return out;
+        return RecsRules.selectReady(source, hour, cards,
+                p -> (kind == null || kind.equals(p.kind))
+                        && (p.detailed || RecsRules.shouldRetryPick(failCount(p)))
+                        && (!p.detailed || (p.pkg != null && ((hasPlayer && p.id > 0)
+                                || (!isGenericApp(p.app) && have.computeIfAbsent(p.pkg, this::installed))))),
+                p -> p.detailed && p.pkg != null,
+                p -> p.title,
+                p -> p.id < 0);
     }
 
     private static String franchise(String title) {
-        String t = title == null ? "" : title.toLowerCase(Locale.ROOT);
-        int cut = t.indexOf(':');
-        if (cut < 0) cut = t.indexOf(" - ");
-        return (cut > 0 ? t.substring(0, cut) : t).trim();
+        return RecsRules.franchise(title);
     }
 
     static String serviceName(Pick p) {
@@ -518,6 +494,7 @@ final class Recs {
     /** Clears cached installed-app lookups when packages are added/removed or home reloads. */
     static void invalidateApps() {
         cachedPlayers = null;
+        installedPkgs.clear();
     }
 
     private static String appLabel(PackageManager pm, String pkg, String fallback) {
@@ -701,21 +678,36 @@ final class Recs {
         long now = System.currentTimeMillis();
         long stamp = sourceStamp();
         boolean newKey = stamp != keyStamp;
-        long sinceFail = now - failedAt;
-        if (!newKey && failedAt != 0 && sinceFail >= 0 && sinceFail < 10 * 60_000L) return;
+        if (RecsRules.shouldBackoff(stamp, keyStamp, attemptedStamp, failedAt, now)) return;
         int p = period(now);
         boolean stale = newKey || p != period || now - listAt > LIST_EVERY || now < listAt || picks.isEmpty()
                 || !listLanguage.equals(Ui.language);
         boolean missing = false;
-        for (Pick pick : wantedFrom(picks, false)) missing |= !pick.detailed || !hasImage(pick) || watchmode.needsLink(pick);
-        for (Pick pick : picks) missing |= !pick.detailed || (pick.pkg != null && !hasImage(pick));
+        for (Pick pick : wantedFrom(picks, false)) {
+            if (RecsRules.shouldRetryPick(failCount(pick))
+                    && (!pick.detailed || !hasImage(pick) || watchmode.needsLink(pick))) {
+                missing = true;
+                break;
+            }
+        }
+        if (!missing) {
+            for (Pick pick : picks) {
+                if (RecsRules.shouldRetryPick(failCount(pick))
+                        && (!pick.detailed || (pick.pkg != null && !hasImage(pick)))) {
+                    missing = true;
+                    break;
+                }
+            }
+        }
         if (!stale && !missing) return;
-        keyStamp = stamp;
+        final long nextStamp = stamp;
+        attemptedStamp = nextStamp;
         fetching = true;
         io.execute(() -> {
             boolean notified = false;
             try {
                 List<Pick> staged = stale ? fetchList() : copyPicks(picks);
+                if (stale) pickFailures.clear();
                 int failures = 0, tried = 0;
                 String last = "";
                 Set<String> attempted = new HashSet<>();
@@ -732,8 +724,10 @@ final class Recs {
                                 downloadPick(pick);
                                 decodePick(pick, featuredKeys.contains(key(pick)), false);
                             }
+                            clearFailure(pick);
                         } catch (Exception e) {
                             failures++;
+                            recordFailure(pick);
                             last = e.getMessage() == null ? e.toString() : e.getMessage();
                         }
                         watchmode.findLink(pick);
@@ -742,6 +736,7 @@ final class Recs {
                 }
                 if (tried > 0 && failures == tried) throw new IOException(last);
                 picks = staged;
+                keyStamp = nextStamp;
                 if (stale) {
                     period = p;
                     listAt = System.currentTimeMillis();
@@ -757,12 +752,15 @@ final class Recs {
                 List<Pick> rest = copyPicks(picks);
                 boolean updatedRest = false;
                 for (Pick pick : rest) {
+                    if (!RecsRules.shouldRetryPick(failCount(pick))) continue;
                     if (!pick.detailed || (pick.pkg != null && !hasImage(pick))) {
                         try {
                             if (!pick.detailed) fetchDetails(pick);
                             if (pick.pkg != null) downloadPick(pick);
+                            clearFailure(pick);
                             updatedRest = true;
                         } catch (Exception ignored) {
+                            recordFailure(pick);
                         }
                     }
                 }
@@ -856,7 +854,8 @@ final class Recs {
         if (failedAt != 0 && sinceFail >= 0 && sinceFail < 10 * 60_000L) return;
         boolean needAny = false;
         for (Pick p : picks) {
-            if (!p.detailed || (p.pkg != null && !hasImage(p))) {
+            if (RecsRules.shouldRetryPick(failCount(p))
+                    && (!p.detailed || (p.pkg != null && !hasImage(p)))) {
                 needAny = true;
                 break;
             }
@@ -869,13 +868,16 @@ final class Recs {
             try {
                 List<Pick> staged = copyPicks(picks);
                 for (Pick p : staged) {
+                    if (!RecsRules.shouldRetryPick(failCount(p))) continue;
                     if (!p.detailed || (p.pkg != null && !hasImage(p))) {
                         tried++;
                         try {
                             if (!p.detailed) fetchDetails(p);
                             if (p.pkg != null) downloadPick(p);
+                            clearFailure(p);
                         } catch (Exception e) {
                             failures++;
+                            recordFailure(p);
                             last = e.getMessage() == null ? e.toString() : e.getMessage();
                         }
                     }
@@ -941,18 +943,40 @@ final class Recs {
                 + (Config.HIDE_ANIMATION ? "&without_genres=" + ANIMATION : "");
 
         List<Pick> hotMovies = new ArrayList<>(), hotShows = new ArrayList<>();
-        for (String kind : new String[] {"movie", "tv"}) {
-            JSONArray hot = tmdbGet("/trending/" + kind + "/week?language=" + lang()).getJSONArray("results");
-            List<Pick> candidates = new ArrayList<>();
-            for (int i = 0; i < hot.length() && i < 20; i++) add(candidates, hot.getJSONObject(i), kind);
-            for (Pick pick : candidates) {
-                try {
-                    fetchDetails(pick);
-                } catch (Exception e) {
-                    continue;
+        int detailThreads = HomeApps.lowRam(context) ? 2 : 4;
+        ExecutorService detailPool = Executors.newFixedThreadPool(detailThreads);
+        try {
+            for (String kind : new String[] {"movie", "tv"}) {
+                JSONArray hot = tmdbGet("/trending/" + kind + "/week?language=" + lang()).getJSONArray("results");
+                List<Pick> candidates = new ArrayList<>();
+                for (int i = 0; i < hot.length() && i < 20; i++) add(candidates, hot.getJSONObject(i), kind);
+                List<Pick> target = kind.equals("movie") ? hotMovies : hotShows;
+                // Stop after 16 valid trending items per kind (alternate() caps the combined list at 24).
+                for (int i = 0; i < candidates.size() && target.size() < 16; i += detailThreads) {
+                    int end = Math.min(candidates.size(), i + detailThreads);
+                    List<Future<Pick>> futures = new ArrayList<>(end - i);
+                    for (int j = i; j < end; j++) {
+                        final Pick pick = candidates.get(j);
+                        futures.add(detailPool.submit(() -> {
+                            try {
+                                fetchDetails(pick);
+                                return pick.pkg != null ? pick : null;
+                            } catch (Exception e) {
+                                return null;
+                            }
+                        }));
+                    }
+                    for (Future<Pick> f : futures) {
+                        try {
+                            Pick resolved = f.get();
+                            if (resolved != null && target.size() < 16) target.add(resolved);
+                        } catch (Exception ignored) {
+                        }
+                    }
                 }
-                if (pick.pkg != null) (kind.equals("movie") ? hotMovies : hotShows).add(pick);
             }
+        } finally {
+            detailPool.shutdownNow();
         }
         JSONArray movies = tmdbGet("/discover/movie?vote_count.gte=30&primary_release_date.gte=" + day(-365)
                 + "&primary_release_date.lte=" + day(0) + common).getJSONArray("results");
@@ -1207,7 +1231,7 @@ final class Recs {
 
     private boolean installed(String pkg) {
         for (String[] s : SERVICES) if (s[2].equals(pkg) && Prefs.serviceOff(s[1])) return false;
-        return HomeApps.launchIntent(context.getPackageManager(), pkg) != null;
+        return installedPkgs.computeIfAbsent(pkg, p -> HomeApps.launchIntent(context.getPackageManager(), p) != null);
     }
 
     private long sourceStamp() {
@@ -1497,8 +1521,15 @@ final class Recs {
             File pf = posterFile(p);
             if (pf != null) keep.add(pf.getName());
         }
+        for (Pick p : picks) {
+            if (p.backdrop != null) keep.add(imageFile(p).getName());
+            File pf = posterFile(p);
+            if (pf != null) keep.add(pf.getName());
+        }
+        int limit = Math.max(60, keep.size() + 12);
+        if (files.length <= limit) return;
         Arrays.sort(files, (a, b) -> Long.compare(a.lastModified(), b.lastModified()));
-        int remove = files.length - 60;
+        int remove = files.length - limit;
         for (int i = 0; i < files.length && remove > 0; i++) {
             if (keep.contains(files[i].getName())) continue;
             if (files[i].delete()) remove--;
