@@ -158,6 +158,10 @@ final class HomeView extends ViewGroup implements Choreographer.FrameCallback, H
     private final String[] fittedCardTitle = new String[Recs.MAX_CARDS];
     private final String[] fittedCardMeta = new String[Recs.MAX_CARDS];
     private final StaticLayout[] fittedCardOverview = new StaticLayout[Recs.MAX_CARDS];
+    private static final long CARD_FADE_MS = 220;
+    private final long[] cardImgFadeAt = new long[Recs.MAX_CARDS];
+    private final String[] cardImgKey = new String[Recs.MAX_CARDS];
+    private final boolean[] cardImgWasBlank = new boolean[Recs.MAX_CARDS];
     private float[] sheenW = new float[Recs.MAX_CARDS], sheenH = new float[Recs.MAX_CARDS];
 
     private Paint lTitle, lHeaderClock, lTab, lTabOn, lCardTitle, lCardMeta, lQuote, lTip, lDate, lClock, lWeather, lWeatherTemp, lClockQuote;
@@ -207,7 +211,7 @@ final class HomeView extends ViewGroup implements Choreographer.FrameCallback, H
 
     // Frames
     private boolean running, tilesDirty, statusDirty, heroDirty, motionDirty = true;
-    private boolean drawerWasMoving, idle, initialCardWait, drawnOnce, closingApps;
+    private boolean drawerWasMoving, idle, drawnOnce, closingApps;
     private volatile boolean watchNeedsRetry;
     private long lastNanos, resumedAt;
     private static final long BURST_MS = 1500;
@@ -729,8 +733,9 @@ final class HomeView extends ViewGroup implements Choreographer.FrameCallback, H
         boolean tilesMoving = step(tileFocus, dt);
         if (reorderAnim) tilesMoving |= stepReorder(dt, up);
         boolean topMoving = step(topFocus, dt), cardsMoving = step(cardFocus, dt) | step(cardOpen, dt) | cardScroll.step(dt);
+        boolean cardFading = tickCardFades(up);
         if (topMoving) status.invalidate();
-        boolean heroMoving = topMoving | cardsMoving;
+        boolean heroMoving = topMoving | cardsMoving | cardFading;
         boolean drawerItemsMoving = step(drawer.focus, dt);
         boolean gridMoving = sheet.step(dt);
         boolean drawerMoving = drawer.drawer.step(dt);
@@ -1041,6 +1046,19 @@ final class HomeView extends ViewGroup implements Choreographer.FrameCallback, H
             }
         }
         return true;
+    }
+
+    private boolean tickCardFades(long up) {
+        boolean active = false;
+        for (int i = 0; i < cardImgFadeAt.length; i++) {
+            long start = cardImgFadeAt[i];
+            if (start == 0) continue;
+            if (Ui.reduceMotion() || up - start >= CARD_FADE_MS) {
+                cardImgFadeAt[i] = 0;
+            }
+            active = true;
+        }
+        return active;
     }
 
     private static float fadeEase(long start, long up) {
@@ -2565,10 +2583,6 @@ final class HomeView extends ViewGroup implements Choreographer.FrameCallback, H
                 watchArt.get(p.watch.pictureUri, p.watch.pictureKey, p.watch.bannerKey, p.watch.pkg);
             }
         }
-        if (!initialCardWait) {
-            initialCardWait = true;
-            recs.waitInitial(list, 600);
-        }
         int n = tabCount();
         for (int t = 0; t < n; t++) {
             if (t == tab) continue;
@@ -2960,26 +2974,38 @@ final class HomeView extends ViewGroup implements Choreographer.FrameCallback, H
         Backdrop b = p == null || p.backdrop == null ? null : recs.cardBackdrop(p, true);
         Bitmap img = b == null ? null : b.wide;
         Recs.Poster poster = recs.poster(p);
-        float open = Ui.clamp(cardOpen[i].value);
-        if (poster != null) {
-            float back = img == null ? 0 : Ui.clamp((open - 0.1f) / 0.6f);
-            if (back < 0.999f) coverImage(c, poster.bitmap, poster.shader, cell, r, 1);
-            if (back > 0.001f) coverImage(c, img, b.wideShader, cell, r, back);
-        } else if (img != null) {
-            coverImage(c, img, b.wideShader, cell, r, 1);
-        } else if (p != null && p.watch != null) {
-            Bitmap wImg = watchArt.get(p.watch.pictureUri, p.watch.pictureKey, p.watch.bannerKey, p.watch.pkg);
-            if (wImg != null) {
-                coverImage(c, wImg, watchArt.shader(wImg), cell, r, 1);
-            } else {
-                fill.setShader(null);
-                fill.setColor(tone(0xFFDADADF, 0xFF2C2C2E));
-                c.drawRoundRect(cell, r, r, fill);
+        Bitmap wImg = (img == null && poster == null && p != null && p.watch != null)
+                ? watchArt.get(p.watch.pictureUri, p.watch.pictureKey, p.watch.bannerKey, p.watch.pkg)
+                : null;
+        boolean hasArt = poster != null || img != null || wImg != null;
+        String artKey = p == null ? null : p.backdrop != null ? p.backdrop : p.watch != null ? p.watch.pictureKey : null;
+        if (!Objects.equals(artKey, cardImgKey[i])) {
+            cardImgKey[i] = artKey;
+            cardImgWasBlank[i] = p != null && !hasArt;
+            cardImgFadeAt[i] = 0;
+        } else if (hasArt && cardImgWasBlank[i]) {
+            cardImgWasBlank[i] = false;
+            if (!Ui.reduceMotion()) {
+                cardImgFadeAt[i] = SystemClock.uptimeMillis();
+                wake();
             }
-        } else {
+        }
+        float imgAlpha = cardImgFadeAt[i] == 0 ? 1f
+                : Ui.smoothstep(0, CARD_FADE_MS, SystemClock.uptimeMillis() - cardImgFadeAt[i]);
+        if (!hasArt || imgAlpha < 0.999f) {
             fill.setShader(null);
             fill.setColor(tone(0xFFDADADF, 0xFF2C2C2E));
             c.drawRoundRect(cell, r, r, fill);
+        }
+        float open = Ui.clamp(cardOpen[i].value);
+        if (poster != null) {
+            float back = img == null ? 0 : Ui.clamp((open - 0.1f) / 0.6f);
+            if (back < 0.999f) coverImage(c, poster.bitmap, poster.shader, cell, r, imgAlpha);
+            if (back > 0.001f) coverImage(c, img, b.wideShader, cell, r, back * imgAlpha);
+        } else if (img != null) {
+            coverImage(c, img, b.wideShader, cell, r, imgAlpha);
+        } else if (wImg != null) {
+            coverImage(c, wImg, watchArt.shader(wImg), cell, r, imgAlpha);
         }
         if (f > 0.01f) {
             if (lightSheens.length != cardRects.length) {
