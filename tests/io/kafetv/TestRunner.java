@@ -77,6 +77,7 @@ final class TestRunner {
         runSuite("UpdateRulesTest", UpdateRulesTest::runAll);
         runSuite("QuickSettingsPaletteTest", QuickSettingsPaletteTest::runAll);
         runSuite("BluetoothAudioRulesTest", BluetoothAudioRulesTest::runAll);
+        runSuite("BackupRulesTest", BackupRulesTest::runAll);
 
         System.out.println();
         System.out.println("Results: " + passed + " passed, " + failed + " failed.");
