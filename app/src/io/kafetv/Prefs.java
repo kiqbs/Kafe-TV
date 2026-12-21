@@ -12,8 +12,10 @@ import java.io.IOException;
 import java.nio.charset.StandardCharsets;
 import java.util.ArrayList;
 import java.util.HashSet;
+import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Locale;
+import java.util.Map;
 import java.util.Set;
 
 /**
@@ -187,6 +189,22 @@ final class Prefs {
         put("servicesOff", list.length() > 1 ? list.substring(1, list.length() - 1) : "");
     }
 
+    static List<String> servicesOffList() {
+        String raw = offServices();
+        List<String> out = new ArrayList<>();
+        for (String s : raw.split(",")) if (!s.isEmpty()) out.add(s);
+        return out;
+    }
+
+    static void setServicesOffList(List<String> keys) {
+        StringBuilder sb = new StringBuilder();
+        for (String k : keys) {
+            String t = k == null ? "" : k.trim().toLowerCase(Locale.ROOT);
+            if (!t.isEmpty()) sb.append(sb.length() == 0 ? "" : ",").append(t);
+        }
+        put("servicesOff", sb.toString());
+    }
+
     /** "auto" (dark from sunset to sunrise), "light" or "dark". */
     static String theme() {
         String v = sp().getString("theme", Config.THEME.trim());
@@ -344,6 +362,31 @@ final class Prefs {
     static void setAppCategory(String pkg, String category) {
         if (app == null || pkg == null) return;
         put("appCat_" + pkg, category == null ? "" : category);
+    }
+
+    static Map<String, String> appCategories() {
+        Map<String, String> out = new LinkedHashMap<>();
+        if (app == null) return out;
+        for (Map.Entry<String, ?> e : sp().getAll().entrySet()) {
+            String k = e.getKey();
+            if (k != null && k.startsWith("appCat_") && e.getValue() instanceof String) {
+                String v = ((String) e.getValue()).trim();
+                if (!v.isEmpty()) out.put(k.substring("appCat_".length()), v);
+            }
+        }
+        return out;
+    }
+
+    static void setAppCategories(Map<String, String> categories) {
+        if (app == null || categories == null) return;
+        SharedPreferences.Editor e = sp().edit();
+        for (Map.Entry<String, String> entry : categories.entrySet()) {
+            if (entry.getKey() == null || entry.getKey().isEmpty()) continue;
+            if (entry.getValue() == null || entry.getValue().isEmpty()) e.remove("appCat_" + entry.getKey());
+            else e.putString("appCat_" + entry.getKey(), entry.getValue());
+        }
+        e.apply();
+        version++;
     }
 
     // MARK: - Sleep timer
@@ -525,6 +568,47 @@ final class Prefs {
         }, "RemoteKeysWrite").start();
     }
 
+    /** Updates multiple remote key mappings at once and syncs `remote-keys.txt` off the UI thread. */
+    static void setRemoteKeys(Map<Integer, String> updates) {
+        if (updates == null || updates.isEmpty()) return;
+        keyApp(KEYS.length > 0 ? KEYS[0] : -1);   // load current state
+        final String text;
+        final int gen;
+        synchronized (keyApps) {
+            StringBuilder sb = new StringBuilder();
+            for (int i = 0; i < KEYS.length; i++) {
+                String val = updates.containsKey(KEYS[i])
+                        ? updates.get(KEYS[i])
+                        : (keyApps[i] != null ? keyApps[i] : defaultApp(KEYS[i]));
+                if (val == null) val = "";
+                keyApps[i] = val;
+                sb.append(KEYS[i]).append('=').append(val).append('\n');
+            }
+            keysDirty = true;
+            gen = ++keysWriteGen;
+            text = sb.toString();
+        }
+        version++;
+        new Thread(() -> {
+            try {
+                if (gen != keysWriteGen) return;
+                synchronized (KEYS_WRITE_LOCK) {
+                    if (gen != keysWriteGen) return;
+                    writeKeys(text);
+                    synchronized (keyApps) {
+                        if (gen == keysWriteGen) {
+                            File f = keysFile();
+                            keysStamp = f.lastModified() * 31 + f.length();
+                            keysDirty = false;
+                        }
+                    }
+                }
+            } catch (Throwable t) {
+                AppLog.w("remote keys write: " + t.getMessage());
+            }
+        }, "RemoteKeysWrite").start();
+    }
+
     static boolean airplayEnabled() {
         return !Config.LITE && sp().getBoolean("airplay", true);
     }
@@ -567,6 +651,17 @@ final class Prefs {
     static void clearSearchHistory() {
         sp().edit().remove("search_history").apply();
         version++;
+    }
+
+    static void setSearchHistory(List<String> items) {
+        org.json.JSONArray arr = new org.json.JSONArray();
+        if (items != null) {
+            for (String item : items) {
+                if (item != null && !item.trim().isEmpty()) arr.put(item.trim());
+                if (arr.length() >= MAX_SEARCH_HISTORY) break;
+            }
+        }
+        put("search_history", arr.toString());
     }
 
     static long updateLastCheck() {

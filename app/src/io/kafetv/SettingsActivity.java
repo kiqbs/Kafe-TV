@@ -227,6 +227,7 @@ public class SettingsActivity extends Activity {
         private PhotoPage photoPage;
         private final QrPairingScreen photoQrScreen = new QrPairingScreen();
         private RemotePage remotePage;
+        private boolean remoteForBackup;
         private final QrPairingScreen remoteQrScreen = new QrPairingScreen();
 
         private Paint keyHeading, keyUrl, qrPaint, qrSlot;
@@ -737,6 +738,9 @@ public class SettingsActivity extends Activity {
             } else if (leaving == MY_PHOTOS) {
                 stopPhotoPage();
                 refreshPhotoCount();
+            } else if (leaving == REMOTE_PAGE) {
+                remoteForBackup = false;
+                if (remotePage != null) remoteQrScreen.setPage(remotePage.url);
             } else if (leaving == PICK_FROM) {
                 countServicesOff();
             } else if (leaving == REMOTE_KEYS) {
@@ -1218,7 +1222,7 @@ public class SettingsActivity extends Activity {
         private static final String[] UNITS = {"auto", "C", "F"}, THEMES = {"auto", "light", "dark"};
         private static final int M_GENERAL = 0, M_APPEARANCE = 1, M_HOME_SCREEN = 2,
                 M_REMOTES_DEVICES = 3, M_ACCESSIBILITY = 4, M_TV_SETTINGS = 5;
-        private static final int GEN_LAUNCHER = 0, GEN_LANG = 1, GEN_SOUNDS = 2, GEN_POWER = 3, GEN_UPDATE = 4;
+        private static final int GEN_LAUNCHER = 0, GEN_LANG = 1, GEN_SOUNDS = 2, GEN_POWER = 3, GEN_BACKUP = 4, GEN_UPDATE = 5;
         private static final int UPD_DOWNLOAD = 0, UPD_NOTES = 1, UPD_CANCEL = 2, UPD_CHECK = 3, UPD_PROGRESS = 4;
         private static final int APP_THEME = 0, APP_SAVER = 1;
         private static final int HS_TOP = 0, HS_PICKS = 1, HS_SHELF = 2, HS_TOP_BTNS = 3, HS_WEATHER = 4, HS_CALENDAR = 5, HS_PLAYING = 6;
@@ -1239,7 +1243,7 @@ public class SettingsActivity extends Activity {
 
         private static int[] generalRows() {
             return Config.LITE ? new int[] {GEN_LAUNCHER, GEN_LANG, GEN_SOUNDS, GEN_UPDATE}
-                    : new int[] {GEN_LAUNCHER, GEN_LANG, GEN_SOUNDS, GEN_POWER, GEN_UPDATE};
+                    : new int[] {GEN_LAUNCHER, GEN_LANG, GEN_SOUNDS, GEN_POWER, GEN_BACKUP, GEN_UPDATE};
         }
 
         private static int[] appearanceRows() {
@@ -1392,6 +1396,7 @@ public class SettingsActivity extends Activity {
                     case GEN_LANG: out[i] = Ui.tr("Language"); break;
                     case GEN_SOUNDS: out[i] = Ui.tr("Navigation sounds"); break;
                     case GEN_POWER: out[i] = Ui.tr("Sleep Timer"); break;
+                    case GEN_BACKUP: out[i] = Ui.tr("Backup & Restore"); break;
                     case GEN_UPDATE: out[i] = Ui.tr("Updates"); break;
                 }
             }
@@ -1416,6 +1421,7 @@ public class SettingsActivity extends Activity {
                     case GEN_LANG: out[i] = lang.equals("auto") ? Ui.tr("Automatic") : Ui.languageName(lang); break;
                     case GEN_SOUNDS: out[i] = onOff(Prefs.sounds()); break;
                     case GEN_POWER: out[i] = sleepLeft == 0 ? Ui.tr("Off") : Ui.trf("{time} left", "time", SleepTimer.duration(sleepLeft)); break;
+                    case GEN_BACKUP: out[i] = ""; break;
                     case GEN_UPDATE: {
                         Context c = getContext();
                         if (Updater.isDownloading()) {
@@ -2334,16 +2340,26 @@ public class SettingsActivity extends Activity {
             return Ui.tr("New code");
         }
 
-        private void openRemoteScreen() {
+        private void configureRemoteQrScreen(boolean forBackup) {
+            String steps = forBackup
+                    ? "1. " + Ui.tr("Connect your phone to the same Wi-Fi network as the TV.")
+                        + "\n2. " + Ui.tr("Scan this code to export or restore a backup from your phone.")
+                    : "1. " + Ui.tr("Connect your phone to the same Wi-Fi network as the TV.")
+                        + "\n2. " + Ui.tr("Scan this code with your phone to configure Kafe TV.");
+            String purpose = forBackup
+                    ? Ui.tr("Export your settings to a file or restore a backup on this TV.")
+                    : Ui.tr("Change the shelf, city, theme and photos from your phone, without the remote.");
+            remoteQrScreen.configure(forBackup ? Ui.tr("Backup & Restore") : Ui.tr("Configure on phone"), purpose, steps, notice, k);
+        }
+
+        private void openRemoteScreen(boolean forBackup) {
+            remoteForBackup = forBackup;
             pushScreen(REMOTE_PAGE, 0, 0);
-            String steps = "1. " + Ui.tr("Connect your phone to the same Wi-Fi network as the TV.")
-                    + "\n2. " + Ui.tr("Scan this code with your phone to configure Kafe TV.");
-            String purpose = Ui.tr("Change the shelf, city, theme and photos from your phone, without the remote.");
-            remoteQrScreen.configure(Ui.tr("Configure on phone"), purpose, steps, notice, k);
+            configureRemoteQrScreen(forBackup);
             if (remotePage == null) {
                 startRemotePage(true);
             } else {
-                remoteQrScreen.setPage(remotePage.url);
+                remoteQrScreen.setPage(forBackup ? remotePage.url + "#backup" : remotePage.url);
                 updateKeepScreenOn();
                 remoteRowsChanged();
             }
@@ -2358,7 +2374,7 @@ public class SettingsActivity extends Activity {
             } else {
                 try {
                     remotePage = new RemotePage(getContext(), lan, remoteListener);
-                    remoteQrScreen.setPage(remotePage.url);
+                    remoteQrScreen.setPage(remoteForBackup ? remotePage.url + "#backup" : remotePage.url);
                     updateKeepScreenOn();
                     remoteQrScreen.clearStatus();
                 } catch (IOException | RuntimeException e) {
@@ -2398,6 +2414,29 @@ public class SettingsActivity extends Activity {
             }
 
             @Override public void photosReceiving() { }
+
+            @Override public void backupRestored(String summary) {
+                handler.post(() -> {
+                    boolean nextNight = HomeData.get(getContext()).isNight(System.currentTimeMillis());
+                    boolean a11yChanged = Prefs.accessibilityMask() != a11yMask;
+                    if (a11yChanged && w > 0) rebuildPaints();
+                    if (nextNight != night || a11yChanged) {
+                        night = nextNight;
+                        applyTheme();
+                    }
+                    cachedKeyValues = null;
+                    clearPaneHints();
+                    refreshPhotoCount();
+                    if (screen == REMOTE_PAGE) {
+                        configureRemoteQrScreen(remoteForBackup);
+                        remoteRowsChanged();
+                        setRemoteStatus(summary, false);
+                    } else if (running) {
+                        Toast.makeText(getContext(), summary, Toast.LENGTH_LONG).show();
+                    }
+                    wake();
+                });
+            }
 
             @Override public void closed(RemotePage page, boolean expired) {
                 handler.post(() -> {
@@ -3182,6 +3221,8 @@ public class SettingsActivity extends Activity {
                     openPicker(PICK_LANGUAGE);
                 } else if (id == GEN_POWER) {
                     pushScreen(POWER, 0, 0);
+                } else if (id == GEN_BACKUP) {
+                    openRemoteScreen(true);
                 } else if (id == GEN_UPDATE) {
                     pushScreen(UPDATE, 0, 0);
                     if (!Updater.hasUpdate(c) && !Updater.isChecking() && !Updater.isDownloading()) {
@@ -3229,7 +3270,7 @@ public class SettingsActivity extends Activity {
                     loadAppsAsync();
                     pushScreen(REMOTE_KEYS, 0, 0);
                 } else if (id == DEV_PHONE) {
-                    openRemoteScreen();
+                    openRemoteScreen(false);
                 } else {
                     adjust(1);
                     wake();
