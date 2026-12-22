@@ -555,6 +555,12 @@ final class Ui {
         return Ui.datePattern("format|EEEE, MMMM d").format(now);
     }
 
+    static String shortDate(long now) {
+        String s = Ui.datePattern("format|EEE, d").format(now).replace(".,", ",");
+        if (s.isEmpty()) return s;
+        return Character.toUpperCase(s.charAt(0)) + s.substring(1);
+    }
+
     static void spinner(Canvas c, float cx, float cy, float r, float seconds, Paint stroke) {
         OVAL.set(cx - r, cy - r, cx + r, cy + r);
         c.drawArc(OVAL, (seconds * 360f) % 360f, 270f, false, stroke);

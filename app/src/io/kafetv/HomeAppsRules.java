@@ -127,6 +127,20 @@ final class HomeAppsRules {
         return kind * 1000 + hw;
     }
 
+    static final String CAT_STREAMING = "streaming", CAT_GAMES = "games", CAT_APPS = "apps";
+    static final String[] CATEGORIES = {CAT_STREAMING, CAT_GAMES, CAT_APPS};
+
+    /**
+     * Resolves the new category when toggling an app inside a bulk category editor:
+     * checking adds it to {@code targetCat}; unchecking from Streaming/Games moves it back to Apps;
+     * unchecking from Apps returns {@code null} (no change, since every app belongs to a category).
+     */
+    static String toggledCategory(String currentCat, String targetCat) {
+        if (targetCat == null) return null;
+        if (!targetCat.equals(currentCat)) return targetCat;
+        return CAT_APPS.equals(targetCat) ? null : CAT_APPS;
+    }
+
     /**
      * Index of the Settings button within the top-right button list (for focusing Settings first when pressing UP),
      * falling back to the last item or -1 when empty.

@@ -13,11 +13,12 @@ import java.util.List;
 import java.util.function.Consumer;
 
 /**
- * The bottom drawer on the home screen: Shortcuts, HDMI Inputs, and the Weather forecast card.
+ * The bottom drawer on the home screen: centered "All Apps" pill and the "Daily summary" (Weather + Calendar) cards.
  */
 final class HomeDrawer {
     private static final float MARGIN = 80, CONTENT_R = 1840;
-    private static final float ROW_H = 126, CARDS_BOTTOM = 1014, CARDS_H = 300, CARD_GAP = 24;
+    private static final float PILL_H = 78, PILL_ICON = 30, PILL_GAP = 16, PILL_PAD_X = 42;
+    private static final float CARDS_BOTTOM = 1014, CARDS_H = 300, CARD_GAP = 24;
 
     private final HomeView host;
     private final HomeData data;
@@ -27,7 +28,6 @@ final class HomeDrawer {
     final MonthCalendar calendar = new MonthCalendar();
 
     List<HomeApps.Item> items = new ArrayList<>();
-    private int shortcuts;
     Spring[] focus = new Spring[0];
     RectF[] rects = new RectF[0];
     private String[] fittedLabels = new String[0];
@@ -59,9 +59,7 @@ final class HomeDrawer {
     }
 
     static List<HomeApps.Item> loadItems(Context c) {
-        List<HomeApps.Item> list = HomeApps.drawerShortcuts(c);
-        list.addAll(HomeApps.allInputs(c));
-        return list;
+        return HomeApps.drawerShortcuts(c);
     }
 
     void makePaints(float k, float s) {
@@ -70,7 +68,7 @@ final class HomeDrawer {
         float ts = Ui.textScale();
         rowTitle = Ui.text(Ui.semibold, 29 * s * ts, 0xB3FFFFFF);
         drawerLabel = Ui.text(Ui.medium, 27 * s * ts, 0xEBFFFFFF);
-        drawerLabel.setTextAlign(Paint.Align.CENTER);
+        drawerLabel.setTextAlign(Paint.Align.LEFT);
         cardTitle = Ui.text(Ui.semibold, 29 * s * ts, 0xB3FFFFFF);
         cardText = Ui.text(Ui.medium, 32 * s * ts, 0xF2FFFFFF);
         cardDim = Ui.numbers(Ui.medium, 26 * s * ts, 0xADFFFFFF);
@@ -97,15 +95,12 @@ final class HomeDrawer {
     }
 
     boolean setItems(List<HomeApps.Item> list) {
-        int sc = 0;
-        while (sc < list.size() && list.get(sc).kind != HomeApps.INPUT && list.get(sc).kind != HomeApps.LIVE_TV) sc++;
         boolean same = list.size() == items.size();
         for (int i = 0; same && i < list.size(); i++) {
             same = list.get(i).key.equals(items.get(i).key) && list.get(i).connected == items.get(i).connected
                     && java.util.Objects.equals(list.get(i).label, items.get(i).label);
         }
         items = list;
-        shortcuts = sc;
         boolean resized = focus.length != list.size();
         if (resized) {
             focus = new Spring[list.size()];
@@ -124,37 +119,40 @@ final class HomeDrawer {
     void layout() {
         int n = items.size();
         float left = MARGIN * k, right = CONTENT_R * k;
-        float gap = 18 * s, groupGap = 56 * s;
-        int groups = shortcuts > 0 && shortcuts < n ? 2 : 1;
-        float tw = Math.min(230 * s, (right - left - Math.max(0, n - groups) * gap - (groups - 1) * groupGap) / Math.max(1, n));
         float cardsTop = CARDS_BOTTOM * k - CARDS_H * s;
-        float x = left, top = cardsTop - 38 * s - ROW_H * s;
+        float top = cardsTop - 62 * s - PILL_H * s;
+        float maxW = (right - left) * 0.65f;
+        float minW = 280 * s;
+        Context c = host.getContext();
         fittedLabels = new String[n];
         fittedBaseSizes = new float[n];
         for (int i = 0; i < n; i++) {
-            if (i == shortcuts && i > 0) x += groupGap - gap;
-            rects[i].set(x, top, x + tw, top + ROW_H * s);
-            HomeView.snap(rects[i]);
-            x += tw + gap;
+            HomeApps.Item it = items.get(i);
+            float baseLabel = 27 * s * Ui.textScale();
+            float iconW = Symbols.width(c, it.symbol, PILL_ICON * s);
+            float contentW = iconW + PILL_GAP * s;
+            float pillW = minW;
             if (drawerLabel != null) {
-                float baseLabel = 27 * s * Ui.textScale();
-                HomeApps.Item it = items.get(i);
                 drawerLabel.setTextSize(baseLabel);
-                float room = Math.max(1, rects[i].width() - 24 * s);
+                float maxText = Math.max(1, maxW - 2 * PILL_PAD_X * s - contentW);
                 float wide = drawerLabel.measureText(it.label);
-                float sz = wide > room ? Math.max(21 * s, baseLabel * room / wide) : baseLabel;
+                float sz = wide > maxText ? Math.max(22 * s, baseLabel * maxText / wide) : baseLabel;
                 fittedBaseSizes[i] = sz;
                 drawerLabel.setTextSize(sz);
                 fitPaint.set(drawerLabel);
-                fittedLabels[i] = TextUtils.ellipsize(it.label, fitPaint, room, TextUtils.TruncateAt.END).toString();
+                fittedLabels[i] = TextUtils.ellipsize(it.label, fitPaint, maxText, TextUtils.TruncateAt.END).toString();
+                float measured = drawerLabel.measureText(fittedLabels[i]);
+                pillW = Math.max(minW, Math.min(maxW, 2 * PILL_PAD_X * s + contentW + measured));
             }
+            float cx = (left + right) / 2f;
+            rects[i].set(cx - pillW / 2f, top, cx + pillW / 2f, top + PILL_H * s);
+            HomeView.snap(rects[i]);
         }
         if (drawerLabel != null) drawerLabel.setTextSize(27 * s * Ui.textScale());
         layoutCards();
-        Context c = host.getContext();
         for (HomeApps.Item it : items) {
-            Symbols.warm(c, it.symbol, 34 * s);
-            Symbols.warm(c, it.symbol, 34 * s * 1.07f);
+            Symbols.warm(c, it.symbol, PILL_ICON * s);
+            Symbols.warm(c, it.symbol, PILL_ICON * s * 1.07f);
         }
         Symbols.warmWeather(c, 52 * s);
         Symbols.warmWeather(c, 30 * s);
@@ -228,9 +226,6 @@ final class HomeDrawer {
         hourPaint.setColor(host.tone(hc ? HomeView.L_INK : HomeView.L_DIM, hc ? 0xE6FFFFFF : 0xADFFFFFF));
         hourTemp.setColor(drawerInk(hc ? 1f : 0.95f));
         dayLow.setColor(host.tone(hc ? HomeView.L_INK : HomeView.L_DIM, hc ? 0xE6FFFFFF : 0xADFFFFFF));
-        float titleBase = rects[0].top - 22 * s;
-        if (shortcuts > 0) c.drawText(Ui.tr("Shortcuts"), rects[0].left + 4 * s, titleBase, rowTitle);
-        if (shortcuts < items.size()) c.drawText(Ui.tr("Inputs"), rects[shortcuts].left + 4 * s, titleBase, rowTitle);
         int top = -1;
         for (int i = 0; i < items.size(); i++) {
             if (focus[i].value > 0.02f && (top < 0 || focus[i].value > focus[top].value)) top = i;
@@ -238,6 +233,10 @@ final class HomeDrawer {
         for (int i = 0; i < items.size(); i++) if (i != top) drawTile(c, i, scene, shadows, shadow, fill, shadowBlur);
         if (top >= 0) drawTile(c, top, scene, shadows, shadow, fill, shadowBlur);
         if (cardsPrefs != Prefs.version) layoutCards();
+        if (Prefs.weather() || Prefs.calendar()) {
+            float summaryBase = (CARDS_BOTTOM * k - CARDS_H * s) - 22 * s;
+            c.drawText(Ui.tr("Daily summary"), MARGIN * k + 4 * s, summaryBase, rowTitle);
+        }
         if (Prefs.weather()) {
             drawerGlass(c, weatherCard, 30 * s, 0.72f, 0x1A000000, 10 * s, scene, shadows, shadow, shadowBlur);
             if (Ui.LEGACY) weatherSnapshot.draw(c, weatherCard, drawerCardsKey(), cc -> drawWeather(cc, weatherCard, fill));
@@ -256,7 +255,7 @@ final class HomeDrawer {
         RectF base = rects[i];
         float cx = base.centerX(), cy = base.centerY();
         cell.set(cx - base.width() * sc / 2, cy - base.height() * sc / 2, cx + base.width() * sc / 2, cy + base.height() * sc / 2);
-        float r = 22 * s * sc;
+        float r = cell.height() / 2f;
         if (f > 0.01f) {
             tmp.set(cell);
             tmp.offset(0, 12 * s * f);
@@ -275,14 +274,18 @@ final class HomeDrawer {
                 c.drawRoundRect(tmp, r + g, r + g, focusRing);
             }
         }
-        boolean off = it.kind == HomeApps.INPUT && !it.connected;
-        int ink = Ui.blend(host.tone(off ? 0xFF8E8E93 : HomeView.L_INK, off ? 0x6BFFFFFF : 0xF2FFFFFF), HomeView.INK, f);
-        Symbols.draw(host.getContext(), c, it.symbol, cx, cell.top + cell.height() * 0.4f, 34 * s * sc, ink);
+        int ink = Ui.blend(host.tone(HomeView.L_INK, 0xF2FFFFFF), HomeView.INK, f);
         drawerLabel.setColor(ink);
         float baseSz = i < fittedBaseSizes.length && fittedBaseSizes[i] > 0 ? fittedBaseSizes[i] : 27 * s * Ui.textScale();
         drawerLabel.setTextSize(baseSz * sc);
         String label = i < fittedLabels.length && fittedLabels[i] != null ? fittedLabels[i] : it.label;
-        c.drawText(label, cx, cell.top + cell.height() * 0.8f, drawerLabel);
+        float iconSz = PILL_ICON * s * sc;
+        float iconW = Symbols.width(host.getContext(), it.symbol, iconSz);
+        float gap = PILL_GAP * s * sc;
+        float textW = drawerLabel.measureText(label);
+        float startX = cx - (iconW + gap + textW) / 2f;
+        Symbols.draw(host.getContext(), c, it.symbol, startX + iconW / 2f, cy, iconSz, ink);
+        c.drawText(label, startX + iconW + gap, cy + Ui.halfCap(drawerLabel), drawerLabel);
         drawerLabel.setTextSize(27 * s * Ui.textScale());
     }
 

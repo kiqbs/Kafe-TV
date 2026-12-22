@@ -20,7 +20,8 @@ final class ContextMenuPanel {
     private static final float W = 720, PAD = 44, INSET = 16, ROW = 76, STEP = 80, R = 36;
     static final int ACTION_CANCEL = 0, ACTION_WATCH_HIDE = 1, ACTION_WATCH_OPEN = 2,
             ACTION_APP_OPEN = 3, ACTION_APP_SHELF = 4, ACTION_APP_INFO = 5, ACTION_APP_UNINSTALL = 6,
-            ACTION_SHELF_MOVE = 7, ACTION_APP_CATEGORY = 8;
+            ACTION_SHELF_MOVE = 7, ACTION_APP_CATEGORY = 8,
+            ACTION_SET_CATEGORY_STREAMING = 9, ACTION_SET_CATEGORY_GAMES = 10, ACTION_SET_CATEGORY_APPS = 11;
     private static final int MAX_OPTIONS = 6;
 
     private final HomeView host;
@@ -37,7 +38,12 @@ final class ContextMenuPanel {
     private final String[] fittedOptions = new String[MAX_OPTIONS];
     private final int[] actions = new int[MAX_OPTIONS];
     private final boolean[] destructive = new boolean[MAX_OPTIONS];
+    private final boolean[] hasSubmenu = new boolean[MAX_OPTIONS];
+    private final boolean[] checked = new boolean[MAX_OPTIONS];
     private int count;
+    private boolean inCategorySubmenu, appOnShelf, appHasInfo, appCanUninstall;
+    private String currentCategory = HomeApps.CAT_APPS;
+    private int savedAppIndex;
     private String title = "", sub = "";
     private final RectF panel = new RectF(), tmp = new RectF();
     private float optionsTop;
@@ -45,7 +51,7 @@ final class ContextMenuPanel {
     private float k = 1;
 
     private TextPaint titlePaint, subPaint, optionFit;
-    private Paint optionPaint;
+    private Paint optionPaint, rightPaint;
     private boolean okDown, backDown;
 
     ContextMenuPanel(HomeView host, View layer) {
@@ -61,6 +67,8 @@ final class ContextMenuPanel {
         titlePaint = new TextPaint(Ui.text(Ui.semibold, 34 * k * ts, HomeView.L_INK));
         subPaint = new TextPaint(Ui.text(Ui.medium, 25 * k * ts, HomeView.L_DIM));
         optionPaint = Ui.text(Ui.medium, 30 * k * ts, HomeView.L_INK);
+        rightPaint = Ui.text(Ui.semibold, 30 * k * ts, HomeView.L_INK);
+        rightPaint.setTextAlign(Paint.Align.RIGHT);
         optionFit = new TextPaint(optionPaint);
         if (open) layout();
     }
@@ -73,10 +81,16 @@ final class ContextMenuPanel {
     }
 
     private void addOption(String label, int action, boolean isDestructive) {
+        addOption(label, action, isDestructive, false, false);
+    }
+
+    private void addOption(String label, int action, boolean isDestructive, boolean submenu, boolean isChecked) {
         if (count >= MAX_OPTIONS) return;
         options[count] = label;
         actions[count] = action;
         destructive[count] = isDestructive;
+        hasSubmenu[count] = submenu;
+        checked[count] = isChecked;
         count++;
     }
 
@@ -123,19 +137,14 @@ final class ContextMenuPanel {
                     if (!host.isSheetOpen() || open || titlePaint == null) return;
                     watchItem = null;
                     appItem = app;
+                    appOnShelf = onShelf;
+                    appHasInfo = hasInfo;
+                    appCanUninstall = canUninstall;
+                    currentCategory = app.pkg != null ? HomeApps.categoryFor(c, app.pkg) : HomeApps.CAT_APPS;
+                    inCategorySubmenu = false;
                     float width = (W - 2 * PAD) * k;
                     title = TextUtils.ellipsize(app.label, titlePaint, width, TextUtils.TruncateAt.END).toString();
-                    sub = "";
-                    count = 0;
-                    addOption(Ui.tr("Open the app"), ACTION_APP_OPEN, false);
-                    addOption(onShelf ? Ui.tr("Remove from shelf") : Ui.tr("Add to shelf"), ACTION_APP_SHELF, false);
-                    if (app.pkg != null) {
-                        addOption(Ui.tr("Category") + ": " + HomeApps.categoryLabel(HomeApps.categoryFor(c, app.pkg)),
-                                ACTION_APP_CATEGORY, false);
-                    }
-                    if (hasInfo) addOption(Ui.tr("App info"), ACTION_APP_INFO, false);
-                    if (canUninstall) addOption(Ui.tr("Uninstall"), ACTION_APP_UNINSTALL, true);
-                    addOption(Ui.tr("Cancel"), ACTION_CANCEL, false);
+                    buildAppOptions();
                     openPanel();
                 });
             } catch (Throwable t) {
@@ -170,6 +179,53 @@ final class ContextMenuPanel {
         });
     }
 
+    private void buildAppOptions() {
+        sub = "";
+        count = 0;
+        addOption(Ui.tr("Open the app"), ACTION_APP_OPEN, false);
+        addOption(appOnShelf ? Ui.tr("Remove from shelf") : Ui.tr("Add to shelf"), ACTION_APP_SHELF, false);
+        if (appItem != null && appItem.pkg != null) {
+            addOption(Ui.tr("Category") + ": " + HomeApps.categoryLabel(currentCategory),
+                    ACTION_APP_CATEGORY, false, true, false);
+        }
+        if (appHasInfo) addOption(Ui.tr("App info"), ACTION_APP_INFO, false);
+        if (appCanUninstall) addOption(Ui.tr("Uninstall"), ACTION_APP_UNINSTALL, true);
+        addOption(Ui.tr("Cancel"), ACTION_CANCEL, false);
+    }
+
+    private void openCategorySubmenu() {
+        inCategorySubmenu = true;
+        savedAppIndex = index;
+        sub = Ui.tr("Category");
+        count = 0;
+        addOption(HomeApps.categoryLabel(HomeApps.CAT_STREAMING), ACTION_SET_CATEGORY_STREAMING,
+                false, false, HomeApps.CAT_STREAMING.equals(currentCategory));
+        addOption(HomeApps.categoryLabel(HomeApps.CAT_GAMES), ACTION_SET_CATEGORY_GAMES,
+                false, false, HomeApps.CAT_GAMES.equals(currentCategory));
+        addOption(HomeApps.categoryLabel(HomeApps.CAT_APPS), ACTION_SET_CATEGORY_APPS,
+                false, false, HomeApps.CAT_APPS.equals(currentCategory));
+        index = HomeApps.CAT_STREAMING.equals(currentCategory) ? 0
+                : HomeApps.CAT_GAMES.equals(currentCategory) ? 1 : 2;
+        pickAnim.snap(index);
+        layout();
+        layer.invalidate();
+        host.wake();
+        host.click.open();
+        host.spoken.focusMoved();
+    }
+
+    private void returnToAppMenu() {
+        inCategorySubmenu = false;
+        buildAppOptions();
+        index = Math.max(0, Math.min(count - 1, savedAppIndex));
+        pickAnim.snap(index);
+        layout();
+        layer.invalidate();
+        host.wake();
+        host.click.move();
+        host.spoken.focusMoved();
+    }
+
     private void layout() {
         float subH = sub.isEmpty() ? 0 : 38 * Ui.textScale();
         float rows = (PAD + 34 + subH + 32
@@ -177,7 +233,7 @@ final class ContextMenuPanel {
         float left = (w - W * k) / 2, top = (h - rows) / 2;
         panel.set(left, top, left + W * k, top + rows);
         optionsTop = top + (PAD + 34 + subH + 32) * k;
-        float optW = Math.max(1, (W - 2 * INSET - 56) * k);
+        float optW = Math.max(1, (W - 2 * INSET - 92) * k);
         for (int i = 0; i < count; i++) {
             fittedOptions[i] = optionFit != null && options[i] != null
                     ? TextUtils.ellipsize(options[i], optionFit, optW, TextUtils.TruncateAt.END).toString()
@@ -194,6 +250,7 @@ final class ContextMenuPanel {
         if (!open && !snap) return;
         boolean was = open;
         open = false;
+        inCategorySubmenu = false;
         okDown = backDown = false;
         watchItem = null;
         appItem = null;
@@ -222,6 +279,10 @@ final class ContextMenuPanel {
         WatchNext.Item watch = watchItem;
         HomeApps.Item app = appItem;
         int action = index >= 0 && index < count ? actions[index] : ACTION_CANCEL;
+        if (action == ACTION_APP_CATEGORY) {
+            openCategorySubmenu();
+            return;
+        }
         close(false);
         host.onMenuAction(action, watch, app);
     }
@@ -253,8 +314,12 @@ final class ContextMenuPanel {
                     if (e.getRepeatCount() == 0) backDown = true;
                 } else {
                     if (backDown && !e.isCanceled()) {
-                        close(false);
-                        host.click.move();
+                        if (inCategorySubmenu) {
+                            returnToAppMenu();
+                        } else {
+                            close(false);
+                            host.click.move();
+                        }
                     }
                     backDown = false;
                 }
@@ -331,9 +396,18 @@ final class ContextMenuPanel {
             rowRect(i, tmp);
             float f = Ui.clamp(1 - Math.abs(pick - i));
             int base = destructive[i] ? host.tone(0xFFD70015, 0xFFFF6961) : ink;
-            optionPaint.setColor(Ui.alpha(Ui.blend(base, onPill, f), a));
+            int color = Ui.alpha(Ui.blend(base, onPill, f), a);
+            optionPaint.setColor(color);
             String opt = fittedOptions[i] != null ? fittedOptions[i] : options[i];
-            c.drawText(opt, tmp.left + 28 * k, tmp.centerY() + Ui.halfCap(optionPaint), optionPaint);
+            float baseline = tmp.centerY() + Ui.halfCap(optionPaint);
+            c.drawText(opt, tmp.left + 28 * k, baseline, optionPaint);
+            if (hasSubmenu[i]) {
+                rightPaint.setColor(Ui.alpha(Ui.blend(host.tone(HomeView.L_DIM, 0x99FFFFFF), onPill, f), a));
+                c.drawText("›", tmp.right - 28 * k, baseline, rightPaint);
+            } else if (checked[i]) {
+                rightPaint.setColor(color);
+                c.drawText("✓", tmp.right - 28 * k, baseline, rightPaint);
+            }
         }
         c.restore();
     }
