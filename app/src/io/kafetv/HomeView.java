@@ -70,7 +70,8 @@ final class HomeView extends ViewGroup implements Choreographer.FrameCallback, H
     private static final long TOAST_MS = 6000, FADE_MS = 800;
     private static final float SHADOW_BLUR = 26, DEEP_BLUR = 30;
     private static final int SKY = 0, HERO = 1, STATUS = 2, PLATTER = 3, TILES = 4, DRAWER = 5, SHEET = 6, TOAST = 7, MENU = 8, QUICK = 9;
-    private static final int Z_SHELF = 2, Z_DRAWER = 3, Z_TOP = 4, Z_CARDS = 5;
+    private static final int Z_SHELF = HomeFocusRules.Z_SHELF, Z_DRAWER = HomeFocusRules.Z_DRAWER,
+            Z_TOP = HomeFocusRules.Z_TOP, Z_CARDS = HomeFocusRules.Z_CARDS;
     private static final ExecutorService LOADER = Executors.newSingleThreadExecutor();
     /** Dedicated thread for Continue Watching queries so they never wait behind HomeApps / PackageManager scans. */
     private static final ExecutorService WATCH_LOADER = Executors.newSingleThreadExecutor();
@@ -1457,12 +1458,9 @@ final class HomeView extends ViewGroup implements Choreographer.FrameCallback, H
     }
 
     private void closeDrawer() {
-        int idx = drawer.index;
         drawer.close();
         zone = Z_SHELF;
-        if (!shelf.isEmpty() && idx < drawer.rects.length) {
-            shelfIndex = nearest(tileRects, tileRects.length, drawer.rects[idx].centerX());
-        }
+        if (!shelf.isEmpty()) shelfIndex = 0;
     }
 
     void showAllApps() {
@@ -1765,6 +1763,7 @@ final class HomeView extends ViewGroup implements Choreographer.FrameCallback, H
             retarget(false);
         } else if (zone != Z_SHELF) {
             zone = Z_SHELF;
+            if (!shelf.isEmpty()) shelfIndex = 0;
             retarget(false);
         } else {
             return;
@@ -1796,6 +1795,7 @@ final class HomeView extends ViewGroup implements Choreographer.FrameCallback, H
                 int at = on.indexOf(widgetIndex);
                 if (dy < 0 || at < 0) {
                     zone = Z_DRAWER;
+                    if (!drawer.items.isEmpty()) drawer.index = 0;
                 } else if (dx != 0 && at + dx >= 0 && at + dx < on.size()) {
                     widgetIndex = on.get(at + dx);
                 } else {
@@ -3153,45 +3153,34 @@ final class HomeView extends ViewGroup implements Choreographer.FrameCallback, H
     }
 
     private boolean moveLight(int dx, int dy) {
+        if (dx == 0 && dy != 0 && (zone == Z_SHELF || zone == Z_CARDS || zone == Z_TOP)) {
+            if (zone == Z_SHELF && dy > 0) return false;
+            boolean topIsTabOrSearch = topIndex < MAX_TABS || topIndex == TOP_SEARCH;
+            HomeFocusRules.Move m = HomeFocusRules.verticalMove(
+                    zone, dy, picksMode(), !cards.isEmpty(), !lightButtons.isEmpty(),
+                    topIsTabOrSearch, tab, settingsTopIndex());
+            if (m == null) return true;
+            zone = m.zone;
+            if (zone == Z_TOP) topIndex = m.index;
+            else if (zone == Z_CARDS) cardIndex = m.index;
+            else if (zone == Z_SHELF) shelfIndex = m.index;
+            retarget(false);
+            click.move();
+            return true;
+        }
         switch (zone) {
             case Z_SHELF:
-                if (dy >= 0) return false;
-                if (!picksMode()) {
-                    if (!lightButtons.isEmpty()) {
-                        zone = Z_TOP;
-                        topIndex = settingsTopIndex();
-                    } else {
-                        return true;
-                    }
-                    break;
-                }
-                if (cards.isEmpty()) {
-                    if (!picksOn() && lightButtons.isEmpty()) return true;
-                    zone = Z_TOP;
-                    topIndex = picksMode() ? tab : settingsTopIndex();
-                } else {
-                    zone = Z_CARDS;
-                    cardIndex = nearest(cardRects, cards.size(), shelf.isEmpty() ? w / 2f : tileRects[shelfIndex].centerX());
-                }
-                break;
+                return false;
             case Z_CARDS:
                 if (dx != 0) {
                     int next = Math.max(0, Math.min(cards.size() - 1, cardIndex + dx));
                     if (next == cardIndex) return true;
                     cardIndex = next;
-                } else if (dy < 0) {
-                    zone = Z_TOP;
-                    topIndex = tab;
                 } else {
-                    zone = Z_SHELF;
-                    if (!shelf.isEmpty()) shelfIndex = nearest(tileRects, tileRects.length, cardRects[cardIndex].centerX());
+                    return true;
                 }
                 break;
             case Z_TOP:
-                if (dy > 0 && !picksMode()) {
-                    zone = Z_SHELF;
-                    break;
-                }
                 if (dx != 0) {
                     int next = topIndex;
                     int nTabs = tabCount();
@@ -3215,15 +3204,6 @@ final class HomeView extends ViewGroup implements Choreographer.FrameCallback, H
                         TmdbSearchDialog.show(activity, recs, dark() >= 0.5f);
                         return true;
                     }
-                } else if (dy > 0) {
-                    if (cards.isEmpty()) {
-                        zone = Z_SHELF;
-                    } else {
-                        zone = Z_CARDS;
-                        cardIndex = nearest(cardRects, cards.size(), topRects[topIndex].centerX());
-                    }
-                } else if ((topIndex < MAX_TABS || topIndex == TOP_SEARCH) && !lightButtons.isEmpty()) {
-                    topIndex = settingsTopIndex();
                 } else {
                     return true;
                 }
@@ -3234,19 +3214,6 @@ final class HomeView extends ViewGroup implements Choreographer.FrameCallback, H
         retarget(false);
         click.move();
         return true;
-    }
-
-    private static int nearest(RectF[] rects, int count, float x) {
-        int best = 0;
-        float bestDistance = Float.MAX_VALUE;
-        for (int i = 0; i < Math.min(count, rects.length); i++) {
-            float d = Math.abs(rects[i].centerX() - x);
-            if (d < bestDistance) {
-                bestDistance = d;
-                best = i;
-            }
-        }
-        return best;
     }
 
     static void snap(RectF r) {
