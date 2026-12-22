@@ -136,6 +136,7 @@ final class HomeView extends ViewGroup implements Choreographer.FrameCallback, H
 
     // Top tabs, corner buttons, and recommendation cards
     private int tab, topIndex, cardIndex;
+    private int searchReturnZone = -1, searchReturnIndex = -1;
     private int widgetIndex;
     private List<Recs.Pick> cards = new ArrayList<>();
     private final Spring[] topFocus = new Spring[TOP_SEARCH + 1];
@@ -467,6 +468,8 @@ final class HomeView extends ViewGroup implements Choreographer.FrameCallback, H
     }
 
     void destroy() {
+        searchReturnZone = -1;
+        searchReturnIndex = -1;
         TmdbSearchDialog.dismissOpen();
         pause();
         try {
@@ -496,6 +499,8 @@ final class HomeView extends ViewGroup implements Choreographer.FrameCallback, H
     }
 
     void reset(boolean animated) {
+        searchReturnZone = -1;
+        searchReturnIndex = -1;
         TmdbSearchDialog.dismissOpen();
         wake();
         cancelReorder(!animated);
@@ -1849,8 +1854,7 @@ final class HomeView extends ViewGroup implements Choreographer.FrameCallback, H
             r = drawer.rects[drawer.index];
         } else if (zone == Z_TOP) {
             if (topIndex == TOP_SEARCH) {
-                click.open();
-                TmdbSearchDialog.show(activity, recs, dark() >= 0.5f);
+                openSearch(Z_TOP, TOP_SEARCH);
                 return;
             }
             if (topIndex < tabCount()) {
@@ -3196,12 +3200,12 @@ final class HomeView extends ViewGroup implements Choreographer.FrameCallback, H
                         else if (picksMode() && topIndex == 0) next = TOP_SEARCH;
                     }
                     if (next == topIndex) return true;
+                    int prevZone = zone, prevIndex = topIndex;
                     topIndex = next;
                     if (topIndex < nTabs) selectTab(topIndex);
                     if (topIndex == TOP_SEARCH) {
                         retarget(false);
-                        click.open();
-                        TmdbSearchDialog.show(activity, recs, dark() >= 0.5f);
+                        openSearch(prevZone, prevIndex);
                         return true;
                     }
                 } else {
@@ -3214,6 +3218,35 @@ final class HomeView extends ViewGroup implements Choreographer.FrameCallback, H
         retarget(false);
         click.move();
         return true;
+    }
+
+    private void openSearch(int returnZone, int returnIndex) {
+        searchReturnZone = returnZone;
+        searchReturnIndex = returnIndex;
+        click.open();
+        TmdbSearchDialog.show(activity, recs, dark() >= 0.5f, this::restoreFocusAfterSearch);
+    }
+
+    private void restoreFocusAfterSearch() {
+        int savedZone = searchReturnZone;
+        int savedIndex = searchReturnIndex;
+        searchReturnZone = -1;
+        searchReturnIndex = -1;
+        if (sheet.open || drawer.open || menuPanel.open || quickPanel.open) return;
+        HomeFocusRules.Move target = HomeFocusRules.restoreAfterSearch(
+                savedZone, savedIndex, picksMode(), tabCount(), tab,
+                lightButtons.size(), cards.size(), shelf.size(), MAX_TABS, TOP_SEARCH);
+        zone = target.zone;
+        if (zone == Z_TOP) {
+            topIndex = target.index;
+            if (picksMode() && topIndex < tabCount()) selectTab(topIndex);
+        } else if (zone == Z_CARDS) {
+            cardIndex = target.index;
+        } else if (zone == Z_SHELF) {
+            shelfIndex = target.index;
+        }
+        retarget(false);
+        wake();
     }
 
     static void snap(RectF r) {
