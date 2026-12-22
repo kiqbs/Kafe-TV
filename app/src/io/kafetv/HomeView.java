@@ -219,12 +219,13 @@ final class HomeView extends ViewGroup implements Choreographer.FrameCallback, H
     private static final long BURST_MS = 1500;
     private int w, h;
     private float k = 1, s = 1;
-    private String clockText = "", dateText = "", weatherLine = "";
+    private String clockText = "", dateText = "", shortDateText = "", weatherLine = "";
     private String sleepText = "";
     private long weatherLineAt = -1;
     private int weatherLinePrefs = -1;
     private String weatherLineLanguage = "";
     private long clockMinute = -1;
+    private String clockLanguage = "";
     private boolean clock24;
     private boolean okDown, backDown;
 
@@ -687,7 +688,7 @@ final class HomeView extends ViewGroup implements Choreographer.FrameCallback, H
     private void makePaints() {
         float ts = Ui.textScale();
         float titleScale = Prefs.largeText() ? 1.10f : 1f;
-        lTitle = Ui.text(Ui.displaySemibold, 76 * s * titleScale, L_INK);
+        lTitle = Ui.numbers(Ui.displaySemibold, 76 * s * titleScale, L_INK);
         lTitle.setLetterSpacing(0.004f);
         lHeaderClock = Ui.numbers(Ui.medium, 38 * s * ts, L_DIM);
         lTab = Ui.text(Ui.medium, 30 * s * ts, L_DIM);
@@ -863,10 +864,12 @@ final class HomeView extends ViewGroup implements Choreographer.FrameCallback, H
     private boolean updateClock() {
         long now = System.currentTimeMillis();
         long minute = now / 60_000;
-        if (minute == clockMinute || lHeaderClock == null) return false;
+        if ((minute == clockMinute && Ui.language.equals(clockLanguage)) || lHeaderClock == null) return false;
         clockMinute = minute;
+        clockLanguage = Ui.language;
         clockText = Ui.clock(now);
         dateText = Ui.date(now);
+        shortDateText = Ui.shortDate(now);
         return true;
     }
 
@@ -1845,6 +1848,18 @@ final class HomeView extends ViewGroup implements Choreographer.FrameCallback, H
         RectF r;
         if (!sheet.open && zone == WIDGETS) return;
         if (sheet.open) {
+            if (sheet.manageFocused) {
+                click.open();
+                sheet.openOnResume = true;
+                try {
+                    activity.startActivity(new Intent(activity, SettingsActivity.class)
+                            .putExtra(SettingsActivity.EXTRA_MANAGE_CATEGORIES, true));
+                } catch (ActivityNotFoundException | SecurityException e) {
+                    sheet.openOnResume = false;
+                    AppLog.w("couldn't open manage categories: " + e.getMessage());
+                }
+                return;
+            }
             it = sheet.currentItem();
             if (it == null) return;
             r = sheet.focusedCell;
@@ -2024,8 +2039,14 @@ final class HomeView extends ViewGroup implements Choreographer.FrameCallback, H
             case ContextMenuPanel.ACTION_APP_SHELF:
                 if (app != null) toggleShelf(app);
                 break;
-            case ContextMenuPanel.ACTION_APP_CATEGORY:
-                if (app != null && app.pkg != null) cycleAppCategory(app);
+            case ContextMenuPanel.ACTION_SET_CATEGORY_STREAMING:
+                if (app != null && app.pkg != null) setAppCategory(app, HomeApps.CAT_STREAMING);
+                break;
+            case ContextMenuPanel.ACTION_SET_CATEGORY_GAMES:
+                if (app != null && app.pkg != null) setAppCategory(app, HomeApps.CAT_GAMES);
+                break;
+            case ContextMenuPanel.ACTION_SET_CATEGORY_APPS:
+                if (app != null && app.pkg != null) setAppCategory(app, HomeApps.CAT_APPS);
                 break;
             case ContextMenuPanel.ACTION_APP_INFO:
                 if (app != null && app.pkg != null) {
@@ -2053,10 +2074,9 @@ final class HomeView extends ViewGroup implements Choreographer.FrameCallback, H
         }
     }
 
-    private void cycleAppCategory(final HomeApps.Item it) {
-        if (it == null || it.pkg == null) return;
+    private void setAppCategory(final HomeApps.Item it, final String next) {
+        if (it == null || it.pkg == null || next == null) return;
         final Context c = getContext().getApplicationContext();
-        String next = HomeApps.nextCategory(HomeApps.categoryFor(c, it.pkg));
         Prefs.setAppCategory(it.pkg, next);
         click.open();
         showToast(HomeApps.categoryLabel(next));
@@ -2531,6 +2551,7 @@ final class HomeView extends ViewGroup implements Choreographer.FrameCallback, H
             Symbols.warm(getContext(), it.symbol, 27 * s);
             Symbols.warm(getContext(), it.symbol, 27 * s * 1.1f);
         }
+        Symbols.warmWeather(getContext(), 56 * s);
         Symbols.warmWeather(getContext(), 40 * s);
         Symbols.warmWeather(getContext(), 34 * s);
         heroDirty = statusDirty = true;
@@ -2850,24 +2871,30 @@ final class HomeView extends ViewGroup implements Choreographer.FrameCallback, H
             if (playingTab != null) drawNowPlaying(c);
             return;
         }
-        String hello = Ui.tr("For You");
-        c.drawText(hello, MARGIN * k - Ui.leftBearing(lTitle, hello), L_TITLE_BASE * k, lTitle);
-        titleRight = MARGIN * k + lTitle.measureText(hello);
+        float x = MARGIN * k;
+        float base = L_TITLE_BASE * k;
         if (!clockText.isEmpty()) {
-            float cx = titleRight + 28 * s;
-            c.drawText(clockText, cx, L_TITLE_BASE * k, lHeaderClock);
-            titleRight = cx + lHeaderClock.measureText(clockText);
-            HomeData.Weather wx = data.weather;
-            if (Prefs.weather() && !Double.isNaN(wx.temp)) {
-                float size = 34 * s, wxX = titleRight + 24 * s;
-                String symbol = Symbols.weather(wx.code, wx.isDay);
-                float sw = Symbols.width(getContext(), symbol, size);
-                Symbols.draw(getContext(), c, symbol, wxX + sw / 2, L_TITLE_BASE * k - Ui.halfCap(lHeaderClock), size, lHeaderClock.getColor());
-                String deg = HomeData.degrees(wx.temp);
-                c.drawText(deg, wxX + sw + 10 * s, L_TITLE_BASE * k, lHeaderClock);
-                titleRight = wxX + sw + 10 * s + lHeaderClock.measureText(deg);
-            }
+            c.drawText(clockText, x - Ui.leftBearing(lTitle, clockText), base, lTitle);
+            x += lTitle.measureText(clockText);
         }
+        HomeData.Weather wx = data.weather;
+        if (Prefs.weather() && !Double.isNaN(wx.temp)) {
+            if (x > MARGIN * k) x += 28 * s;
+            float size = 56 * s;
+            String symbol = Symbols.weather(wx.code, wx.isDay);
+            float sw = Symbols.width(getContext(), symbol, size);
+            Symbols.draw(getContext(), c, symbol, x + sw / 2, base - Ui.halfCap(lTitle), size, lTitle.getColor());
+            String deg = HomeData.degrees(wx.temp);
+            x += sw + 12 * s;
+            c.drawText(deg, x, base, lTitle);
+            x += lTitle.measureText(deg);
+        }
+        if (!shortDateText.isEmpty()) {
+            if (x > MARGIN * k) x += 28 * s;
+            c.drawText(shortDateText, x, base, lHeaderClock);
+            x += lHeaderClock.measureText(shortDateText);
+        }
+        titleRight = x;
         RectF sr = topRects[TOP_SEARCH];
         float sf = Ui.clamp(topFocus[TOP_SEARCH].value);
         if (sf > 0.01f) {

@@ -342,30 +342,11 @@ final class HomeApps {
         return 0;
     }
 
-    /** Shortcuts in the bottom drawer. */
+    /** Shortcuts in the bottom drawer: only the centered "All Apps" pill. */
     static List<Item> drawerShortcuts(Context c) {
         List<Item> items = new ArrayList<>();
-        items.add(shortcut(ALL_APPS, "all", Ui.tr("All Apps"), "apps"));
-        items.add(shortcut(SETTINGS, "settings", Ui.tr("Home Settings"), "settings"));
-        items.add(shortcut(CLOSE_APPS, "close-apps", Ui.tr("Close Apps"), "sparkles"));
-        // HY300 projectors (Hotack, Allwinner H713): keystone and focus live in the maker's settings app, and the
-        // stock home screen was the only way to its Miracast receiver. Each shows only where the TV has it.
-        // The Amlogic ones (txhd2) carry the HTC app too, but its keystone crashes there (SurfaceFlinger refuses code
-        // 1050): their own is com.softwinner.tcorrection, so that one wins where it's installed.
-        Intent tcorrection = new Intent().setComponent(new ComponentName("com.softwinner.tcorrection",
-                "com.softwinner.tcorrection.projection.ProjectionSettingActivity"));
-        device(c, items, "keystone", Ui.tr("Keystone"), "keystone",
-                c.getPackageManager().resolveActivity(tcorrection, 0) != null ? tcorrection : new Intent("action.htcsettings.prjsettings"));
-        device(c, items, "mirroring", Ui.tr("Screen Mirroring"), "cast",
-                new Intent().setComponent(new ComponentName("com.softwinner.miracastReceiver", "com.softwinner.miracastReceiver.Miracast")));
+        items.add(shortcut(ALL_APPS, "all", Ui.tr("sheet|All Apps"), "apps"));
         return items;
-    }
-
-    private static void device(Context c, List<Item> items, String key, String label, String symbol, Intent intent) {
-        if (c.getPackageManager().resolveActivity(intent, 0) == null) return;
-        Item it = shortcut(DEVICE, key, label, symbol);
-        it.intent = intent;
-        items.add(it);
     }
 
     /** A streaming service's app (the "Watch" button of the featured pick). */
@@ -555,12 +536,6 @@ final class HomeApps {
         if (CAT_STREAMING.equals(cat)) return Ui.tr("Streaming");
         if (CAT_GAMES.equals(cat)) return Ui.tr("Games");
         return Ui.tr("Apps");
-    }
-
-    static String nextCategory(String cat) {
-        if (CAT_STREAMING.equals(cat)) return CAT_GAMES;
-        if (CAT_GAMES.equals(cat)) return CAT_APPS;
-        return CAT_STREAMING;
     }
 
     private static int categoryRank(String cat) {

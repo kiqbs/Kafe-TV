@@ -51,6 +51,8 @@ import java.util.Set;
  * (HomeMode) and this screen only asks for it and follows the state file.
  */
 public class SettingsActivity extends Activity {
+    static final String EXTRA_MANAGE_CATEGORIES = "manage_categories";
+
     private SettingsView view;
     private DreamView preview;   // "Screensaver": the screensaver right here, without changing the system setting
 
@@ -62,7 +64,7 @@ public class SettingsActivity extends Activity {
         Ui.init(this);
         SleepTimer.listen(this);   // :home may start here, from the launcher icon
         SleepTimer.check(this);
-        view = new SettingsView(this);
+        view = new SettingsView(this, getIntent().getBooleanExtra(EXTRA_MANAGE_CATEGORIES, false));
         setContentView(view);
     }
 
@@ -97,6 +99,13 @@ public class SettingsActivity extends Activity {
         super.onNewIntent(intent);
         if (openFireHome(intent)) return;
         setIntent(intent);
+        if (view != null) {
+            if (intent != null && intent.getBooleanExtra(EXTRA_MANAGE_CATEGORIES, false)) {
+                view.openCategoriesRoot();
+            } else {
+                view.resetFromCategoriesIfNeeded();
+            }
+        }
     }
 
     @Override protected void onPause() {
@@ -157,7 +166,7 @@ public class SettingsActivity extends Activity {
         private static final int MAIN = 0, HOME_CHOICE = 1, HOME_SETTINGS = 2, PICKS = 3, SAVER = 4, WEATHER = 5,
                 GENERAL = 6, REMOTE_KEYS = 7, POWER = 8, PICKER = 9, SHELF_EDIT = 10, TMDB_KEY = 11, PICK_FROM = 12,
                 WATCH_APPS = 13, MY_PHOTOS = 14, REMOTE_PAGE = 15, ACCESSIBILITY = 16, APPEARANCE = 17, REMOTES_DEVICES = 18,
-                UPDATE = 19;
+                UPDATE = 19, CAT_LIST = 20, CAT_APPS = 21;
         private static final int KIND_ACTION = 0, KIND_NAV = 1, KIND_TOGGLE = 2, KIND_CYCLE = 3;
         private static final float LIST_ROW_H = 68, LIST_ROW_GAP = 6;
         private static final int PICK_VISIBLE = 9;
@@ -209,6 +218,10 @@ public class SettingsActivity extends Activity {
         private final List<String> shelfOrder = new ArrayList<>();
         private boolean editingTop, shelfLoading;
         private int shelfLoadGen;
+        private final List<String[]> catApps = new ArrayList<>();   // [pkg, label, category]
+        private String catTarget = HomeAppsRules.CAT_STREAMING;
+        private boolean catLoading;
+        private int catLoadGen;
 
         private int servicesOn, servicesTotal;
         private final List<String[]> services = new ArrayList<>();
@@ -296,13 +309,19 @@ public class SettingsActivity extends Activity {
         private final RectF iconRect = new RectF();
         private final Paint iconPaint = new Paint(Paint.ANTI_ALIAS_FLAG | Paint.FILTER_BITMAP_FLAG);
 
-        SettingsView(SettingsActivity a) {
+        SettingsView(SettingsActivity a, boolean startCategories) {
             super(a);
             activity = a;
             click = new Click(a);
             appVersion = versionName(a);
             appIcon = BitmapFactory.decodeResource(a.getResources(), R.drawable.icon);
-            navStack.add(new NavPane(MAIN, 0, 0));
+            if (startCategories) {
+                screen = CAT_LIST;
+                navStack.add(new NavPane(CAT_LIST, 0, 0));
+                loadCategoryAppsAsync();
+            } else {
+                navStack.add(new NavPane(MAIN, 0, 0));
+            }
             for (int i = 0; i < pop.length; i++) pop[i] = new Spring(0.28f, 0.85f, 0);
             night = HomeData.get(a).isNight(System.currentTimeMillis());
             setFocusable(true);
@@ -385,6 +404,18 @@ public class SettingsActivity extends Activity {
                     int at = pickScroll + row;
                     if (at >= services.size()) return "";
                     return services.get(at)[1] + ", " + onOff(!Prefs.serviceOff(services.get(at)[0])) + ", " + Ui.trf("{i} of {n}", "i", at + 1, "n", services.size());
+                }
+                case CAT_LIST: {
+                    if (row < 0 || row >= HomeAppsRules.CATEGORIES.length) return "";
+                    String cat = HomeAppsRules.CATEGORIES[row];
+                    return HomeApps.categoryLabel(cat) + ", " + countAppsInCategory(cat);
+                }
+                case CAT_APPS: {
+                    int at = pickScroll + row;
+                    if (at >= catApps.size()) return "";
+                    String[] app = catApps.get(at);
+                    boolean inCat = catTarget.equals(app[2]);
+                    return app[1] + ", " + onOff(inCat) + ", " + Ui.trf("{i} of {n}", "i", at + 1, "n", catApps.size());
                 }
                 case WATCH_APPS: {
                     int at = pickScroll + row;
@@ -490,7 +521,6 @@ public class SettingsActivity extends Activity {
             if (watchGrantPending) handler.postDelayed(askWatch, WATCH_GRANT_MS);
             syncPopTargets(true);
             wake();
-            if (!Config.LITE) startRemotePage(false);
             Updater.addListener(updateListener);
             Updater.silentCheckIfDue(getContext());
             spoken.readAgain();
@@ -702,6 +732,8 @@ public class SettingsActivity extends Activity {
                 case REMOTE_PAGE: return remoteQrScreen.rowIds.length;
                 case PICK_FROM: return Math.min(PICK_VISIBLE, services.size());
                 case WATCH_APPS: return Math.min(PICK_VISIBLE, listSize());
+                case CAT_LIST: return HomeAppsRules.CATEGORIES.length;
+                case CAT_APPS: return Math.min(PICK_VISIBLE, catApps.size());
                 default: return Prefs.KEYS.length;
             }
         }
@@ -739,8 +771,8 @@ public class SettingsActivity extends Activity {
                 stopPhotoPage();
                 refreshPhotoCount();
             } else if (leaving == REMOTE_PAGE) {
+                stopRemotePage();
                 remoteForBackup = false;
-                if (remotePage != null) remoteQrScreen.setPage(remotePage.url);
             } else if (leaving == PICK_FROM) {
                 countServicesOff();
             } else if (leaving == REMOTE_KEYS) {
@@ -781,27 +813,17 @@ public class SettingsActivity extends Activity {
 
         private void drawBranding(Canvas c) {
             float cx = 500 * k;
-            boolean mainQr = remotePage != null && remoteQrScreen.qrBitmap() != null;
-            float iconY = (mainQr ? 230 : 390) * k, titleY = (mainQr ? 462 : 660) * k;
+            float iconY = 390 * k, titleY = 660 * k;
             if (appIcon != null) {
-                float r = (mainQr ? 160 : 180) * k;
+                float r = 180 * k;
                 iconRect.set(cx - r, iconY - r, cx + r, iconY + r);
                 c.drawBitmap(appIcon, null, iconRect, iconPaint);
             } else {
-                Symbols.draw(getContext(), c, "sparkles", cx, iconY, (mainQr ? 132 : 150) * k, tone(0xEB1D1D1F, 0xEBFFFFFF));
+                Symbols.draw(getContext(), c, "sparkles", cx, iconY, 150 * k, tone(0xEB1D1D1F, 0xEBFFFFFF));
             }
             c.drawText("Kafe TV", cx, titleY, title);
             c.drawText(Ui.tr("Your TV's home screen and screensaver"), cx, titleY + 48 * k, subtitle);
             c.drawText(Config.LITE ? appVersion + " · Lite" : appVersion, cx, titleY + 92 * k, version);
-            if (mainQr) {
-                remoteQrScreen.drawQrAt(c, cx, 592 * k, 224 * k, qrPaint, tmp);
-                float captionY = 856 * k;
-                Paint.Align prev = notice.getTextAlign();
-                notice.setTextAlign(Paint.Align.CENTER);
-                c.drawText(Ui.tr("Configure on phone"), cx, captionY, notice);
-                notice.setTextAlign(prev);
-                c.drawText(remotePage.url, cx, captionY + 34 * k, version);
-            }
         }
 
         private void drawPaneAt(Canvas c, NavPane pane, float offsetX, boolean active, float alpha, float seconds) {
@@ -838,6 +860,7 @@ public class SettingsActivity extends Activity {
                             SettingsView::remoteLabel, this::drawRowBackground, this::rowInk);
                 } else if (screen == PICK_FROM) drawServices(c);
                 else if (screen == WATCH_APPS) drawWatchApps(c);
+                else if (screen == CAT_APPS) drawCategoryApps(c);
                 else drawList(c, seconds);
                 if (a < 255 && Ui.LEGACY && dimScrimPaint != null) {
                     dimScrimPaint.setColor(tone(LIGHT_BG, DARK_BG));
@@ -1222,11 +1245,11 @@ public class SettingsActivity extends Activity {
         private static final String[] UNITS = {"auto", "C", "F"}, THEMES = {"auto", "light", "dark"};
         private static final int M_GENERAL = 0, M_APPEARANCE = 1, M_HOME_SCREEN = 2,
                 M_REMOTES_DEVICES = 3, M_ACCESSIBILITY = 4, M_TV_SETTINGS = 5;
-        private static final int GEN_LAUNCHER = 0, GEN_LANG = 1, GEN_SOUNDS = 2, GEN_POWER = 3, GEN_BACKUP = 4, GEN_UPDATE = 5;
+        private static final int GEN_LAUNCHER = 0, GEN_LANG = 1, GEN_SOUNDS = 2, GEN_POWER = 3, GEN_PHONE = 4, GEN_BACKUP = 5, GEN_UPDATE = 6;
         private static final int UPD_DOWNLOAD = 0, UPD_NOTES = 1, UPD_CANCEL = 2, UPD_CHECK = 3, UPD_PROGRESS = 4;
         private static final int APP_THEME = 0, APP_SAVER = 1;
         private static final int HS_TOP = 0, HS_PICKS = 1, HS_SHELF = 2, HS_TOP_BTNS = 3, HS_WEATHER = 4, HS_CALENDAR = 5, HS_PLAYING = 6;
-        private static final int DEV_REMOTE = 0, DEV_AIRPLAY = 1, DEV_PHONE = 2;
+        private static final int DEV_REMOTE = 0, DEV_AIRPLAY = 1;
         private static final int PK_FROM = 0, PK_WATCH = 1, PK_KEY = 2, PK_OPEN_WITH = 3;
         private static final int SV_PREVIEW = 0, SV_WATCH = 1, SV_PHOTOS = 2, SV_REMOVE = 3;
         private static final int WX_WIDGET = 0, WX_CITY = 1, WX_TEMP = 2, WX_FORECAST = 3;
@@ -1243,7 +1266,7 @@ public class SettingsActivity extends Activity {
 
         private static int[] generalRows() {
             return Config.LITE ? new int[] {GEN_LAUNCHER, GEN_LANG, GEN_SOUNDS, GEN_UPDATE}
-                    : new int[] {GEN_LAUNCHER, GEN_LANG, GEN_SOUNDS, GEN_POWER, GEN_BACKUP, GEN_UPDATE};
+                    : new int[] {GEN_LAUNCHER, GEN_LANG, GEN_SOUNDS, GEN_POWER, GEN_PHONE, GEN_BACKUP, GEN_UPDATE};
         }
 
         private static int[] appearanceRows() {
@@ -1251,7 +1274,7 @@ public class SettingsActivity extends Activity {
         }
 
         private static int[] remotesDevicesRows() {
-            return Config.LITE ? new int[] {DEV_REMOTE} : new int[] {DEV_REMOTE, DEV_AIRPLAY, DEV_PHONE};
+            return Config.LITE ? new int[] {DEV_REMOTE} : new int[] {DEV_REMOTE, DEV_AIRPLAY};
         }
 
         private static String[] accessibilityLabels() {
@@ -1396,6 +1419,7 @@ public class SettingsActivity extends Activity {
                     case GEN_LANG: out[i] = Ui.tr("Language"); break;
                     case GEN_SOUNDS: out[i] = Ui.tr("Navigation sounds"); break;
                     case GEN_POWER: out[i] = Ui.tr("Sleep Timer"); break;
+                    case GEN_PHONE: out[i] = Ui.tr("Configure on phone"); break;
                     case GEN_BACKUP: out[i] = Ui.tr("Backup & Restore"); break;
                     case GEN_UPDATE: out[i] = Ui.tr("Updates"); break;
                 }
@@ -1421,6 +1445,7 @@ public class SettingsActivity extends Activity {
                     case GEN_LANG: out[i] = lang.equals("auto") ? Ui.tr("Automatic") : Ui.languageName(lang); break;
                     case GEN_SOUNDS: out[i] = onOff(Prefs.sounds()); break;
                     case GEN_POWER: out[i] = sleepLeft == 0 ? Ui.tr("Off") : Ui.trf("{time} left", "time", SleepTimer.duration(sleepLeft)); break;
+                    case GEN_PHONE: out[i] = ""; break;
                     case GEN_BACKUP: out[i] = ""; break;
                     case GEN_UPDATE: {
                         Context c = getContext();
@@ -1588,7 +1613,6 @@ public class SettingsActivity extends Activity {
                 switch (rows[i]) {
                     case DEV_REMOTE: out[i] = Ui.tr("Remote Buttons"); break;
                     case DEV_AIRPLAY: out[i] = "AirPlay"; break;
-                    case DEV_PHONE: out[i] = Ui.tr("Configure on phone"); break;
                 }
             }
             return out;
@@ -1600,7 +1624,7 @@ public class SettingsActivity extends Activity {
             String[] out = new String[rows.length];
             for (int i = 0; i < rows.length; i++) {
                 switch (rows[i]) {
-                    case DEV_REMOTE: case DEV_PHONE: out[i] = "›"; break;
+                    case DEV_REMOTE: out[i] = "›"; break;
                     case DEV_AIRPLAY: out[i] = Prefs.airplayEnabled() ? Ui.tr("On") + " \u00b7 " + airplayName : Ui.tr("Off"); break;
                 }
             }
@@ -1776,6 +1800,7 @@ public class SettingsActivity extends Activity {
                 case APPEARANCE: return appearanceLabels();
                 case REMOTES_DEVICES: return remotesDevicesLabels();
                 case ACCESSIBILITY: return accessibilityLabels();
+                case CAT_LIST: return categoryListLabels();
                 default: return homeSettingLabels();
             }
         }
@@ -1794,6 +1819,7 @@ public class SettingsActivity extends Activity {
                 case APPEARANCE: return appearanceValues();
                 case REMOTES_DEVICES: return remotesDevicesValues();
                 case ACCESSIBILITY: return accessibilityValues();
+                case CAT_LIST: return categoryListValues();
                 default: return homeSettingValues();
             }
         }
@@ -2534,12 +2560,131 @@ public class SettingsActivity extends Activity {
         }
 
         private boolean scrolling() {
-            return screen == PICKER || screen == SHELF_EDIT || screen == PICK_FROM || screen == WATCH_APPS;
+            return screen == PICKER || screen == SHELF_EDIT || screen == PICK_FROM || screen == WATCH_APPS || screen == CAT_APPS;
         }
 
         private int listSize() {
             if (screen == WATCH_APPS) return watchApps == null ? 0 : watchApps.size() + (watchHiddenCount > 0 ? 1 : 0);
+            if (screen == CAT_APPS) return catApps.size();
             return screen == SHELF_EDIT ? shelfRows.size() : screen == PICK_FROM ? services.size() : pickLabels.size();
+        }
+
+        void openCategoriesRoot() {
+            navStack.clear();
+            exitingPane = null;
+            screen = CAT_LIST;
+            focus = 0;
+            pickScroll = 0;
+            navStack.add(new NavPane(CAT_LIST, 0, 0));
+            cameraDepth.snap(0);
+            loadCategoryAppsAsync();
+            syncPopTargets(true);
+            wake();
+        }
+
+        void resetFromCategoriesIfNeeded() {
+            if (navStack.isEmpty() || navStack.get(0).screen != CAT_LIST) return;
+            navStack.clear();
+            exitingPane = null;
+            screen = MAIN;
+            focus = 0;
+            pickScroll = 0;
+            navStack.add(new NavPane(MAIN, 0, 0));
+            cameraDepth.snap(0);
+            syncPopTargets(true);
+            wake();
+        }
+
+        private void loadCategoryAppsAsync() {
+            final int gen = ++catLoadGen;
+            catLoading = true;
+            final Context c = getContext().getApplicationContext();
+            new Thread(() -> {
+                List<String[]> found = HomeApps.launchable(c);
+                List<String[]> filtered = new ArrayList<>(found.size());
+                String own = c.getPackageName();
+                for (String[] app : found) {
+                    if (!own.equals(app[0]) && !HomeAppsRules.isHidden(app[0])) {
+                        filtered.add(new String[] {app[0], app[1], HomeApps.categoryFor(c, app[0])});
+                    }
+                }
+                Collections.sort(filtered, (a, b) -> a[1].toLowerCase(Locale.ROOT).compareTo(b[1].toLowerCase(Locale.ROOT)));
+                handler.post(() -> {
+                    if (gen != catLoadGen) return;
+                    catApps.clear();
+                    catApps.addAll(filtered);
+                    catLoading = false;
+                    if (screen == CAT_APPS && focus >= rowCount()) focus = Math.max(0, rowCount() - 1);
+                    wake();
+                });
+            }, "kafe-cats").start();
+        }
+
+        private int countAppsInCategory(String cat) {
+            int n = 0;
+            for (String[] app : catApps) {
+                if (cat.equals(app[2])) n++;
+            }
+            return n;
+        }
+
+        private String[] categoryListLabels() {
+            String[] out = new String[HomeAppsRules.CATEGORIES.length];
+            for (int i = 0; i < HomeAppsRules.CATEGORIES.length; i++) {
+                out[i] = HomeApps.categoryLabel(HomeAppsRules.CATEGORIES[i]);
+            }
+            return out;
+        }
+
+        private String[] categoryListValues() {
+            String[] out = new String[HomeAppsRules.CATEGORIES.length];
+            for (int i = 0; i < HomeAppsRules.CATEGORIES.length; i++) {
+                out[i] = catLoading ? "" : String.valueOf(countAppsInCategory(HomeAppsRules.CATEGORIES[i]));
+            }
+            return out;
+        }
+
+        private boolean toggleCategoryApp() {
+            int at = pickScroll + focus;
+            if (at < 0 || at >= catApps.size()) return false;
+            String[] app = catApps.get(at);
+            String next = HomeAppsRules.toggledCategory(app[2], catTarget);
+            if (next == null) return false;
+            Prefs.setAppCategory(app[0], next);
+            app[2] = next;
+            return true;
+        }
+
+        private void drawCategoryApps(Canvas c) {
+            c.drawText(HomeApps.categoryLabel(catTarget), LIST_X * k + 30 * k, (LIST_TOP - 24) * k, subHeading);
+            if (catLoading && catApps.isEmpty()) {
+                c.drawText(Ui.tr("Loading…"), LIST_X * k + 30 * k, (LIST_TOP + 54) * k, subHint);
+                return;
+            }
+            int rows = Math.min(PICK_VISIBLE, catApps.size());
+            Context ctx = getContext();
+            float cw = Symbols.width(ctx, "check", 26 * k);
+            for (int i = 0; i < rows; i++) {
+                float y = (LIST_TOP + 20 + i * (LIST_ROW_H + LIST_ROW_GAP)) * k;
+                rowRect.set(LIST_X * k, y, LIST_R * k, y + LIST_ROW_H * k);
+                float f = drawRowBackground(c, i);
+                rowLabel.setColor(rowInk(0xF2, 0xFF, f));
+                float base = rowRect.centerY() + Ui.halfCap(rowLabel);
+                String[] app = catApps.get(pickScroll + i);
+                boolean inCat = catTarget.equals(app[2]);
+                float maxW = rowRect.width() - 120 * k;
+                rowLabelFit.setColor(rowLabel.getColor());
+                String name = TextUtils.ellipsize(app[1], rowLabelFit, maxW, TextUtils.TruncateAt.END).toString();
+                c.drawText(name, rowRect.left + 30 * k, base, rowLabel);
+                if (inCat) {
+                    Symbols.draw(ctx, c, "check", rowRect.right - 30 * k - cw / 2, rowRect.centerY(), 26 * k, activeInk());
+                }
+            }
+            float hy = (LIST_TOP + 20 + rows * (LIST_ROW_H + LIST_ROW_GAP) + 36) * k;
+            String hint = HomeAppsRules.CAT_APPS.equals(catTarget)
+                    ? Ui.tr("Select apps to place in Apps.")
+                    : Ui.tr("Select apps to include in this category.");
+            c.drawText(catApps.isEmpty() ? Ui.tr("No apps found.") : hint, LIST_X * k + 30 * k, hy, subHint);
         }
 
         // MARK: - Continue Watching apps
@@ -2916,12 +3061,15 @@ public class SettingsActivity extends Activity {
                 case APPEARANCE: return Ui.tr("Appearance");
                 case REMOTES_DEVICES: return Ui.tr("Remotes & Devices");
                 case ACCESSIBILITY: return Ui.tr("Accessibility");
+                case CAT_LIST: return Ui.tr("Manage categories");
                 default: return Ui.tr("Home Screen");
             }
         }
 
         private int rowKind(int idx) {
             switch (screen) {
+                case CAT_LIST:
+                    return KIND_NAV;
                 case GENERAL: {
                     int[] rows = generalRows();
                     if (idx < 0 || idx >= rows.length) return KIND_ACTION;
@@ -3206,6 +3354,21 @@ public class SettingsActivity extends Activity {
                 if (toggleService()) click.open();
                 wake();
                 return;
+            } else if (screen == CAT_LIST) {
+                if (focus >= 0 && focus < HomeAppsRules.CATEGORIES.length) {
+                    catTarget = HomeAppsRules.CATEGORIES[focus];
+                    if (catApps.isEmpty() && !catLoading) loadCategoryAppsAsync();
+                    pushScreen(CAT_APPS, 0, 0);
+                }
+                click.open();
+                wake();
+                return;
+            } else if (screen == CAT_APPS) {
+                if (toggleCategoryApp()) click.open();
+                else click.move();
+                wake();
+                spoken.focusMoved();
+                return;
             } else if (screen == POWER) {
                 activatePower();
             } else if (screen == UPDATE) {
@@ -3221,6 +3384,8 @@ public class SettingsActivity extends Activity {
                     openPicker(PICK_LANGUAGE);
                 } else if (id == GEN_POWER) {
                     pushScreen(POWER, 0, 0);
+                } else if (id == GEN_PHONE) {
+                    openRemoteScreen(false);
                 } else if (id == GEN_BACKUP) {
                     openRemoteScreen(true);
                 } else if (id == GEN_UPDATE) {
@@ -3269,8 +3434,6 @@ public class SettingsActivity extends Activity {
                     HomeMode.ensureRemoteService(c, 0);
                     loadAppsAsync();
                     pushScreen(REMOTE_KEYS, 0, 0);
-                } else if (id == DEV_PHONE) {
-                    openRemoteScreen(false);
                 } else {
                     adjust(1);
                     wake();
