@@ -25,30 +25,13 @@ final class QuickSettingsPalette {
     static final int INK_LIGHT = 0xFF1D1D1F;
     static final int INK_DARK = 0xFFFFFFFF;
 
-    // Per-tile accents in order: Theme, Sleep, AirPlay, Screensaver, Network, Bluetooth, Close Apps, TV Settings, Kafe Settings
-    static final int[] ACCENT_DARK = {
-        0xFFF47D42, // Theme (luminous orange)
-        0xFF8F9CF0, // Sleep Timer (violet)
-        0xFF48BFE3, // AirPlay (cyan)
-        0xFFB6D94C, // Screensaver (cat-eye green)
-        0xFF48BFE3, // Network (cyan)
-        0xFF6BA0FF, // Bluetooth (blue)
-        0xFFF47D42, // Close Apps (luminous orange)
-        0xFF9FB0D0, // TV Settings (slate blue)
-        0xFFF47D42, // Kafe TV Settings (luminous orange)
-    };
+    static int activeFill(boolean night) {
+        return night ? CYAN : CYAN_LIGHT;
+    }
 
-    static final int[] ACCENT_LIGHT = {
-        0xFFC8551E, // Theme
-        0xFF4F58C2, // Sleep Timer
-        0xFF0E7FA8, // AirPlay
-        0xFF4F7A0A, // Screensaver
-        0xFF0E7FA8, // Network
-        0xFF1F5FD6, // Bluetooth
-        0xFFC8551E, // Close Apps
-        0xFF55658A, // TV Settings
-        0xFFC8551E, // Kafe TV Settings
-    };
+    static int restIcon(boolean night) {
+        return night ? INK_DARK : INK_LIGHT;
+    }
 
     static int onActive(boolean night) {
         return night ? INDIGO_TOP : INK_DARK;
