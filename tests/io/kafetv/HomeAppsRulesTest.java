@@ -63,5 +63,26 @@ final class HomeAppsRulesTest {
             TestRunner.assertEquals(-1, HomeAppsRules.topSettingsIndex(Arrays.asList()), "empty list");
             TestRunner.assertEquals(-1, HomeAppsRules.topSettingsIndex(null), "null list");
         });
+
+        TestRunner.test("toggledCategory switches apps cleanly between categories", () -> {
+            TestRunner.assertEquals(HomeAppsRules.CAT_STREAMING,
+                    HomeAppsRules.toggledCategory(HomeAppsRules.CAT_APPS, HomeAppsRules.CAT_STREAMING),
+                    "checking app in Streaming assigns Streaming");
+            TestRunner.assertEquals(HomeAppsRules.CAT_GAMES,
+                    HomeAppsRules.toggledCategory(HomeAppsRules.CAT_STREAMING, HomeAppsRules.CAT_GAMES),
+                    "checking Streaming app in Games moves to Games");
+            TestRunner.assertEquals(HomeAppsRules.CAT_APPS,
+                    HomeAppsRules.toggledCategory(HomeAppsRules.CAT_STREAMING, HomeAppsRules.CAT_STREAMING),
+                    "unchecking from Streaming falls back to Apps");
+            TestRunner.assertEquals(HomeAppsRules.CAT_APPS,
+                    HomeAppsRules.toggledCategory(HomeAppsRules.CAT_GAMES, HomeAppsRules.CAT_GAMES),
+                    "unchecking from Games falls back to Apps");
+            TestRunner.assertNull(
+                    HomeAppsRules.toggledCategory(HomeAppsRules.CAT_APPS, HomeAppsRules.CAT_APPS),
+                    "unchecking from Apps returns null (no change)");
+            TestRunner.assertNull(
+                    HomeAppsRules.toggledCategory(HomeAppsRules.CAT_APPS, null),
+                    "null target returns null");
+        });
     }
 }
