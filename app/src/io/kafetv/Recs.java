@@ -449,6 +449,7 @@ final class Recs {
 
     private List<Pick> nowFrom(List<Pick> source, String kind, boolean onlyReady) {
         if (!hasKey(context) || source == null || source.isEmpty()) return new ArrayList<>();
+        TraktClient trakt = TraktClient.get(context);
         boolean hasPlayer = activePlayer(context) != null;
         Map<String, Boolean> have = new HashMap<>();
         long hour = System.currentTimeMillis() / 3600_000L;
@@ -456,6 +457,7 @@ final class Recs {
         if (!onlyReady) {
             return RecsRules.select(source, hour, cards,
                     p -> (kind == null || kind.equals(p.kind))
+                            && !trakt.isWatched(p.kind, p.id)
                             && (p.detailed || RecsRules.shouldRetryPick(failCount(p)))
                             && (!p.detailed || (p.pkg != null && ((hasPlayer && p.id > 0)
                                     || (!isGenericApp(p.app) && have.computeIfAbsent(p.pkg, this::installed))))),
@@ -464,6 +466,7 @@ final class Recs {
         }
         return RecsRules.selectReady(source, hour, cards,
                 p -> (kind == null || kind.equals(p.kind))
+                        && !trakt.isWatched(p.kind, p.id)
                         && (p.detailed || RecsRules.shouldRetryPick(failCount(p)))
                         && (!p.detailed || (p.pkg != null && ((hasPlayer && p.id > 0)
                                 || (!isGenericApp(p.app) && have.computeIfAbsent(p.pkg, this::installed))))),
@@ -671,6 +674,7 @@ final class Recs {
 
     void refreshIfStale() {
         if (Config.LITE || !hasKey(context)) return;
+        TraktClient.get(context).syncIfStale();
         if (fetching) {
             pendingRefresh = true;
             return;
@@ -828,15 +832,30 @@ final class Recs {
         }
     }
 
+    void onTraktChanged() {
+        notifyListeners();
+        if (Config.LITE || !hasKey(context)) return;
+        main.post(() -> {
+            int need = Prefs.cards();
+            if (nowFrom(picks, "movie", false).size() < need || nowFrom(picks, "tv", false).size() < need) {
+                listAt = 0;
+                failedAt = 0;
+                refreshIfStale();
+            }
+        });
+    }
+
     List<Pick> showcase() {
         List<Pick> out = new ArrayList<>();
         if (!hasKey(context)) return out;
+        TraktClient trakt = TraktClient.get(context);
         Set<String> seen = new HashSet<>();
         for (Pick p : wanted()) if (hasImage(p) && seen.add(franchise(p.title))) out.add(p);
         boolean hasPlayer = activePlayer(context) != null;
         Map<String, Boolean> have = new HashMap<>();
         for (Pick p : picks) {
-            if (p.detailed && p.pkg != null && ((hasPlayer && p.id > 0) || (!isGenericApp(p.app) && have.computeIfAbsent(p.pkg, this::installed)))
+            if (!trakt.isWatched(p.kind, p.id) && p.detailed && p.pkg != null
+                    && ((hasPlayer && p.id > 0) || (!isGenericApp(p.app) && have.computeIfAbsent(p.pkg, this::installed)))
                     && hasImage(p) && seen.add(franchise(p.title))) {
                 out.add(p);
             }
@@ -942,49 +961,75 @@ final class Recs {
                 + (player == null ? "&with_watch_providers=" + URLEncoder.encode(ids.toString(), "UTF-8") : "")
                 + (Config.HIDE_ANIMATION ? "&without_genres=" + ANIMATION : "");
 
+        TraktClient trakt = TraktClient.get(context);
+        boolean filterWatched = trakt.isConnected();
+        int maxPages = filterWatched ? TraktRules.MAX_TMDB_PAGES : 1;
+        int trendingMaxPages = filterWatched ? Math.min(3, maxPages) : 1;
+        int trendingTarget = Prefs.cards();
+
         List<Pick> hotMovies = new ArrayList<>(), hotShows = new ArrayList<>();
         int detailThreads = HomeApps.lowRam(context) ? 2 : 4;
         ExecutorService detailPool = Executors.newFixedThreadPool(detailThreads);
         try {
             for (String kind : new String[] {"movie", "tv"}) {
-                JSONArray hot = tmdbGet("/trending/" + kind + "/week?language=" + lang()).getJSONArray("results");
-                List<Pick> candidates = new ArrayList<>();
-                for (int i = 0; i < hot.length() && i < 20; i++) add(candidates, hot.getJSONObject(i), kind);
                 List<Pick> target = kind.equals("movie") ? hotMovies : hotShows;
-                // Stop after 16 valid trending items per kind (alternate() caps the combined list at 24).
-                for (int i = 0; i < candidates.size() && target.size() < 16; i += detailThreads) {
-                    int end = Math.min(candidates.size(), i + detailThreads);
-                    List<Future<Pick>> futures = new ArrayList<>(end - i);
-                    for (int j = i; j < end; j++) {
-                        final Pick pick = candidates.get(j);
-                        futures.add(detailPool.submit(() -> {
-                            try {
-                                fetchDetails(pick);
-                                return pick.pkg != null ? pick : null;
-                            } catch (Exception e) {
-                                return null;
-                            }
-                        }));
-                    }
-                    for (Future<Pick> f : futures) {
-                        try {
-                            Pick resolved = f.get();
-                            if (resolved != null && target.size() < 16) target.add(resolved);
-                        } catch (Exception ignored) {
+                Set<Integer> seenTrending = new HashSet<>();
+                for (int page = 1; page <= trendingMaxPages; page++) {
+                    JSONObject hotPage = tmdbGet("/trending/" + kind + "/week?language=" + lang() + "&page=" + page);
+                    JSONArray hot = hotPage.getJSONArray("results");
+                    int totalPages = Math.max(1, hotPage.optInt("total_pages", 1));
+                    List<Pick> candidates = new ArrayList<>();
+                    int filteredOnPage = 0;
+                    for (int i = 0; i < hot.length() && i < 20; i++) {
+                        JSONObject item = hot.getJSONObject(i);
+                        int id = item.optInt("id", 0);
+                        if (id <= 0 || !seenTrending.add(id)) continue;
+                        if (filterWatched && trakt.isWatched(kind, id)) {
+                            filteredOnPage++;
+                            continue;
                         }
+                        add(candidates, item, kind);
+                    }
+                    // Stop after 16 valid trending items per kind (alternate() caps the combined list at 24).
+                    for (int i = 0; i < candidates.size() && target.size() < 16; i += detailThreads) {
+                        int end = Math.min(candidates.size(), i + detailThreads);
+                        List<Future<Pick>> futures = new ArrayList<>(end - i);
+                        for (int j = i; j < end; j++) {
+                            final Pick pick = candidates.get(j);
+                            futures.add(detailPool.submit(() -> {
+                                try {
+                                    fetchDetails(pick);
+                                    return pick.pkg != null ? pick : null;
+                                } catch (Exception e) {
+                                    return null;
+                                }
+                            }));
+                        }
+                        for (Future<Pick> f : futures) {
+                            try {
+                                Pick resolved = f.get();
+                                if (resolved != null && target.size() < 16) target.add(resolved);
+                            } catch (Exception ignored) {
+                            }
+                        }
+                    }
+                    if (filteredOnPage == 0
+                            || !TraktRules.needsMorePages(target.size(), trendingTarget, page, Math.min(trendingMaxPages, totalPages))) {
+                        break;
                     }
                 }
             }
         } finally {
             detailPool.shutdownNow();
         }
-        JSONArray movies = tmdbGet("/discover/movie?vote_count.gte=30&primary_release_date.gte=" + day(-365)
-                + "&primary_release_date.lte=" + day(0) + common).getJSONArray("results");
-        JSONArray shows = tmdbGet("/discover/tv?vote_count.gte=20&first_air_date.lte=" + day(0)
-                + "&air_date.gte=" + day(-90) + "&air_date.lte=" + day(0) + common).getJSONArray("results");
-        List<Pick> newMovies = new ArrayList<>(), newShows = new ArrayList<>();
-        for (int i = 0; i < movies.length(); i++) add(newMovies, movies.getJSONObject(i), "movie");
-        for (int i = 0; i < shows.length(); i++) add(newShows, shows.getJSONObject(i), "tv");
+        List<Pick> newMovies = fetchDiscoverPages(
+                "/discover/movie?vote_count.gte=30&primary_release_date.gte=" + day(-365)
+                        + "&primary_release_date.lte=" + day(0) + common,
+                "movie", 20, maxPages, filterWatched, trakt);
+        List<Pick> newShows = fetchDiscoverPages(
+                "/discover/tv?vote_count.gte=20&first_air_date.lte=" + day(0)
+                        + "&air_date.gte=" + day(-90) + "&air_date.lte=" + day(0) + common,
+                "tv", 20, maxPages, filterWatched, trakt);
 
         if (PlexClient.enabled()) {
             try {
@@ -1003,6 +1048,26 @@ final class Recs {
         alternate(list, seen, newMovies, newShows, 24);
         if (list.isEmpty()) throw new IOException("TMDB returned no recommendations");
         return list;
+    }
+
+    private List<Pick> fetchDiscoverPages(String basePath, String kind, int targetCount, int maxPages,
+                                          boolean filterWatched, TraktClient trakt) throws Exception {
+        List<Pick> out = new ArrayList<>();
+        Set<Integer> seenIds = new HashSet<>();
+        for (int page = 1; page <= maxPages; page++) {
+            JSONObject resp = tmdbGet(basePath + "&page=" + page);
+            JSONArray results = resp.getJSONArray("results");
+            int totalPages = Math.max(1, resp.optInt("total_pages", 1));
+            for (int i = 0; i < results.length(); i++) {
+                JSONObject item = results.getJSONObject(i);
+                int id = item.optInt("id", 0);
+                if (id <= 0 || !seenIds.add(id)) continue;
+                if (filterWatched && trakt.isWatched(kind, id)) continue;
+                add(out, item, kind);
+            }
+            if (!TraktRules.needsMorePages(out.size(), targetCount, page, Math.min(maxPages, totalPages))) break;
+        }
+        return out;
     }
 
     static String lang() {

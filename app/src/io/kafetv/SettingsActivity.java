@@ -117,6 +117,7 @@ public class SettingsActivity extends Activity {
     @Override protected void onDestroy() {
         if (view != null) {
             view.stopKeyPage();
+            view.stopTraktFlow();
             view.stopPhotoPage();
             view.stopRemotePage();
             view.release();
@@ -166,7 +167,7 @@ public class SettingsActivity extends Activity {
         private static final int MAIN = 0, HOME_CHOICE = 1, HOME_SETTINGS = 2, PICKS = 3, SAVER = 4, WEATHER = 5,
                 GENERAL = 6, REMOTE_KEYS = 7, POWER = 8, PICKER = 9, SHELF_EDIT = 10, TMDB_KEY = 11, PICK_FROM = 12,
                 WATCH_APPS = 13, MY_PHOTOS = 14, REMOTE_PAGE = 15, ACCESSIBILITY = 16, APPEARANCE = 17, REMOTES_DEVICES = 18,
-                UPDATE = 19, CAT_LIST = 20, CAT_APPS = 21;
+                UPDATE = 19, CAT_LIST = 20, CAT_APPS = 21, TRAKT = 22;
         private static final int KIND_ACTION = 0, KIND_NAV = 1, KIND_TOGGLE = 2, KIND_CYCLE = 3;
         private static final float LIST_ROW_H = 68, LIST_ROW_GAP = 6;
         private static final int PICK_VISIBLE = 9;
@@ -236,6 +237,12 @@ public class SettingsActivity extends Activity {
         private boolean keyChecking;
         private boolean keyForTopContent;
         private final QrPairingScreen keyQrScreen = new QrPairingScreen();
+
+        private TraktPage traktPage;
+        private boolean traktBusy;
+        private boolean traktPolling;
+        private int traktFlowGen;
+        private final QrPairingScreen traktQrScreen = new QrPairingScreen();
 
         private PhotoPage photoPage;
         private final QrPairingScreen photoQrScreen = new QrPairingScreen();
@@ -439,6 +446,8 @@ public class SettingsActivity extends Activity {
                 }
                 case TMDB_KEY:
                     return keyQrScreen.talkBackText(row, SettingsView::keyLabel);
+                case TRAKT:
+                    return traktQrScreen.talkBackText(row, SettingsView::traktLabel);
                 case MY_PHOTOS:
                     return photoQrScreen.talkBackText(row, SettingsView::photoLabel);
                 case REMOTE_PAGE:
@@ -543,6 +552,13 @@ public class SettingsActivity extends Activity {
                 setKeyStatus(Ui.tr("This code has expired."), false);
                 keyRowsChanged();
             }
+            if (traktPage != null || traktPolling) {
+                stopTraktFlow();
+                if (screen == TRAKT) {
+                    setTraktStatus(Ui.tr("This code has expired."), false);
+                    traktRowsChanged();
+                }
+            }
             if (photoPage != null) {
                 stopPhotoPage();
                 setPhotoStatus(Ui.tr("This code has expired."), false);
@@ -612,6 +628,7 @@ public class SettingsActivity extends Activity {
             subHint.setColor(tone(hc ? 0xD91D1D1F : 0x991D1D1F, hc ? 0xE6FFFFFF : 0xCCB8C1E0));
             if (subHintText != null) subHintText.setColor(subHint.getColor());
             keyQrScreen.rebuildLayouts(notice, warnText, k);
+            traktQrScreen.rebuildLayouts(notice, warnText, k);
             photoQrScreen.rebuildLayouts(notice, warnText, k);
             remoteQrScreen.rebuildLayouts(notice, warnText, k);
             errorShown = null;
@@ -728,6 +745,7 @@ public class SettingsActivity extends Activity {
                 case POWER: return powerRows().length;
                 case UPDATE: return updateRows().length;
                 case TMDB_KEY: return keyQrScreen.rowIds.length;
+                case TRAKT: return traktQrScreen.rowIds.length;
                 case MY_PHOTOS: return photoQrScreen.rowIds.length;
                 case REMOTE_PAGE: return remoteQrScreen.rowIds.length;
                 case PICK_FROM: return Math.min(PICK_VISIBLE, services.size());
@@ -767,6 +785,8 @@ public class SettingsActivity extends Activity {
             else if (leaving == TMDB_KEY) {
                 stopKeyPage();
                 keyForTopContent = false;
+            } else if (leaving == TRAKT) {
+                stopTraktFlow();
             } else if (leaving == MY_PHOTOS) {
                 stopPhotoPage();
                 refreshPhotoCount();
@@ -852,6 +872,9 @@ public class SettingsActivity extends Activity {
                 else if (screen == TMDB_KEY) {
                     keyQrScreen.draw(c, k, keyHeading, rowLabel, keyUrl, notice, qrPaint, qrSlot, rowRect, tmp,
                             SettingsView::keyLabel, this::drawRowBackground, this::rowInk);
+                } else if (screen == TRAKT) {
+                    traktQrScreen.draw(c, k, keyHeading, rowLabel, keyUrl, notice, qrPaint, qrSlot, rowRect, tmp,
+                            SettingsView::traktLabel, this::drawRowBackground, this::rowInk);
                 } else if (screen == MY_PHOTOS) {
                     photoQrScreen.draw(c, k, keyHeading, rowLabel, keyUrl, notice, qrPaint, qrSlot, rowRect, tmp,
                             SettingsView::photoLabel, this::drawRowBackground, this::rowInk);
@@ -1250,7 +1273,7 @@ public class SettingsActivity extends Activity {
         private static final int APP_THEME = 0, APP_SAVER = 1;
         private static final int HS_TOP = 0, HS_PICKS = 1, HS_SHELF = 2, HS_TOP_BTNS = 3, HS_WEATHER = 4, HS_CALENDAR = 5, HS_PLAYING = 6;
         private static final int DEV_REMOTE = 0, DEV_AIRPLAY = 1;
-        private static final int PK_FROM = 0, PK_WATCH = 1, PK_KEY = 2, PK_OPEN_WITH = 3;
+        private static final int PK_FROM = 0, PK_WATCH = 1, PK_KEY = 2, PK_OPEN_WITH = 3, PK_TRAKT = 4;
         private static final int SV_PREVIEW = 0, SV_WATCH = 1, SV_PHOTOS = 2, SV_REMOVE = 3;
         private static final int WX_WIDGET = 0, WX_CITY = 1, WX_TEMP = 2, WX_FORECAST = 3;
         private static final int ACC_LARGE_TEXT = 0, ACC_REDUCE_TRANSPARENCY = 1, ACC_HIGH_CONTRAST = 2, ACC_REDUCE_MOTION = 3;
@@ -1329,10 +1352,17 @@ public class SettingsActivity extends Activity {
             return key.length() < 4 ? Ui.tr("Not set") : "•••• " + key.substring(key.length() - 4);
         }
 
+        private String traktValue() {
+            TraktClient trakt = TraktClient.get(getContext());
+            if (!trakt.isConnected()) return Ui.tr("Not connected");
+            String user = Prefs.traktUsername();
+            return user.isEmpty() ? Ui.tr("Connected") : "@" + user;
+        }
+
         private int[] picksRows() {
             return !Recs.genericPlayers(getContext()).isEmpty()
-                    ? new int[] {PK_FROM, PK_OPEN_WITH, PK_WATCH, PK_KEY}
-                    : new int[] {PK_FROM, PK_WATCH, PK_KEY};
+                    ? new int[] {PK_FROM, PK_OPEN_WITH, PK_WATCH, PK_KEY, PK_TRAKT}
+                    : new int[] {PK_FROM, PK_WATCH, PK_KEY, PK_TRAKT};
         }
 
         private int picksFocus(int id) { return indexOf(picksRows(), id); }
@@ -1356,6 +1386,7 @@ public class SettingsActivity extends Activity {
                     case PK_OPEN_WITH: out[i] = Ui.tr("Open with"); break;
                     case PK_WATCH: out[i] = Ui.tr("Continue Watching from"); break;
                     case PK_KEY: out[i] = Ui.tr("TMDB key"); break;
+                    case PK_TRAKT: out[i] = Ui.tr("Trakt.tv"); break;
                 }
             }
             return out;
@@ -1375,6 +1406,7 @@ public class SettingsActivity extends Activity {
                     case PK_OPEN_WITH: out[i] = openWithValue(); break;
                     case PK_WATCH: out[i] = watchCount(); break;
                     case PK_KEY: out[i] = keyValue(); break;
+                    case PK_TRAKT: out[i] = traktValue(); break;
                 }
             }
             return out;
@@ -2072,7 +2104,8 @@ public class SettingsActivity extends Activity {
         // MARK: - QR Pairing screens (TMDB key & My Photos)
 
         private void updateKeepScreenOn() {
-            if (keyPage != null || photoPage != null || (screen == REMOTE_PAGE && remotePage != null)) {
+            if (keyPage != null || traktPage != null || traktPolling
+                    || photoPage != null || (screen == REMOTE_PAGE && remotePage != null)) {
                 activity.getWindow().addFlags(WindowManager.LayoutParams.FLAG_KEEP_SCREEN_ON);
             } else {
                 activity.getWindow().clearFlags(WindowManager.LayoutParams.FLAG_KEEP_SCREEN_ON);
@@ -2242,6 +2275,285 @@ public class SettingsActivity extends Activity {
                         keyQrScreen.clearStatus();
                         keyRowsChanged();
                         spoken.focusMoved();
+                    })
+                    .setNegativeButton(Ui.tr("Cancel"), null)
+                    .show();
+            dialog.getButton(AlertDialog.BUTTON_NEGATIVE).requestFocus();
+        }
+
+        // MARK: - Trakt.tv
+
+        private static final int TR_SYNC = 0, TR_NEW_CODE = 1, TR_DISCONNECT = 2, TR_CLEAR_CREDS = 3;
+
+        private static String traktLabel(int id) {
+            switch (id) {
+                case TR_SYNC: return Ui.tr("Sync now");
+                case TR_NEW_CODE: return Ui.tr("New code");
+                case TR_DISCONNECT: return Ui.tr("Disconnect");
+                default: return Ui.tr("Remove credentials");
+            }
+        }
+
+        private void openTraktScreen() {
+            pushScreen(TRAKT, 0, 0);
+            refreshTraktScreen(true);
+        }
+
+        private void refreshTraktScreen(boolean autoStart) {
+            TraktClient trakt = TraktClient.get(getContext());
+            if (trakt.isConnected()) {
+                stopTraktFlow();
+                String user = Prefs.traktUsername();
+                String purpose = user.isEmpty()
+                        ? Ui.tr("Connected to Trakt.tv.")
+                        : Ui.trf("Connected as @{user}.", "user", user);
+                String steps = Ui.trf("Filtered cache: {movies} movies · {shows} finished series.",
+                        "movies", trakt.watchedMovieCount(), "shows", trakt.watchedShowCount());
+                traktQrScreen.configure(Ui.tr("Trakt.tv"), purpose, steps, notice, k);
+                if (trakt.isSyncing()) {
+                    setTraktStatus(Ui.tr("Syncing watched history…"), false);
+                } else if (!trakt.lastError().isEmpty()) {
+                    setTraktStatus(Ui.trf("Error: {error}.", "error", trakt.lastError()), true);
+                } else if (trakt.lastSyncAt() > 0L) {
+                    setTraktStatus(Ui.tr("Watched movies and finished series are hidden from home picks."), false);
+                } else {
+                    traktQrScreen.clearStatus();
+                }
+                traktRowsChanged();
+                return;
+            }
+            if (trakt.hasCredentials()) {
+                String purpose = Ui.tr("Connect Trakt.tv to hide movies and finished series you've already watched from home picks.");
+                String steps = Ui.tr("Waiting for an activation code from Trakt.tv…");
+                traktQrScreen.configure(Ui.tr("Trakt.tv"), purpose, steps, notice, k);
+                if (autoStart) startTraktDeviceAuth();
+                else traktRowsChanged();
+                return;
+            }
+            String purpose = Ui.tr("Connect Trakt.tv to hide movies and finished series you've already watched from home picks.");
+            String steps = "1. " + Ui.tr("Open trakt.tv/oauth/applications and create an API app (Redirect URI: urn:ietf:wg:oauth:2.0:oob).")
+                    + "\n2. " + Ui.tr("Scan this code with your phone and paste the Client ID and Client Secret.");
+            traktQrScreen.configure(Ui.tr("Trakt.tv"), purpose, steps, notice, k);
+            if (autoStart) startTraktCredPage();
+            else traktRowsChanged();
+        }
+
+        private void startTraktCredPage() {
+            stopTraktFlow();
+            InetAddress lan = TraktPage.lanAddress(getContext());
+            if (lan == null) {
+                setTraktStatus(Ui.tr("The TV isn't on a network: connect it to set up Trakt.tv."), true);
+            } else {
+                try {
+                    traktPage = new TraktPage(lan, traktPageListener);
+                    traktQrScreen.setPage(traktPage.url);
+                    updateKeepScreenOn();
+                    setTraktStatus(Ui.tr("Waiting for your phone. The code works for 5 minutes."), false);
+                } catch (IOException | RuntimeException e) {
+                    stopTraktFlow();
+                    setTraktStatus(Ui.trf("Error: {error}.", "error", e.getMessage()), true);
+                }
+            }
+            traktRowsChanged();
+        }
+
+        private void startTraktDeviceAuth() {
+            stopTraktFlow();
+            final int gen = ++traktFlowGen;
+            traktBusy = true;
+            setTraktStatus(Ui.tr("Requesting activation code from Trakt.tv…"), false);
+            traktRowsChanged();
+            new Thread(() -> {
+                try {
+                    TraktClient.DeviceCode dc = TraktClient.get(getContext()).requestDeviceCode();
+                    long expiresAt = System.currentTimeMillis() + dc.expiresIn * 1000L;
+                    handler.post(() -> {
+                        if (gen != traktFlowGen || screen != TRAKT) return;
+                        traktBusy = false;
+                        traktPolling = true;
+                        String purpose = Ui.tr("Connect Trakt.tv to hide movies and finished series you've already watched from home picks.");
+                        String steps = "1. " + Ui.trf("Open {url} or scan this code with your phone.", "url", dc.verificationUrl)
+                                + "\n2. " + Ui.trf("Enter activation code: {code}", "code", dc.userCode);
+                        traktQrScreen.configure(Ui.tr("Trakt.tv"), purpose, steps, notice, k);
+                        traktQrScreen.setPage(dc.verificationUrl);
+                        updateKeepScreenOn();
+                        setTraktStatus(Ui.tr("Waiting for approval on Trakt.tv…"), false);
+                        traktRowsChanged();
+                        scheduleTraktPoll(gen, dc.deviceCode, dc.interval, expiresAt);
+                    });
+                } catch (Throwable t) {
+                    String msg = t.getMessage() == null ? t.getClass().getSimpleName() : t.getMessage();
+                    handler.post(() -> {
+                        if (gen != traktFlowGen || screen != TRAKT) return;
+                        traktBusy = false;
+                        setTraktStatus(Ui.trf("Error: {error}.", "error", msg), true);
+                        traktRowsChanged();
+                    });
+                }
+            }, "TraktDeviceCode").start();
+        }
+
+        private void scheduleTraktPoll(int gen, String deviceCode, int intervalSec, long expiresAt) {
+            handler.postDelayed(() -> {
+                if (gen != traktFlowGen || !traktPolling || screen != TRAKT) return;
+                if (System.currentTimeMillis() >= expiresAt) {
+                    stopTraktFlow();
+                    setTraktStatus(Ui.tr("This code has expired."), false);
+                    traktRowsChanged();
+                    return;
+                }
+                new Thread(() -> {
+                    TraktClient.PollResult res = TraktClient.get(getContext()).pollDeviceToken(deviceCode);
+                    handler.post(() -> {
+                        if (gen != traktFlowGen || !traktPolling || screen != TRAKT) return;
+                        if (res.status == TraktClient.PollResult.OK) {
+                            stopTraktFlow();
+                            refreshTraktScreen(false);
+                            setTraktStatus(Ui.tr("Connected. Syncing watched history…"), false);
+                            TraktClient.get(getContext()).syncNow(() -> {
+                                if (screen == TRAKT) refreshTraktScreen(false);
+                            });
+                            return;
+                        }
+                        if (res.status == TraktClient.PollResult.PENDING) {
+                            scheduleTraktPoll(gen, deviceCode, intervalSec, expiresAt);
+                            return;
+                        }
+                        if (res.status == TraktClient.PollResult.SLOW_DOWN) {
+                            int nextSec = (int) (TraktRules.nextPollIntervalMs(intervalSec, 429) / 1000L);
+                            scheduleTraktPoll(gen, deviceCode, nextSec, expiresAt);
+                            return;
+                        }
+                        stopTraktFlow();
+                        setTraktStatus(res.message.isEmpty() ? Ui.tr("This code has expired.") : res.message,
+                                res.status != TraktClient.PollResult.EXPIRED);
+                        traktRowsChanged();
+                    });
+                }, "TraktDevicePoll").start();
+            }, TraktRules.nextPollIntervalMs(intervalSec, 200));
+        }
+
+        void stopTraktFlow() {
+            traktFlowGen++;
+            traktBusy = false;
+            traktPolling = false;
+            if (traktPage != null) traktPage.close();
+            traktPage = null;
+            traktQrScreen.clearPage();
+            updateKeepScreenOn();
+        }
+
+        private final TraktPage.Listener traktPageListener = new TraktPage.Listener() {
+            @Override public void checking() {
+                handler.post(() -> {
+                    traktBusy = true;
+                    setTraktStatus(Ui.tr("Saving Trakt.tv credentials…"), false);
+                    traktRowsChanged();
+                });
+            }
+
+            @Override public String accept(String clientId, String clientSecret) {
+                String id = TraktRules.cleanCredential(clientId);
+                String secret = TraktRules.cleanCredential(clientSecret);
+                if (id.isEmpty() || secret.isEmpty()) {
+                    handler.post(() -> {
+                        traktBusy = false;
+                        setTraktStatus(Ui.tr("Invalid Client ID or Client Secret."), true);
+                        traktRowsChanged();
+                    });
+                    return Ui.tr("Invalid Client ID or Client Secret.");
+                }
+                Prefs.setTraktCredentials(id, secret);
+                handler.post(() -> {
+                    traktBusy = false;
+                    if (screen == TRAKT) startTraktDeviceAuth();
+                });
+                return null;
+            }
+
+            @Override public void closed(TraktPage page, boolean expired) {
+                handler.post(() -> {
+                    if (page != traktPage) return;
+                    stopTraktFlow();
+                    if (expired && screen == TRAKT) setTraktStatus(Ui.tr("This code has expired."), false);
+                    traktRowsChanged();
+                });
+            }
+        };
+
+        private void traktRowsChanged() {
+            TraktClient trakt = TraktClient.get(getContext());
+            int[] ids = new int[4];
+            int n = 0;
+            if (trakt.isConnected()) {
+                if (!trakt.isSyncing()) ids[n++] = TR_SYNC;
+                ids[n++] = TR_DISCONNECT;
+                ids[n++] = TR_CLEAR_CREDS;
+            } else if (trakt.hasCredentials()) {
+                if (!traktBusy && !traktPolling) ids[n++] = TR_NEW_CODE;
+                ids[n++] = TR_CLEAR_CREDS;
+            } else {
+                if (traktPage == null && !traktBusy) ids[n++] = TR_NEW_CODE;
+            }
+            int nextFocus = traktQrScreen.updateRows(ids, n, focus, TR_SYNC, TR_NEW_CODE);
+            if (screen != TRAKT) return;
+            focus = nextFocus;
+            wake();
+            spoken.focusMoved();
+        }
+
+        private void setTraktStatus(String text, boolean error) {
+            traktQrScreen.setStatus(text, error, notice, warnText, k);
+            if (screen == TRAKT && running) announceForAccessibility(text);
+            wake();
+        }
+
+        private void activateTrakt() {
+            if (focus >= traktQrScreen.rowIds.length) return;
+            TraktClient trakt = TraktClient.get(getContext());
+            switch (traktQrScreen.rowIds[focus]) {
+                case TR_SYNC:
+                    click.open();
+                    setTraktStatus(Ui.tr("Syncing watched history…"), false);
+                    trakt.syncNow(() -> {
+                        if (screen == TRAKT) refreshTraktScreen(false);
+                    });
+                    traktRowsChanged();
+                    break;
+                case TR_NEW_CODE:
+                    click.open();
+                    if (trakt.hasCredentials()) startTraktDeviceAuth();
+                    else startTraktCredPage();
+                    break;
+                case TR_DISCONNECT:
+                    askDisconnectTrakt();
+                    break;
+                case TR_CLEAR_CREDS:
+                    askClearTraktCredentials();
+                    break;
+            }
+        }
+
+        private void askDisconnectTrakt() {
+            click.open();
+            AlertDialog dialog = new AlertDialog.Builder(activity, android.R.style.Theme_DeviceDefault_Dialog_Alert)
+                    .setTitle(Ui.tr("Disconnect Trakt.tv?"))
+                    .setPositiveButton(Ui.tr("Disconnect"), (d, which) -> {
+                        TraktClient.get(getContext()).disconnect();
+                        if (screen == TRAKT) refreshTraktScreen(true);
+                    })
+                    .setNegativeButton(Ui.tr("Cancel"), null)
+                    .show();
+            dialog.getButton(AlertDialog.BUTTON_NEGATIVE).requestFocus();
+        }
+
+        private void askClearTraktCredentials() {
+            click.open();
+            AlertDialog dialog = new AlertDialog.Builder(activity, android.R.style.Theme_DeviceDefault_Dialog_Alert)
+                    .setTitle(Ui.tr("Remove Trakt.tv credentials?"))
+                    .setPositiveButton(Ui.tr("Remove"), (d, which) -> {
+                        TraktClient.get(getContext()).clearAll();
+                        if (screen == TRAKT) refreshTraktScreen(true);
                     })
                     .setNegativeButton(Ui.tr("Cancel"), null)
                     .show();
@@ -3235,6 +3547,7 @@ public class SettingsActivity extends Activity {
                     : Ui.tr("OK: add or remove photos; the arrows turn them on or off."))
                     : screen == POWER && powerRow() != P_SHOW && unavailable(focus) == null ? Ui.tr("OK opens the list. ← → change the value.")
                     : screen == PICKS && picksRow(focus) == PK_KEY ? Ui.tr("OK: send it from your phone, or type it.")
+                    : screen == PICKS && picksRow(focus) == PK_TRAKT ? Ui.tr("Hide movies and finished series you've already watched.")
                     : screen == ACCESSIBILITY ? Ui.tr("Adjust text size, contrast, transparency, and animations.")
                     : screen == UPDATE ? updateHint()
                     : Ui.tr("OK or the arrows change the value.");
@@ -3337,6 +3650,11 @@ public class SettingsActivity extends Activity {
                 openPicker(focus + 1);
             } else if (screen == TMDB_KEY) {
                 activateKey();
+                wake();
+                spoken.focusMoved();
+                return;
+            } else if (screen == TRAKT) {
+                activateTrakt();
                 wake();
                 spoken.focusMoved();
                 return;
@@ -3459,6 +3777,8 @@ public class SettingsActivity extends Activity {
                     openWatchApps();
                 } else if (id == PK_KEY) {
                     openKeyScreen(false);
+                } else if (id == PK_TRAKT) {
+                    openTraktScreen();
                 } else {
                     adjust(1);
                     wake();
