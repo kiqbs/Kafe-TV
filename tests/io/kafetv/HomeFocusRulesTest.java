@@ -95,5 +95,73 @@ final class HomeFocusRulesTest {
                     HomeFocusRules.verticalMove(HomeFocusRules.Z_DRAWER, -1, true, true, true, false, 0, 6),
                     "drawer zone is handled outside verticalMove");
         });
+
+        TestRunner.test("restoreAfterSearch returns to saved top tab and clamps if tabs shrank", () -> {
+            HomeFocusRules.Move m = HomeFocusRules.restoreAfterSearch(
+                    HomeFocusRules.Z_TOP, 0, true, 3, 0, 3, 5, 6, 4, 8);
+            TestRunner.assertEquals(HomeFocusRules.Z_TOP, m.zone, "zone");
+            TestRunner.assertEquals(0, m.index, "saved first tab");
+
+            HomeFocusRules.Move clamped = HomeFocusRules.restoreAfterSearch(
+                    HomeFocusRules.Z_TOP, 3, true, 2, 1, 3, 5, 6, 4, 8);
+            TestRunner.assertEquals(HomeFocusRules.Z_TOP, clamped.zone, "clamped zone");
+            TestRunner.assertEquals(1, clamped.index, "clamped to last available tab");
+        });
+
+        TestRunner.test("restoreAfterSearch restores saved top button or falls back to active tab", () -> {
+            HomeFocusRules.Move btn = HomeFocusRules.restoreAfterSearch(
+                    HomeFocusRules.Z_TOP, 5, true, 3, 1, 3, 5, 6, 4, 8);
+            TestRunner.assertEquals(HomeFocusRules.Z_TOP, btn.zone, "button zone");
+            TestRunner.assertEquals(5, btn.index, "saved top button index");
+
+            HomeFocusRules.Move gone = HomeFocusRules.restoreAfterSearch(
+                    HomeFocusRules.Z_TOP, 6, true, 3, 1, 2, 5, 6, 4, 8);
+            TestRunner.assertEquals(HomeFocusRules.Z_TOP, gone.zone, "fallback zone");
+            TestRunner.assertEquals(1, gone.index, "fallback active tab");
+        });
+
+        TestRunner.test("restoreAfterSearch never returns to search icon and falls back to active tab", () -> {
+            HomeFocusRules.Move m = HomeFocusRules.restoreAfterSearch(
+                    HomeFocusRules.Z_TOP, 8, true, 3, 2, 3, 5, 6, 4, 8);
+            TestRunner.assertEquals(HomeFocusRules.Z_TOP, m.zone, "zone");
+            TestRunner.assertEquals(2, m.index, "active tab fallback");
+        });
+
+        TestRunner.test("restoreAfterSearch restores cards or shelf with clamping and picksMode fallback", () -> {
+            HomeFocusRules.Move card = HomeFocusRules.restoreAfterSearch(
+                    HomeFocusRules.Z_CARDS, 2, true, 3, 0, 3, 5, 6, 4, 8);
+            TestRunner.assertEquals(HomeFocusRules.Z_CARDS, card.zone, "card zone");
+            TestRunner.assertEquals(2, card.index, "saved card index");
+
+            HomeFocusRules.Move cardClamped = HomeFocusRules.restoreAfterSearch(
+                    HomeFocusRules.Z_CARDS, 7, true, 3, 0, 3, 3, 6, 4, 8);
+            TestRunner.assertEquals(HomeFocusRules.Z_CARDS, cardClamped.zone, "clamped card zone");
+            TestRunner.assertEquals(2, cardClamped.index, "clamped to last card");
+
+            HomeFocusRules.Move cardEmpty = HomeFocusRules.restoreAfterSearch(
+                    HomeFocusRules.Z_CARDS, 0, true, 3, 1, 3, 0, 6, 4, 8);
+            TestRunner.assertEquals(HomeFocusRules.Z_TOP, cardEmpty.zone, "empty cards falls back to top");
+            TestRunner.assertEquals(1, cardEmpty.index, "empty cards falls back to active tab");
+
+            HomeFocusRules.Move shelf = HomeFocusRules.restoreAfterSearch(
+                    HomeFocusRules.Z_SHELF, 4, true, 3, 0, 3, 5, 6, 4, 8);
+            TestRunner.assertEquals(HomeFocusRules.Z_SHELF, shelf.zone, "shelf zone");
+            TestRunner.assertEquals(4, shelf.index, "saved shelf index");
+
+            HomeFocusRules.Move shelfClamped = HomeFocusRules.restoreAfterSearch(
+                    HomeFocusRules.Z_SHELF, 9, true, 3, 0, 3, 5, 4, 4, 8);
+            TestRunner.assertEquals(HomeFocusRules.Z_SHELF, shelfClamped.zone, "clamped shelf zone");
+            TestRunner.assertEquals(3, shelfClamped.index, "clamped to last shelf item");
+
+            HomeFocusRules.Move noPicks = HomeFocusRules.restoreAfterSearch(
+                    HomeFocusRules.Z_TOP, 0, false, 0, 0, 3, 0, 6, 4, 8);
+            TestRunner.assertEquals(HomeFocusRules.Z_SHELF, noPicks.zone, "no picks falls back to shelf");
+            TestRunner.assertEquals(0, noPicks.index, "no picks falls back to first shelf item");
+
+            HomeFocusRules.Move unknown = HomeFocusRules.restoreAfterSearch(
+                    -1, -1, true, 2, 5, 3, 5, 6, 4, 8);
+            TestRunner.assertEquals(HomeFocusRules.Z_TOP, unknown.zone, "unknown zone falls back to top");
+            TestRunner.assertEquals(1, unknown.index, "fallback clamps activeTab to last available tab");
+        });
     }
 }

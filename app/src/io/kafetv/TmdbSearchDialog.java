@@ -57,6 +57,7 @@ final class TmdbSearchDialog {
     private final Activity activity;
     private final Recs recs;
     private final boolean isDark;
+    private final Runnable onDismiss;
     private final Handler main = new Handler(Looper.getMainLooper());
     private final ExecutorService searchIo = Executors.newSingleThreadExecutor();
     private final ExecutorService resolveIo = Executors.newFixedThreadPool(4);
@@ -79,25 +80,30 @@ final class TmdbSearchDialog {
     private LinearLayout body;
     private ScrollView scroller;
     private volatile boolean dismissed;
+    private boolean suppressDismissCallback;
 
-    static void show(Activity activity, Recs recs, boolean isDark) {
+    static void show(Activity activity, Recs recs, boolean isDark, Runnable onDismiss) {
         if (activity == null || activity.isFinishing() || activity.isDestroyed()) return;
         dismissOpen();
-        active = new TmdbSearchDialog(activity, recs, isDark);
+        active = new TmdbSearchDialog(activity, recs, isDark, onDismiss);
         active.open();
     }
 
     static void dismissOpen() {
         TmdbSearchDialog cur = active;
-        if (cur != null && cur.dialog != null && cur.dialog.isShowing()) {
-            cur.dialog.dismiss();
+        if (cur != null) {
+            cur.suppressDismissCallback = true;
+            if (cur.dialog != null && cur.dialog.isShowing()) {
+                cur.dialog.dismiss();
+            }
         }
     }
 
-    private TmdbSearchDialog(Activity activity, Recs recs, boolean isDark) {
+    private TmdbSearchDialog(Activity activity, Recs recs, boolean isDark, Runnable onDismiss) {
         this.activity = activity;
         this.recs = recs;
         this.isDark = isDark;
+        this.onDismiss = onDismiss;
         DisplayMetrics dm = activity.getResources().getDisplayMetrics();
         this.scale = Math.min(dm.widthPixels / 1280f, dm.heightPixels / 720f) * Ui.SCALE;
         this.thumbBaseUrl = scale <= 1.05f
@@ -665,6 +671,9 @@ final class TmdbSearchDialog {
         searchIo.shutdownNow();
         resolveIo.shutdownNow();
         thumbIo.shutdownNow();
+        if (!suppressDismissCallback && onDismiss != null) {
+            onDismiss.run();
+        }
     }
 
     private Button makeButton(String text) {

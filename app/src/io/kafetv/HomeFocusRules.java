@@ -46,4 +46,42 @@ final class HomeFocusRules {
                 return null;
         }
     }
+
+    /**
+     * Resolves where focus should return when the search dialog closes. Restores the exact zone and index saved
+     * before search opened when still valid (clamping list indices if needed); falls back to the active top tab
+     * whenever the origin was the search icon itself or became invalid, or to the first shelf item if picks mode
+     * is no longer active.
+     */
+    static Move restoreAfterSearch(int savedZone, int savedIndex, boolean picksMode,
+                                   int tabCount, int activeTab, int buttonCount,
+                                   int cardCount, int shelfCount, int maxTabs, int topSearchIndex) {
+        Move fallback = picksMode && tabCount > 0
+                ? new Move(Z_TOP, clamp(activeTab, 0, tabCount - 1))
+                : new Move(Z_SHELF, 0);
+        switch (savedZone) {
+            case Z_TOP:
+                if (savedIndex == topSearchIndex || savedIndex < 0) return fallback;
+                if (savedIndex < maxTabs) {
+                    if (!picksMode || tabCount <= 0) return fallback;
+                    return new Move(Z_TOP, clamp(savedIndex, 0, tabCount - 1));
+                }
+                if (savedIndex < maxTabs + buttonCount) {
+                    return new Move(Z_TOP, savedIndex);
+                }
+                return fallback;
+            case Z_CARDS:
+                if (!picksMode || cardCount <= 0) return fallback;
+                return new Move(Z_CARDS, clamp(savedIndex, 0, cardCount - 1));
+            case Z_SHELF:
+                if (shelfCount <= 0) return fallback;
+                return new Move(Z_SHELF, clamp(savedIndex, 0, shelfCount - 1));
+            default:
+                return fallback;
+        }
+    }
+
+    private static int clamp(int value, int min, int max) {
+        return Math.max(min, Math.min(max, value));
+    }
 }
