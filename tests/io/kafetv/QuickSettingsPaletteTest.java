@@ -1,36 +1,31 @@
 package io.kafetv;
 
 /**
- * Unit tests for QuickSettingsPalette: verifies WCAG contrast ratios so tile icons
- * and active labels stay clearly legible in both dark and light themes.
+ * Unit tests for QuickSettingsPalette: verifies WCAG contrast ratios so monochrome
+ * tile icons and active cyan labels stay clearly legible in both dark and light themes.
  */
 final class QuickSettingsPaletteTest {
     static void runAll() {
-        TestRunner.test("palette arrays cover all 9 quick settings tiles", () -> {
-            TestRunner.assertEquals(QuickSettingsPalette.TILE_COUNT, QuickSettingsPalette.ACCENT_DARK.length, "dark accents");
-            TestRunner.assertEquals(QuickSettingsPalette.TILE_COUNT, QuickSettingsPalette.ACCENT_LIGHT.length, "light accents");
+        TestRunner.test("palette defines all 9 quick settings tiles", () -> {
+            TestRunner.assertEquals(9, QuickSettingsPalette.TILE_COUNT, "tile count");
         });
 
-        TestRunner.test("tile accents keep >= 3:1 icon contrast on rest tile", () -> {
-            for (int i = 0; i < QuickSettingsPalette.TILE_COUNT; i++) {
-                double darkCr = QuickSettingsPalette.contrast(
-                        QuickSettingsPalette.ACCENT_DARK[i], QuickSettingsPalette.TILE_DARK);
-                double lightCr = QuickSettingsPalette.contrast(
-                        QuickSettingsPalette.ACCENT_LIGHT[i], QuickSettingsPalette.TILE_LIGHT);
-                TestRunner.assertTrue(darkCr >= 3.0, "dark accent " + i + " contrast=" + darkCr);
-                TestRunner.assertTrue(lightCr >= 3.0, "light accent " + i + " contrast=" + lightCr);
-            }
+        TestRunner.test("monochrome rest icons keep >= 4.5:1 contrast on rest tile", () -> {
+            double darkCr = QuickSettingsPalette.contrast(
+                    QuickSettingsPalette.restIcon(true), QuickSettingsPalette.TILE_DARK);
+            double lightCr = QuickSettingsPalette.contrast(
+                    QuickSettingsPalette.restIcon(false), QuickSettingsPalette.TILE_LIGHT);
+            TestRunner.assertTrue(darkCr >= 4.5, "dark rest icon contrast=" + darkCr);
+            TestRunner.assertTrue(lightCr >= 4.5, "light rest icon contrast=" + lightCr);
         });
 
-        TestRunner.test("active tiles keep legible text contrast in dark and light themes", () -> {
-            for (int i = 0; i < QuickSettingsPalette.TILE_COUNT; i++) {
-                double darkCr = QuickSettingsPalette.contrast(
-                        QuickSettingsPalette.onActive(true), QuickSettingsPalette.ACCENT_DARK[i]);
-                double lightCr = QuickSettingsPalette.contrast(
-                        QuickSettingsPalette.onActive(false), QuickSettingsPalette.ACCENT_LIGHT[i]);
-                TestRunner.assertTrue(darkCr >= 4.5, "dark active " + i + " contrast=" + darkCr);
-                TestRunner.assertTrue(lightCr >= 4.0, "light active " + i + " contrast=" + lightCr);
-            }
+        TestRunner.test("active cyan tiles keep >= 4.5:1 text and icon contrast in dark and light themes", () -> {
+            double darkCr = QuickSettingsPalette.contrast(
+                    QuickSettingsPalette.onActive(true), QuickSettingsPalette.activeFill(true));
+            double lightCr = QuickSettingsPalette.contrast(
+                    QuickSettingsPalette.onActive(false), QuickSettingsPalette.activeFill(false));
+            TestRunner.assertTrue(darkCr >= 4.5, "dark active contrast=" + darkCr);
+            TestRunner.assertTrue(lightCr >= 4.5, "light active contrast=" + lightCr);
         });
 
         TestRunner.test("rest tile text keeps >= 4.5:1 contrast", () -> {
