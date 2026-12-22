@@ -31,6 +31,7 @@ if [ "$what" = all ] || [ "$what" = tests ]; then
     app/src/io/kafetv/HomeModeRules.java \
     app/src/io/kafetv/RemoteKeyRules.java \
     app/src/io/kafetv/HomeAppsRules.java \
+    app/src/io/kafetv/HomeFocusRules.java \
     app/src/io/kafetv/UpdateRules.java \
     app/src/io/kafetv/QuickSettingsPalette.java \
     app/src/io/kafetv/BluetoothAudioRules.java \

@@ -74,6 +74,7 @@ final class TestRunner {
         runSuite("HomeModeRulesTest", HomeModeRulesTest::runAll);
         runSuite("RemoteKeyRulesTest", RemoteKeyRulesTest::runAll);
         runSuite("HomeAppsRulesTest", HomeAppsRulesTest::runAll);
+        runSuite("HomeFocusRulesTest", HomeFocusRulesTest::runAll);
         runSuite("UpdateRulesTest", UpdateRulesTest::runAll);
         runSuite("QuickSettingsPaletteTest", QuickSettingsPaletteTest::runAll);
         runSuite("BluetoothAudioRulesTest", BluetoothAudioRulesTest::runAll);
