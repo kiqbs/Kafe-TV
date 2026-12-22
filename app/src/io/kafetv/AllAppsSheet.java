@@ -379,7 +379,7 @@ final class AllAppsSheet {
             shadow.setColor(Ui.alpha(0xFF000000, 0.45f * mf));
             shadows.draw(c, tmp, r, shadowBlur, shadow);
         }
-        veil.setColor(Ui.blend(0x26FFFFFF, 0xFFFFFFFF, mf));
+        veil.setColor(Ui.blendArgb(Ui.highContrast() ? 0x40FFFFFF : 0x26FFFFFF, 0xFFFFFFFF, mf));
         c.drawRoundRect(cell, r, r, veil);
         if (mf < 0.99f) {
             border.setColor(Ui.alpha(0x33FFFFFF, 1 - mf));
@@ -394,7 +394,7 @@ final class AllAppsSheet {
             c.drawRoundRect(tmp, r + g, r + g, rim);
             rim.setStrokeWidth(2.5f * k);
         }
-        managePaint.setColor(Ui.blend(0xD9FFFFFF, HomeView.INK, mf));
+        managePaint.setColor(Ui.blendArgb(Ui.highContrast() ? 0xFFFFFFFF : 0xE6FFFFFF, HomeView.INK, mf));
         float prevSz = managePaint.getTextSize();
         managePaint.setTextSize(prevSz * sc);
         c.drawText(label, cx, cy + Ui.halfCap(managePaint), managePaint);

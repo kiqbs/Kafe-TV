@@ -406,6 +406,15 @@ final class Ui {
         return 0xFF000000 | (r << 16) | (g << 8) | bl;
     }
 
+    static int blendArgb(int a, int b, float t) {
+        t = clamp(t);
+        int al = Math.round(Color.alpha(a) + (Color.alpha(b) - Color.alpha(a)) * t);
+        int r = Math.round(Color.red(a) + (Color.red(b) - Color.red(a)) * t);
+        int g = Math.round(Color.green(a) + (Color.green(b) - Color.green(a)) * t);
+        int bl = Math.round(Color.blue(a) + (Color.blue(b) - Color.blue(a)) * t);
+        return Color.argb(al, r, g, bl);
+    }
+
     /** Relative time label ("now", "12 min ago", "3 h ago", "2 days ago"). */
     static String ago(long at) {
         long minutes = Math.max(0, (System.currentTimeMillis() - at) / 60_000);

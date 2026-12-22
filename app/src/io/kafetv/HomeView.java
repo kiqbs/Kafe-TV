@@ -64,7 +64,7 @@ import java.util.concurrent.Executors;
 final class HomeView extends ViewGroup implements Choreographer.FrameCallback, HomeData.Listener, Recs.Listener {
     private static final float MARGIN = 80, CONTENT_R = 1840;
     private static final float SHELF_PAD = 40, TILE_GAP = 48, TILE_RADIUS = 22, PLATTER_RADIUS = 36, FOCUS_GROW = 0.14f;
-    private static final float SHIFT = 480;
+    private static final float SHIFT = 400;
     static final int SMOKE = 0xFF111113, INK = 0xFF1C1C1E, WHITE = 0xFFF5F5F7;
     static final int L_INK = 0xFF1D1D1F, L_DIM = 0xFF6E6E73, L_FAINT = 0xFF8E8E93;
     private static final long TOAST_MS = 6000, FADE_MS = 800;
@@ -536,6 +536,25 @@ final class HomeView extends ViewGroup implements Choreographer.FrameCallback, H
     void onSleepChanged() {
         updateSleep();
         status.invalidate();
+        wake();
+    }
+
+    void onAccessibilityChanged() {
+        a11yMask = Prefs.accessibilityMask();
+        if (w > 0 && h > 0) {
+            makePaints();
+            layoutShelf();
+            drawer.layout();
+            layoutLight();
+            heroDirty = statusDirty = tilesDirty = drawer.dirty = sheet.dirty = true;
+            sky.invalidate();
+            heroLayer.invalidate();
+            status.invalidate();
+            platter.invalidate();
+            tiles.invalidate();
+            drawerLayer.invalidate();
+            quickLayer.invalidate();
+        }
         wake();
     }
 
@@ -1895,13 +1914,13 @@ final class HomeView extends ViewGroup implements Choreographer.FrameCallback, H
             it = shelf.get(shelfIndex);
             r = tileRects[shelfIndex];
         }
+        if (it.kind == HomeApps.SETTINGS && zone == Z_TOP) {
+            quickPanel.open();
+            return;
+        }
         click.open();
         if (it.kind == HomeApps.ALL_APPS) {
             openSheet();
-            return;
-        }
-        if (it.kind == HomeApps.SETTINGS && zone == Z_TOP) {
-            quickPanel.open();
             return;
         }
         if (it.kind == HomeApps.CLOSE_APPS) {
@@ -1951,7 +1970,7 @@ final class HomeView extends ViewGroup implements Choreographer.FrameCallback, H
 
     private void hold() {
         if (quickPanel.open) {
-            if (!quickPanel.inBluetoothView() && quickPanel.index == QuickSettingsPanel.T_SLEEP) quickPanel.holdSleep();
+            if (!quickPanel.inSubView() && quickPanel.index == QuickSettingsPanel.T_SLEEP) quickPanel.holdSleep();
             return;
         }
         if (sheet.open) {
@@ -2420,7 +2439,7 @@ final class HomeView extends ViewGroup implements Choreographer.FrameCallback, H
 
     private boolean a11yHolds(int id) {
         int group = (id - 1) / 1000, i = (id - 1) % 1000;
-        if (group == QUICK_ITEMS) return i == QuickSettingsPanel.T_SLEEP;
+        if (group == QUICK_ITEMS) return !quickPanel.inSubView() && i == QuickSettingsPanel.T_SLEEP;
         if (group == GRID) return sheet.canToggleShelf(i);
         if (group == Z_SHELF) {
             return !reordering && !menuPanel.open && !sheet.open && !drawer.open && i < shelf.size()
