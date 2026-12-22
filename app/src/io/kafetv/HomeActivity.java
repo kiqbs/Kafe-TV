@@ -89,6 +89,13 @@ public class HomeActivity extends Activity {
         }
     }
 
+    @Override protected void onActivityResult(int requestCode, int resultCode, Intent data) {
+        super.onActivityResult(requestCode, resultCode, data);
+        if (requestCode == TmdbSearchDialog.REQ_VOICE_SEARCH) {
+            TmdbSearchDialog.onVoiceResult(resultCode, data);
+        }
+    }
+
     @Override public boolean dispatchKeyEvent(KeyEvent event) {
         if (RemoteKeys.onKey(this, event)) return true;
         if (home != null && home.onKey(event)) return true;

@@ -2,7 +2,9 @@ package io.kafetv;
 
 import android.app.Activity;
 import android.app.AlertDialog;
+import android.content.ActivityNotFoundException;
 import android.content.Context;
+import android.content.Intent;
 import android.content.res.ColorStateList;
 import android.graphics.Bitmap;
 import android.graphics.BitmapFactory;
@@ -12,6 +14,7 @@ import android.graphics.drawable.GradientDrawable;
 import android.graphics.drawable.StateListDrawable;
 import android.os.Handler;
 import android.os.Looper;
+import android.speech.RecognizerIntent;
 import android.text.TextUtils;
 import android.util.DisplayMetrics;
 import android.util.TypedValue;
@@ -27,6 +30,7 @@ import android.view.inputmethod.InputMethodManager;
 import android.widget.Button;
 import android.widget.EditText;
 import android.widget.FrameLayout;
+import android.widget.ImageButton;
 import android.widget.ImageView;
 import android.widget.LinearLayout;
 import android.widget.ProgressBar;
@@ -37,6 +41,7 @@ import android.widget.Toast;
 import java.io.InputStream;
 import java.net.HttpURLConnection;
 import java.net.URL;
+import java.util.ArrayList;
 import java.util.HashMap;
 import java.util.List;
 import java.util.Locale;
@@ -52,6 +57,7 @@ import java.util.concurrent.atomic.AtomicInteger;
  * home screen's light/dark look, and discards all in-memory posters and results on dismiss.
  */
 final class TmdbSearchDialog {
+    static final int REQ_VOICE_SEARCH = 4312;
     private static TmdbSearchDialog active;
 
     private final Activity activity;
@@ -97,6 +103,34 @@ final class TmdbSearchDialog {
                 cur.dialog.dismiss();
             }
         }
+    }
+
+    static boolean isVoiceSearchAvailable(Context c) {
+        if (c == null) return false;
+        try {
+            Intent intent = new Intent(RecognizerIntent.ACTION_RECOGNIZE_SPEECH);
+            return c.getPackageManager().resolveActivity(intent, 0) != null;
+        } catch (Exception ignored) {
+            return false;
+        }
+    }
+
+    static void onVoiceResult(int resultCode, Intent data) {
+        TmdbSearchDialog cur = active;
+        if (cur == null || cur.dismissed) return;
+        if (resultCode != Activity.RESULT_OK || data == null) return;
+        ArrayList<String> matches = data.getStringArrayListExtra(RecognizerIntent.EXTRA_RESULTS);
+        if (matches == null || matches.isEmpty()) return;
+        String spoken = matches.get(0);
+        if (spoken == null) return;
+        String query = spoken.trim();
+        if (query.isEmpty()) return;
+        cur.main.post(() -> {
+            if (cur.dismissed || cur.input == null) return;
+            cur.input.setText(query);
+            cur.input.setSelection(query.length());
+            cur.runSearch(query, true);
+        });
     }
 
     private TmdbSearchDialog(Activity activity, Recs recs, boolean isDark, Runnable onDismiss) {
@@ -189,6 +223,15 @@ final class TmdbSearchDialog {
         barLp.topMargin = px(14);
         barLp.bottomMargin = px(14);
 
+        if (isVoiceSearchAvailable(activity)) {
+            ImageButton micBtn = makeMicButton();
+            micBtn.setOnClickListener(v -> startVoiceSearch());
+            int micSize = px(44);
+            LinearLayout.LayoutParams micLp = new LinearLayout.LayoutParams(micSize, micSize);
+            micLp.rightMargin = px(8);
+            bar.addView(micBtn, micLp);
+        }
+
         input = new EditText(activity);
         input.setSingleLine(true);
         input.setHint(Ui.tr("Search movies and series"));
@@ -267,6 +310,37 @@ final class TmdbSearchDialog {
             w.setSoftInputMode(WindowManager.LayoutParams.SOFT_INPUT_ADJUST_NOTHING);
         }
         showHistory();
+        if (input != null) input.requestFocus();
+    }
+
+    private void startVoiceSearch() {
+        hideKeyboard();
+        try {
+            Intent intent = new Intent(RecognizerIntent.ACTION_RECOGNIZE_SPEECH);
+            intent.putExtra(RecognizerIntent.EXTRA_LANGUAGE_MODEL, RecognizerIntent.LANGUAGE_MODEL_FREE_FORM);
+            intent.putExtra(RecognizerIntent.EXTRA_LANGUAGE, Ui.locale().toLanguageTag());
+            intent.putExtra(RecognizerIntent.EXTRA_PROMPT, Ui.tr("Search movies and series"));
+            intent.putExtra(RecognizerIntent.EXTRA_MAX_RESULTS, 1);
+            activity.startActivityForResult(intent, REQ_VOICE_SEARCH);
+        } catch (ActivityNotFoundException | SecurityException e) {
+            Toast.makeText(activity, Ui.tr("Voice search is not available on this device."), Toast.LENGTH_SHORT).show();
+        }
+    }
+
+    private ImageButton makeMicButton() {
+        ImageButton b = new ImageButton(activity);
+        Bitmap mic = Symbols.get(activity, "mic");
+        if (mic != null) b.setImageBitmap(mic);
+        b.setScaleType(ImageView.ScaleType.FIT_CENTER);
+        b.setImageTintList(rowTextColors());
+        b.setContentDescription(Ui.tr("Voice search"));
+        int pad = px(10);
+        b.setPadding(pad, pad, pad, pad);
+        b.setStateListAnimator(null);
+        b.setElevation(0f);
+        b.setBackground(pillDrawable(surfaceColor, focusSurfaceColor, px(12)));
+        attachFocusScale(b, 1f);
+        return b;
     }
 
     private void showHistory() {
@@ -524,6 +598,22 @@ final class TmdbSearchDialog {
                 ViewGroup.LayoutParams.WRAP_CONTENT, ViewGroup.LayoutParams.WRAP_CONTENT);
         badgeLp.leftMargin = px(8);
         metaRow.addView(badge, badgeLp);
+
+        if (TraktClient.get(activity).isWatched(r.pick.kind, r.pick.id)) {
+            TextView watched = new TextView(activity);
+            watched.setText("✓ " + Ui.tr("Watched"));
+            watched.setTextColor(subTextColors());
+            watched.setTextSize(TypedValue.COMPLEX_UNIT_PX, sp(12));
+            watched.setTypeface(Ui.medium);
+            watched.setSingleLine(true);
+            watched.setPadding(px(8), px(2), px(8), px(2));
+            watched.setBackground(badgeDrawable(mutedBgColor));
+            watched.setDuplicateParentStateEnabled(true);
+            LinearLayout.LayoutParams watchedLp = new LinearLayout.LayoutParams(
+                    ViewGroup.LayoutParams.WRAP_CONTENT, ViewGroup.LayoutParams.WRAP_CONTENT);
+            watchedLp.leftMargin = px(6);
+            metaRow.addView(watched, watchedLp);
+        }
         textCol.addView(metaRow, metaRowLp);
 
         // Row 3: Synopsis (max 2 lines so card height never breaks)
