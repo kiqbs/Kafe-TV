@@ -335,6 +335,72 @@ final class Prefs {
         version++;
     }
 
+    // MARK: - Trakt.tv (credentials and OAuth tokens are never logged or exported in backups)
+
+    static String traktClientId() {
+        return Config.LITE || app == null ? "" : sp().getString("traktClientId", "").trim();
+    }
+
+    static String traktClientSecret() {
+        return Config.LITE || app == null ? "" : sp().getString("traktClientSecret", "").trim();
+    }
+
+    static void setTraktCredentials(String clientId, String clientSecret) {
+        sp().edit()
+                .putString("traktClientId", clientId == null ? "" : clientId.trim())
+                .putString("traktClientSecret", clientSecret == null ? "" : clientSecret.trim())
+                .commit();
+        version++;
+    }
+
+    static String traktAccessToken() {
+        return Config.LITE || app == null ? "" : sp().getString("traktAccessToken", "").trim();
+    }
+
+    static String traktRefreshToken() {
+        return Config.LITE || app == null ? "" : sp().getString("traktRefreshToken", "").trim();
+    }
+
+    static long traktExpiresAt() {
+        return Config.LITE || app == null ? 0L : sp().getLong("traktExpiresAt", 0L);
+    }
+
+    static String traktUsername() {
+        return Config.LITE || app == null ? "" : sp().getString("traktUsername", "").trim();
+    }
+
+    static void setTraktTokens(String accessToken, String refreshToken, long expiresAtMs, String username) {
+        sp().edit()
+                .putString("traktAccessToken", accessToken == null ? "" : accessToken.trim())
+                .putString("traktRefreshToken", refreshToken == null ? "" : refreshToken.trim())
+                .putLong("traktExpiresAt", expiresAtMs)
+                .putString("traktUsername", username == null ? "" : username.trim())
+                .commit();
+        version++;
+    }
+
+    static void clearTraktTokens() {
+        sp().edit()
+                .remove("traktAccessToken")
+                .remove("traktRefreshToken")
+                .remove("traktExpiresAt")
+                .remove("traktUsername")
+                .commit();
+        version++;
+    }
+
+    static void clearTraktCredentials() {
+        sp().edit()
+                .remove("traktClientId")
+                .remove("traktClientSecret")
+                .remove("traktAccessToken")
+                .remove("traktRefreshToken")
+                .remove("traktExpiresAt")
+                .remove("traktUsername")
+                .commit();
+        version++;
+    }
+
     // MARK: - Shelf
 
     /** Packages on the home shelf, in order; null until the user edits it (then the built-in list applies). */

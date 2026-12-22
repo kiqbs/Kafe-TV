@@ -81,6 +81,7 @@ final class TestRunner {
         runSuite("BackupRulesTest", BackupRulesTest::runAll);
         runSuite("CecTest", CecTest::runAll);
         runSuite("RecsRulesTest", RecsRulesTest::runAll);
+        runSuite("TraktRulesTest", TraktRulesTest::runAll);
 
         System.out.println();
         System.out.println("Results: " + passed + " passed, " + failed + " failed.");

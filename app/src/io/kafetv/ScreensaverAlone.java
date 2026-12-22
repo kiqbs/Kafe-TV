@@ -9,6 +9,7 @@ package io.kafetv;
 public class ScreensaverAlone extends Screensaver {
     @Override public void onAttachedToWindow() {
         Prefs.reload();   // the settings screen saves from :home; this process keeps what it first read
+        if (!Config.LITE) TraktClient.get(this).reloadCacheIfChanged();
         super.onAttachedToWindow();
     }
 }

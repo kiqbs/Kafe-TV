@@ -138,6 +138,18 @@ final class ManifestTest {
                 TestRunner.assertTrue(queryPackages.contains(pkg), "missing <queries> entry for live TV app: " + pkg);
             }
         });
+
+        TestRunner.test("queries declares RECOGNIZE_SPEECH for voice search", () -> {
+            NodeList queriesList = manifest.getElementsByTagName("queries");
+            boolean found = false;
+            for (int i = 0; i < queriesList.getLength(); i++) {
+                if (intentActions((Element) queriesList.item(i)).contains("android.speech.action.RECOGNIZE_SPEECH")) {
+                    found = true;
+                    break;
+                }
+            }
+            TestRunner.assertTrue(found, "missing <queries> intent for android.speech.action.RECOGNIZE_SPEECH");
+        });
     }
 
     private static String attr(Element el, String localName) {
